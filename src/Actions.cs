@@ -161,7 +161,8 @@ namespace TabExplorer
             bool offerKeep = create && count > 1;
             int commands = offerKeep ? 132 : 102;
             string filter = owner.Active.Tab.Filter;
-            var matches = create && !String.IsNullOrEmpty(filter) ? SearchTerms.NameFilter(filter) : null;
+            var matches = String.Equals(directory, owner.Active.Tab.Path, StringComparison.OrdinalIgnoreCase) &&
+                          !String.IsNullOrEmpty(filter) ? SearchTerms.NameFilter(filter) : null;
             using (var tips = new ToolTip())
             using (var f = new Form { Text = create ? "新しいフォルダー" : "名前の変更",
                                       FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = ExplorerColors.Surface,
@@ -228,18 +229,25 @@ namespace TabExplorer
                     ok.Enabled = error.Length == 0;
                     if(create)open.Enabled=ok.Enabled;
                     hint.ForeColor = ok.Enabled ? ExplorerColors.SecondaryInk : ExplorerColors.ErrorInk;
-                    hint.Text = !ok.Enabled ? error : matches != null && !matches(box.Text)
+                    hint.Text = !ok.Enabled ? error : create && matches != null && !matches(box.Text)
                         ? "「作成」では絞り込みを解除します。別タブなら維持します。" : "";
+                    bool extensionWarning = false;
                     if(ok.Enabled && originalExtension.Length>0)
                     {
                         string ext=box.Text.LastIndexOf('.')>0 ? Path.GetExtension(box.Text) : "";
                         if(!String.Equals(originalExtension,ext,StringComparison.OrdinalIgnoreCase))
                         {
+                            extensionWarning = true;
                             hint.ForeColor=ExplorerColors.ErrorInk;
                             hint.Text=ext.Length==0 ? "拡張子がなくなります。元の形式は "+originalExtension+" です。" :
                                 "拡張子を変更してもファイル形式は変わりません。 "+originalExtension+" → "+ext;
                         }
                         else hint.Text="F2 で名前部分とファイル名全体の選択を切り替え";
+                    }
+                    if (!create && ok.Enabled && !extensionWarning && matches != null && !matches(box.Text))
+                    {
+                        hint.ForeColor = ExplorerColors.DropEdge;
+                        hint.Text = "変更後は絞り込みで隠れます。一覧で Esc を押すと解除できます。";
                     }
                     tips.SetToolTip(hint,hint.Text);
                 };

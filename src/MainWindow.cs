@@ -230,6 +230,7 @@ namespace TabExplorer
             set { SetResult(value, null); }
         }
         bool tabHintVisible;
+        string filteredRenamePath;
         internal void TabHint(string message, string compact = null)
         {
             // Do not hide an interrupted cut/paste or an ongoing transfer.
@@ -242,6 +243,7 @@ namespace TabExplorer
         {
             resultTimeout.Stop();
             tabHintVisible = false;
+            filteredRenamePath = null;
             resultTimeout.Interval = 10000;
             retrySequence = null;
             operationMessage = message;
@@ -482,6 +484,7 @@ namespace TabExplorer
                 if (!updating && Active != null && Active == filterOwner && Active.Tab == filterTab)
                 {
                     BeginPaneAction();
+                    if (filteredRenamePath != null) OperationMessage = "";
                     // Persist the edit on its tab immediately. Only rebuilding the list is deferred.
                     filterTab.Filter = filter.Text.Trim();
                     Dirty();
@@ -1209,7 +1212,7 @@ namespace TabExplorer
             }
             FlushFilter();
             bool changed = Active != p;
-            if (tabHintVisible && (changed || filterTab != p.Tab)) OperationMessage = "";
+            if (tabHintVisible && (changed || filterTab != p.Tab || trail.CurrentPath != p.Tab.Path)) OperationMessage = "";
             if (changed) BeginPaneAction();
             Active = p;
             Model.Active = Array.IndexOf(Panes, p);
@@ -1387,7 +1390,11 @@ namespace TabExplorer
         internal void ClearPaneFilter(Pane pane)
         {
             FlushFilter();
-            pane.Filter("");
+            // During the rename notice, Esc can reveal the new name even when other
+            // matches remain. Never override a newer selection.
+            string reveal = pane == Active && pane.List.SelectedIndices.Count == 0 ? filteredRenamePath : null;
+            if (pane == Active && filteredRenamePath != null) OperationMessage = "";
+            pane.Filter("", reveal);
             pane.FocusFiles();
             var focused = pane.List.FocusedItem;
             if (focused != null && focused.Selected)
@@ -1698,16 +1705,29 @@ void Delete()
         }
         void Rename(string src, bool file)
         {
+            var pane = Active;
+            var tab = pane.Tab;
+            string updated = null;
             string original = Path.GetFileName(src);
             operations++;
             try
             {
-                Actions.EditName(this, Path.GetDirectoryName(src), original, name => name == original
-                    ? Task.FromResult(true) : RenameItemAsync(src, Path.Combine(Path.GetDirectoryName(src), name)), file);
+                Actions.EditName(this, Path.GetDirectoryName(src), original, async name => {
+                    if (name == original) return;
+                    await RenameItemAsync(src, Path.Combine(Path.GetDirectoryName(src), name));
+                    updated = name;
+                }, file);
             }
             finally
             {
                 operations--;
+            }
+            if (updated != null && Active == pane && pane.Tab == tab &&
+                String.Equals(Path.GetDirectoryName(src), tab.Path, StringComparison.OrdinalIgnoreCase) &&
+                !String.IsNullOrEmpty(tab.Filter) && !SearchTerms.NameFilter(tab.Filter)(updated))
+            {
+                TabHint("名前を変更しました　「" + updated + "」は絞り込みの対象外です", "変更済み・絞り込みの対象外");
+                if (tabHintVisible) filteredRenamePath = Path.Combine(tab.Path, updated);
             }
         }
         async Task PausePathReads(PathRename change)
@@ -1730,6 +1750,10 @@ void Delete()
             if(queue.Count>0)SumiProgress(enhance.Progress);
             else if(refreshSumiPopup!=null)refreshSumiPopup();
             string displayed = Active.Tab.Path;
+            // Publish the new exclusions before any pane starts reading the new paths.
+            Model.Cache.FollowPaths(change);
+            foreach (var dialog in OwnedForms.OfType<SettingsDialog>())
+                dialog.FollowPaths(change);
             foreach (var pane in Panes) pane.FollowRename(change);
             UpdateSavedPaths(change);
             if (preview != null && !preview.IsDisposed) preview.FollowRename(change);
@@ -1803,6 +1827,13 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
 {
     if (Active == null)
         return base.ProcessCmdKey(ref msg, key);
+    // Holding a shortcut must not close a whole group or start duplicate transfers.
+    if ((msg.LParam.ToInt64() & 0x40000000L) != 0 &&
+        (key == (Keys.Control | Keys.W) || key == (Keys.Control | Keys.T) ||
+         key == (Keys.Control | Keys.Shift | Keys.T) ||
+         (!address.Focused && !filter.Focused && (key == (Keys.Control | Keys.V) ||
+          key == (Keys.Control | Keys.Enter) || key == (Keys.Control | Keys.Shift | Keys.N)))))
+        return true;
     if (key == (Keys.Control | Keys.Shift | Keys.K))
     {
         if ((msg.LParam.ToInt64() & 0x40000000L) == 0) Active.TogglePin(Active.Tab);
@@ -1921,6 +1952,15 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     }
     if (address.Focused || filter.Focused)
         return base.ProcessCmdKey(ref msg, key);
+    if (key == Keys.Back && Active.List.Focused)
+    {
+        if ((msg.LParam.ToInt64() & 0x40000000L) == 0)
+        {
+            FlushFilter();
+            Active.Up();
+        }
+        return true;
+    }
     if (key == Keys.Escape && Active.List.Focused)
     {
         if (Active.CancelDeferredPreview()) return true;

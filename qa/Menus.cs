@@ -180,6 +180,9 @@ namespace TabExplorer
                 await Until(() => p.List.VirtualListSize == 3, 5000, "menu fixture");
                 p.FocusFiles();
                 await CheckDriveAndContext(w,p);
+                Assert(SearchTerms.NameFilter("春\t*.jpg ； *.png ; *.webp")("春.webp") &&
+                       !SearchTerms.NameFilter("春\t*.jpg ； *.png ; *.webp")("夏.webp"),
+                       "spaces on either side of extension separators and tab-delimited terms");
                 Assert(SearchTerms.NameFilter("春　*.jpg; *.png；*.webp")("春01.PNG") &&
                        SearchTerms.NameFilter("春　*.jpg; *.png；*.webp")("春.webp") &&
                        !SearchTerms.NameFilter("春 *.jpg;*.png")("夏.jpg") &&

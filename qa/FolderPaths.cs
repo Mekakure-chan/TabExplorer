@@ -187,6 +187,25 @@ namespace TabExplorer
             await Until(() => pane.Tab.Path == parent && pane.Selection().SequenceEqual(new[]{child}), 5000,
                         "Alt+Up from filter selects child in parent");
             Assert(filter.Text == "" && pane.List.Focused, "parent navigation clears child filter and focuses list");
+            pane.Navigate(child);
+            await Until(() => pane.List.VirtualListSize == 2, 5000, "child before Backspace");
+            Command(w, Keys.Control | Keys.L);
+            Command(w, Keys.Back);
+            Assert(pane.Tab.Path == child && address.Focused, "Backspace in address stays in editor");
+            EditorKey(address, Keys.Escape);
+            int opened = pane.State.Tabs.Count;
+            foreach (var key in new[]{ Keys.Control|Keys.W, Keys.Control|Keys.T, Keys.Control|Keys.Shift|Keys.T, Keys.Back })
+            {
+                var message = Message.Create(pane.List.Handle, 0x100, IntPtr.Zero, (IntPtr)0x40000001);
+                typeof(MainWindow).GetMethod("ProcessCmdKey", BindingFlags.NonPublic|BindingFlags.Instance)
+                    .Invoke(w, new object[]{message, key});
+                Assert(pane.State.Tabs.Count == opened && pane.Tab == sourceTab && pane.Tab.Path == child,
+                    "held key does not repeat tab or parent operation " + key);
+            }
+            Command(w, Keys.Back);
+            await Until(() => pane.Tab.Path == parent && pane.Selection().SequenceEqual(new[]{child}), 5000,
+                        "Backspace from file list selects the child");
+            Assert(pane.List.Focused && address.Text == parent, "parent opened from list with Backspace");
             pane.CloseTab(pane.Tab);
             pane.SelectTab(original);
         }

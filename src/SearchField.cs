@@ -84,8 +84,8 @@ namespace TabExplorer
         {
             // Only group extension masks. A semicolon is legal in ordinary Windows filenames.
             string term=(text??"").Trim();
-            if(term.StartsWith("*.",StringComparison.Ordinal) || term.Contains(" *.") || term.Contains("　*."))
-                term=System.Text.RegularExpressions.Regex.Replace(term,@"(\*\.[^;；\s]+)[;；]\s*(?=\*\.)","$1;");
+            if(term.Contains("*.") && (term.Contains(";") || term.Contains("；")))
+                term=System.Text.RegularExpressions.Regex.Replace(term,@"(\*\.[^;；\s]+)\s*[;；]\s*(?=\*\.)","$1;");
             var words = Split(term);
             var alternatives = new string[words.Length][];
             for(int i=0;i<words.Length;i++)

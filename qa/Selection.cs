@@ -221,6 +221,29 @@ namespace TabExplorer
             await Until(() => RowNamed(pane, "写真.確定.JPG") >= 0, 5000, "retry rename from same editor");
             Assert(File.ReadAllText(Path.Combine(names, "写真.確定.JPG")) == "写真.原本.JPG" &&
                    File.ReadAllText(Path.Combine(names, "案内")) == "README", "retry preserves both file contents");
+            pane.Filter("真");
+            pane.List.SelectedIndices.Clear();
+            pane.List.SelectedIndices.Add(RowNamed(pane,"写真.確定.JPG"));
+            await NameDialog(pane, Keys.F2, "名前の変更", "表紙.JPG", (form, box) => {
+                var hint = form.Controls.OfType<Label>().Single(l=>l.Name=="nameHint");
+                box.Text="表紙.png";
+                Assert(hint.Text.Contains("形式は変わりません"),"extension warning takes priority over filter hint");
+                box.Text="表紙.JPG";
+                Assert(hint.Text.Contains("絞り込み") && hint.Text.Contains("Esc"),"F2 warns when new name will be hidden");
+            });
+            await Until(() => pane.Tab.Filter=="真" && pane.List.VirtualListSize == 0 &&
+                File.Exists(Path.Combine(names,"表紙.JPG")),5000,"F2 preserves filter");
+            await Until(() => pane.Status.Text.Contains("該当なし"),5000,"filtered rename complete");
+            window.ClearPaneFilter(pane);
+            Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(names,"表紙.JPG")}),"filter clear reveals renamed file");
+            pane.Filter("新しい");
+            pane.List.SelectedIndices.Add(0);
+            await NameDialog(pane, Keys.F2, "名前の変更", "移動候補");
+            await Until(() => pane.List.VirtualListSize == 2 && !window.IsTransferring,5000,"other filtered matches");
+            Assert(pane.Selection().Length == 0 && pane.Tab.Filter == "新しい","rename does not select an unrelated match");
+            window.ClearPaneFilter(pane);
+            Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(names,"移動候補")}),
+                "immediate clear finds rename among other matches");
             pane.SelectTab(oldPane);
             other.SelectTab(oldOther);
             window.ActivatePane(window.Panes[0]);

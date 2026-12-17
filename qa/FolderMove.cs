@@ -44,6 +44,7 @@ namespace TabExplorer
             var pinned = model.Panes[3].Tabs[3];
             pinned.Path = folder;
             pinned.Pinned = true;
+            model.Cache.Excluded = new[]{ child, similar };
             model.Favorites.Add(child);
             model.TabSets.Add(TabSet.Capture(model, "記録"));
             model.PreviousSet = TabSet.Capture(model, "前回");
@@ -105,6 +106,15 @@ namespace TabExplorer
                 Assert(await w.TransferAsync(new[]{folder},dest,true,false,receipt) && receipt.Completed == 1 &&
                     !Directory.Exists(folder) && File.ReadAllText(Path.Combine(moved,"記録.txt")) == "sample-1234",
                     "Windows shell moved parent folder and preserved nested data");
+                Assert(w.Model.Cache.Excluded.SequenceEqual(new[]{moved, similar}),
+                    "cache exclusion follows the moved parent but not its prefix sibling");
+                var exclusions = new CacheSettings { Excluded = new[]{ child, moved, similar } };
+                exclusions.FollowPaths(unchanged);
+                Assert(exclusions.Excluded.SequenceEqual(new[]{child,moved,similar}),
+                    "skipped move leaves cache exclusions unchanged");
+                exclusions.FollowPaths(new PathRename(folder,target,true));
+                Assert(exclusions.Excluded.SequenceEqual(new[]{moved,similar}),
+                    "renamed cache exclusions collapse duplicate rules");
                 Console.WriteLine("Move probe: active={0} pinned={1} forward={2} favorite={3} preset={4}",
                     pane.Tab.Path == moved, w.Panes[3].State.Tabs[3].Path == target,
                     pane.Tab.Forward.Last().Path == Path.Combine(moved,"日別"), w.Model.Favorites.Contains(moved),
@@ -130,6 +140,7 @@ namespace TabExplorer
                 await Until(() => w.IsDisposed,5000,"closed folder move test");
             }
             var restored = Session.Load(file);
+            Assert(restored.Cache.Excluded.SequenceEqual(new[]{moved,similar}), "relocated cache exclusion persists after reload");
             Assert(restored.Panes.Sum(p => p.Tabs.Count) == 64 && restored.Panes[2].Current.Path == moved &&
                 restored.Panes[2].Current.Filter == "*.txt" && restored.Favorites.Contains(moved) &&
                 restored.TabSets[0].Panes[3].Tabs[3].Path == target,"64 tabs and saved paths survive session reload");

@@ -1183,7 +1183,17 @@ namespace TabExplorer
         {
             string currentPath = Tab.Path;
             bool refresh = live && rename.AffectsListing(currentPath);
-            if (refresh) Remember();
+            if (refresh)
+            {
+                Remember();
+                // If sorting sends the renamed item across the list, follow it by path.
+                if (!rename.IsMove && host.Active == this && !rename.Includes(currentPath) &&
+                    Tab.Selected.Length == 1 && rename.Includes(Tab.Selected[0]))
+                {
+                    Tab.Anchor = Tab.FocusedPath = Tab.Selected[0];
+                    Tab.AnchorY = 0;
+                }
+            }
             foreach (var tab in State.Tabs) rename.Update(tab);
             foreach (var closed in recentlyClosed) rename.Update(closed.Value);
             // Renaming a parent can change multiple captions. Rewrap once and reveal the active row.
@@ -1368,12 +1378,18 @@ namespace TabExplorer
             List.Items[index].Focused = true;
             List.EnsureVisible(index);
         }
-        public void Filter(string value)
+        public void Filter(string value, string reveal = null)
         {
             afterFilterLoad = FilterAction.None;
             // A typo may briefly hide every row. Reuse the last visible selection
             // during editing only. Reload and tab changes still take a fresh snapshot.
             if (rows.Length != 0 || all.Length == 0) Remember();
+            if (reveal != null)
+            {
+                Tab.Selected = new[] { reveal };
+                Tab.Anchor = Tab.FocusedPath = reveal;
+                Tab.AnchorY = 0;
+            }
             Tab.Filter = value;
             UpdateFilterCaption();
             Apply();

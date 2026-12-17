@@ -20,12 +20,25 @@ namespace TabExplorer
         public int MemoryMB = 128, DiskMB = 2048;
         public string Location = "";
         public string[] Excluded = new string[0];
+        internal static string[] MapExclusions(string[] paths, PathRename change)
+        {
+            return paths.Select(change.Map).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        internal void FollowPaths(PathRename change)
+        {
+            // Readers take an immutable snapshot without waiting for the database.
+            var paths = Excluded;
+            if (paths.Length != 0 && paths.Any(change.Includes))
+                Volatile.Write(ref Excluded, MapExclusions(paths, change));
+        }
         internal void Normalize()
         {
             MemoryMB = Math.Max(16, Math.Min(512, MemoryMB));
             DiskMB = Math.Max(256, Math.Min(32768, DiskMB));
             Location = (Location ?? "").Trim();
-            Excluded = (Excluded ?? new string[0]).Where(x => !String.IsNullOrWhiteSpace(x)).ToArray();
+            var paths = Volatile.Read(ref Excluded);
+            var clean = (paths ?? new string[0]).Where(x => !String.IsNullOrWhiteSpace(x)).ToArray();
+            Interlocked.CompareExchange(ref Excluded, clean, paths);
         }
     }
 
@@ -144,7 +157,7 @@ namespace TabExplorer
         }
         bool Allowed(string path)
         {
-            return !Within(path, Path.GetDirectoryName(file)) && !settings.Excluded.Any(x => Within(path, x));
+            return !Within(path, Path.GetDirectoryName(file)) && !Volatile.Read(ref settings.Excluded).Any(x => Within(path, x));
         }
         bool SpaceAvailable()
         {

@@ -53,6 +53,29 @@ namespace TabExplorer
                 else AddExclusion(d.SelectedPath);
             }
         }
+        Label pathInfo;
+        Button here;
+        CacheSettings savingOptions;
+        internal void FollowPaths(PathRename change)
+        {
+            if (savingOptions != null) savingOptions.FollowPaths(change);
+            var paths = skip.Items.Cast<string>().ToArray();
+            if (paths.Any(change.Includes))
+            {
+                string selected = change.Map(skip.SelectedItem as string);
+                skip.BeginUpdate();
+                try
+                {
+                    skip.Items.Clear();
+                    skip.Items.AddRange(CacheSettings.MapExclusions(paths,change));
+                    if (selected != null) skip.SelectedItem = selected;
+                }
+                finally { skip.EndUpdate(); }
+                Changed();
+            }
+            here.AccessibleDescription = change.Map(here.AccessibleDescription);
+            pathInfo.Text = "現在の場所　" + here.AccessibleDescription;
+        }
         void BuildCache()
         {
             var page = pages[2];
@@ -77,7 +100,7 @@ namespace TabExplorer
             Caption(page,"保存しない場所（サブフォルダーを含む）",24,211,534,26,true);
             Place(page,skip,24,243,376,106).Items.AddRange(options.Excluded);
             string current=host.Active.Tab.Path;
-            var here=ActionButton(page,"現在の場所を追加",410,243,148,() => AddExclusion(current));
+            here=ActionButton(page,"現在の場所を追加",410,243,148,() => AddExclusion(here.AccessibleDescription));
             here.AccessibleDescription=current;
             ActionButton(page,"場所を選んで追加…",410,280,148,() => Browse(true));
             var remove=ActionButton(page,"除外を解除",410,317,148,() => {
@@ -89,7 +112,7 @@ namespace TabExplorer
             });
             remove.Enabled=false;
             skip.SelectedIndexChanged+=(s,e)=>remove.Enabled=skip.SelectedIndex>=0;
-            var pathInfo = Caption(page,"現在の場所　" + current,24,357,534,26);
+            pathInfo = Caption(page,"現在の場所　" + current,24,357,534,26);
             pathInfo.AutoEllipsis = true;
 
             page = pages[3];
@@ -151,11 +174,12 @@ namespace TabExplorer
                 Location = root, Excluded = skip.Items.Cast<string>().ToArray() };
             var old=host.Model.Cache;
             bool added=next.Excluded.Any(p=>!old.Excluded.Any(existing=>ThumbnailCache.Within(p,existing)));
+            savingOptions = next;
             if (added || next.Location != old.Location || !next.Disk && old.Disk)
             {
                 var answer = MessageBox.Show(this, "これまでの保存先にあるキャッシュもすべて削除しますか？\n「いいえ」を選ぶと保存済みの縮小画像は残ります。",
                     Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-                if (answer == DialogResult.Cancel) return;
+                if (answer == DialogResult.Cancel) { savingOptions = null; return; }
                 Run(() => host.Cache.Configure(next, answer == DialogResult.Yes), true, next);
             }
             else Run(() => host.Cache.Configure(next), true, next);
@@ -177,7 +201,7 @@ namespace TabExplorer
                 }
             }
             catch (Exception ex) { status.Text = ex.Message; save = false; MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning); }
-            finally { busy = false; Enabled = true; }
+            finally { savingOptions = null; busy = false; Enabled = true; }
             if (save) Commit();
         }
     }
