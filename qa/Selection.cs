@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    static partial class Check
+    {
+        static int RowNamed(Pane pane, string name)
+        {
+            for (int i = 0; i < pane.List.VirtualListSize; i++)
+                if (pane.List.Items[i].Text == name) return i;
+            return -1;
+        }
+
+        static async Task CheckSelectionAndRename(MainWindow window)
+        {
+            var failures = new List<string>();
+            Action<bool, string> observe = (ok, name) =>
+            {
+                Console.WriteLine((ok ? "PASS " : "FAIL ") + name);
+                if (!ok) failures.Add(name);
+            };
+            string parent = Path.Combine(root, "selection-check");
+            string first = Path.Combine(parent, "Alpha");
+            string from = Path.Combine(parent, "Beta");
+            string to = Path.Combine(parent, "Renamed");
+            string nested = Path.Combine(from, "Inner");
+            string similar = Path.Combine(parent, "Beta-other");
+            foreach (var dir in new[] { first, nested, similar }) Directory.CreateDirectory(dir);
+            Directory.CreateDirectory(Path.Combine(nested, "History"));
+            File.WriteAllText(Path.Combine(nested, "content.txt"), "fixture");
+            File.Copy(Path.Combine(root, "preview", "large.png"), Path.Combine(nested, "preview.png"));
+            var pane = window.Panes[2];
+            var other = window.Panes[3];
+            var oldPane = pane.Tab;
+            var oldOther = other.Tab;
+            pane.AddTab(parent, false);
+            await Until(() => pane.List.VirtualListSize == 3, 5000, "selection fixture");
+            pane.List.Focus();
+            pane.List.SelectedIndices.Add(RowNamed(pane, "Alpha"));
+            pane.List.SelectedIndices.Add(RowNamed(pane, "Beta"));
+            pane.List.Items[RowNamed(pane, "Beta")].Focused = true;
+            Directory.CreateDirectory(Path.Combine(parent, "000"));
+            await Until(() => pane.List.VirtualListSize == 4, 5000, "directory change with selection");
+            observe(pane.Selection().Length == 2 && pane.List.FocusedItem != null &&
+                pane.List.FocusedItem.Text == "Beta", "focused item survives watcher refresh and row shift");
+            pane.List.Items[RowNamed(pane, "Beta")].Focused = true;
+            pane.OpenSelection();
+            observe(pane.Tab.Path == from, "open targets the focused selected folder");
+            pane.History(false);
+            await Until(() => RowNamed(pane, "Beta") >= 0, 5000, "back to folder list");
+
+            other.AddTab(similar, false);
+            var sibling = other.Tab;
+            other.AddTab(from, false);
+            var pinned = other.Tab;
+            pinned.Pinned = true;
+            other.AddTab(nested, false);
+            await Until(() => RowNamed(other, "content.txt") >= 0, 5000, "nested listing");
+            var openChild = other.Tab;
+            other.Navigate(Path.Combine(nested, "History"));
+            other.History(false);
+            other.AddTab(nested, false);
+            var closedChild = other.Tab;
+            other.CloseTab(closedChild);
+            other.SelectTab(openChild);
+            await Until(() => RowNamed(other, "content.txt") >= 0, 5000, "nested tab restored before rename");
+            window.ActivatePane(pane);
+            pane.List.Focus();
+            pane.List.SelectedIndices.Clear();
+            pane.List.SelectedIndices.Add(RowNamed(pane, "Beta"));
+            pane.List.Items[RowNamed(pane, "Beta")].Focused = true;
+            Assert(window.Active == pane && pane.Selection().SequenceEqual(new[]{from}), "F2 fixture target");
+            await NameDialog(pane, Keys.F2, "名前の変更", "Renamed");
+            await Until(() => RowNamed(pane, "Renamed") >= 0, 7000, "renamed row");
+            observe(pane.Selection().SequenceEqual(new[]{to}), "F2 retains the renamed item selection");
+            observe(other.Tab.Path == Path.Combine(to, "Inner") && pinned.Path == to && pinned.Pinned &&
+                sibling.Path == similar, "open and pinned tabs follow folder rename at path boundaries");
+            if (other.Tab.Path == Path.Combine(to, "Inner"))
+            {
+                File.WriteAllText(Path.Combine(to, "Inner", "after.txt"), "after");
+                await Until(() => RowNamed(other, "after.txt") >= 0, 6000, "watcher follows renamed directory");
+                other.History(true);
+                observe(other.Tab.Path == Path.Combine(to, "Inner", "History"), "forward history uses new parent");
+                other.History(false);
+                other.ReopenTab();
+                observe(other.Tab == closedChild && closedChild.Path == Path.Combine(to, "Inner"), "closed tab uses new parent");
+                other.SelectTab(openChild);
+                await Until(() => RowNamed(other, "after.txt") >= 0, 5000, "before collision");
+                bool collision = false;
+                try { await window.RenameItemAsync(to, similar); }
+                catch (System.ComponentModel.Win32Exception) { collision = true; }
+                observe(collision && Directory.Exists(to) && Directory.Exists(similar) && pinned.Path == to,
+                        "existing destination is preserved after a failed rename");
+                File.WriteAllText(Path.Combine(to, "Inner", "after-failure.txt"), "unchanged path");
+                await Until(() => RowNamed(other, "after-failure.txt") >= 0, 6000, "watcher resumes after failure");
+                other.List.SelectedIndices.Clear();
+                other.List.SelectedIndices.Add(RowNamed(other, "preview.png"));
+                Assert(other.PreviewSelection(), "preview during rename");
+                var preview = window.OwnedForms.OfType<PicturePreview>().Single();
+                other.Reload(true);
+                string changedCase = Path.Combine(parent, "RENAMED");
+                var moving = window.RenameItemAsync(to, changedCase);
+                other.SelectTab(sibling);
+                await moving;
+                observe(other.Tab == sibling && sibling.Path == similar && pinned.Path == changedCase &&
+                    openChild.Path == Path.Combine(changedCase, "Inner"), "case-only rename while switching tabs");
+                var previewStatus = preview.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripLabel>().Single();
+                string imagePath = Path.Combine(changedCase, "Inner", "preview.png");
+                await Until(() => previewStatus.ToolTipText == imagePath &&
+                    preview.Controls.OfType<PictureBox>().Single().Image != null, 7000, "open preview follows parent rename");
+                string imageRenamed = Path.Combine(changedCase, "Inner", "portrait.png");
+                await window.RenameItemAsync(imagePath, imageRenamed);
+                await Until(() => preview.Text.StartsWith("portrait.png") && previewStatus.ToolTipText == imageRenamed,
+                    7000, "open preview follows file rename");
+                observe(File.ReadAllBytes(imageRenamed).SequenceEqual(File.ReadAllBytes(Path.Combine(root, "preview", "large.png"))),
+                    "renamed preview image is byte-identical");
+                preview.Close();
+                var roundTrip = Path.Combine(root, "rename-session.xml");
+                window.Model.Save(roundTrip);
+                var stored = Session.Load(roundTrip);
+                observe(stored.Panes[3].Tabs.Any(t => t.Path == changedCase && t.Pinned),
+                    "saved pinned tab uses the new spelling");
+            }
+            string names = Directory.CreateDirectory(Path.Combine(root, "name-editor")).FullName;
+            Directory.CreateDirectory(Path.Combine(names, "整理.v1"));
+            foreach (var leaf in new[] { "写真.原本.JPG", ".設定", "README" })
+                File.WriteAllText(Path.Combine(names, leaf), leaf);
+            pane.AddTab(names, false);
+            window.ActivatePane(pane);
+            await Until(() => pane.List.VirtualListSize == 4, 5000, "name editor fixture");
+            foreach (var sample in new[] {
+                new[] { "写真.原本.JPG", "写真.原本", "写真.完成", "写真.完成.JPG" },
+                new[] { ".設定", ".設定", ".設定済", ".設定済" },
+                new[] { "README", "README", "案内", "案内" },
+                new[] { "整理.v1", "整理.v1", "整理.v2", "整理.v2" } })
+            {
+                pane.List.SelectedIndices.Clear();
+                pane.List.SelectedIndices.Add(RowNamed(pane, sample[0]));
+                await NameDialog(pane, Keys.F2, "名前の変更", sample[2], (form, box) => {
+                    Assert(box.Focused && box.SelectedText == sample[1], "initial rename selection for " + sample[0]);
+                    if(sample[0]=="写真.原本.JPG")
+                    {
+                        var warning=form.Controls.OfType<Label>().Single(l=>l.Name=="nameHint");
+                        box.Text="写真.png";
+                        Assert(warning.Text.Contains("形式は変わりません"),"extension change warning");
+                        box.Text="写真";
+                        Assert(warning.Text.Contains("拡張子がなくなります"),"extension removal warning");
+                        box.Text=sample[0];
+                        box.Select(0,sample[1].Length);
+                    }
+                    box.SelectedText = sample[2];
+                });
+                await Until(() => RowNamed(pane, sample[3]) >= 0, 5000, "renamed " + sample[0]);
+                if (sample[0] != "整理.v1")
+                    Assert(File.ReadAllText(Path.Combine(names, sample[3])) == sample[0], "renamed file contents preserved");
+            }
+            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", "仕分け先", (form, box) => {
+                var ok = (Button)form.AcceptButton;
+                var message = form.Controls.OfType<Label>().Single(label => label.Name == "nameHint");
+                foreach (var invalid in new[] { "", "仕分け?", "末尾 ", "末尾.", "NUL.txt", new string('a', 256) })
+                {
+                    box.Text = invalid;
+                    Assert(!ok.Enabled && message.Text.Length > 0 && box.Text == invalid, "invalid name remains editable");
+                }
+                box.Text = "仕分け先";
+                Assert(ok.Enabled && message.Text.Length == 0, "corrected name accepted in same dialog");
+            });
+            await Until(() => RowNamed(pane, "仕分け先") >= 0, 5000, "corrected folder created");
+            Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(names, "仕分け先")}) &&
+                pane.List.FocusedItem.Text == "仕分け先", "new folder is the only F2 target");
+            pane.Filter("写真");
+            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", "新しいフォルダー", (form, box) => {
+                Assert(box.SelectedText == "新しいフォルダー" && form.AcceptButton is Button &&
+                    ((Button)form.AcceptButton).Text == "作成", "named create action and editable suggested name");
+                Assert(form.Controls.OfType<Label>().Any(label => label.Text.Contains(names)) &&
+                    form.Controls.OfType<Label>().Any(label => label.Text.Contains("絞り込みを解除")),
+                    "dialog identifies destination and warns before clearing a filter");
+            });
+            await Until(() => RowNamed(pane, "新しいフォルダー") >= 0, 5000, "filtered creation");
+            Assert(pane.Tab.Filter == "" && pane.List.FocusedItem.Text == "新しいフォルダー",
+                "creation reveals folder excluded by old filter");
+            pane.List.SelectedIndices.Clear();
+            pane.List.SelectedIndices.Add(RowNamed(pane, "写真.完成.JPG"));
+            pane.List.SelectedIndices.Add(RowNamed(pane, "案内"));
+            var picks = pane.Selection();
+            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", "新しいフォルダー (2)", (form, box) => {
+                var keep = form.Controls.OfType<CheckBox>().Single();
+                Assert(keep.Visible && keep.Checked && box.SelectedText == "新しいフォルダー (2)",
+                    "next available name and explicit keep-selection option");
+            });
+            await Until(() => RowNamed(pane, "新しいフォルダー (2)") >= 0, 5000, "second folder created");
+            Assert(pane.Selection().SequenceEqual(picks), "multi-file picks retained by path after insertion");
+            pane.Filter("新しい");
+            pane.List.SelectedIndices.Add(0);
+            pane.List.SelectedIndices.Add(1);
+            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", "新しいフォルダー (3)", (form, box) => {
+                Assert(box.SelectedText == "新しいフォルダー (3)", "numbered names advance");
+                form.Controls.OfType<CheckBox>().Single().Checked = false;
+            });
+            await Until(() => RowNamed(pane, "新しいフォルダー (3)") >= 0, 5000, "third folder created");
+            Assert(pane.Tab.Filter == "新しい" && pane.Selection().SequenceEqual(new[]{Path.Combine(names, "新しいフォルダー (3)")}),
+                "matching filter retained and unchecked option selects new folder");
+            pane.Filter("");
+            pane.List.SelectedIndices.Clear();
+            pane.List.SelectedIndices.Add(RowNamed(pane, "写真.完成.JPG"));
+            await NameDialog(pane, Keys.F2, "名前の変更", null, (form, box) => box.Text = "無効?");
+            Assert(File.Exists(Path.Combine(names, "写真.完成.JPG")), "cancel leaves original file");
+            await NameDialog(pane, Keys.F2, "名前の変更", "案内");
+            var editor = Application.OpenForms.Cast<Form>().Single(f => f.Text == "名前の変更");
+            var input = editor.Controls.OfType<TextBox>().Single();
+            await Until(() => !input.ReadOnly && editor.Controls.OfType<Label>().Single(label => label.Name == "nameHint").Text.Contains("既に"),
+                        5000, "duplicate name shown in original editor");
+            Assert(input.Text == "案内" && input.Focused, "duplicate rename keeps proposed name editable");
+            input.Text = "写真.確定.JPG";
+            ((Button)editor.AcceptButton).PerformClick();
+            await Until(() => RowNamed(pane, "写真.確定.JPG") >= 0, 5000, "retry rename from same editor");
+            Assert(File.ReadAllText(Path.Combine(names, "写真.確定.JPG")) == "写真.原本.JPG" &&
+                   File.ReadAllText(Path.Combine(names, "案内")) == "README", "retry preserves both file contents");
+            pane.SelectTab(oldPane);
+            other.SelectTab(oldOther);
+            window.ActivatePane(window.Panes[0]);
+            if (failures.Count != 0) throw new Exception(String.Join(" / ", failures));
+        }
+    }
+}

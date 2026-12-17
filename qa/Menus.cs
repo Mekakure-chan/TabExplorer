@@ -1,0 +1,498 @@
+﻿using System;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    static partial class Check
+    {
+        // Open the real dropdown each time. Opening updates the active pane and clipboard commands.
+        static void WithMenu(MainWindow window, string text, Action<ToolStripMenuItem[]> check)
+        {
+            var button = window.Controls.OfType<ToolStrip>().Single().Items
+                .OfType<ToolStripDropDownButton>().Single(b => b.Text == text || b.AccessibleName == text);
+            button.ShowDropDown();
+            try
+            {
+                if (!button.DropDown.Visible) throw new Exception("Menu not visible: " + text);
+                check(button.DropDownItems.OfType<ToolStripMenuItem>().ToArray());
+            }
+            finally { button.HideDropDown(); }
+        }
+
+        static ToolStripMenuItem FindCommand(ToolStripMenuItem[] items, string text)
+        {
+            var direct = items.SingleOrDefault(i => i.Text == text);
+            if (direct != null) return direct;
+            var group = items.Single(i => (i.Text == "タブの操作" || i.Text == "選択" || i.Text == "枠を切り替える") &&
+                i.DropDownItems.OfType<ToolStripMenuItem>().Any(x => x.Text == text));
+            group.ShowDropDown();
+            return group.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == text);
+        }
+
+        static void ChooseMenu(MainWindow w, string menu, string text)
+        {
+            WithMenu(w, menu, items => {
+                var item = FindCommand(items, text);
+                if (!item.Enabled) throw new Exception("Command disabled: " + text);
+                item.PerformClick();
+            });
+        }
+
+        static T Setting<T>(Control root, string text) where T : Control
+        {
+            return SettingControls(root).OfType<T>().Single(c=>c.Text==text && c.Visible);
+        }
+        static System.Collections.Generic.IEnumerable<Control> SettingControls(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                yield return c;
+                foreach (var child in SettingControls(c)) yield return child;
+            }
+        }
+        static void SettingsEdit(MainWindow owner, Action<SettingsDialog> edit, bool confirm)
+        {
+            Exception failure = null;
+            using (var dialog = new SettingsDialog(owner))
+            {
+                dialog.Shown += (s,e) => {
+                    try
+                    {
+                        edit(dialog);
+                        var button = (Button)(confirm ? dialog.AcceptButton : dialog.CancelButton);
+                        if (!button.Enabled) throw new Exception("disabled settings button " + button.Text);
+                        button.PerformClick();
+                    }
+                    catch(Exception error)
+                    {
+                        failure = error;
+                        dialog.DialogResult = DialogResult.Cancel;
+                    }
+                };
+                var result = dialog.ShowDialog(owner);
+                if (failure != null) throw failure;
+                Assert(result==(confirm ? DialogResult.OK : DialogResult.Cancel),"settings dialog exits as requested");
+            }
+        }
+
+        static async Task CheckDriveAndContext(MainWindow w, Pane p)
+        {
+            var effect = typeof(Pane).GetMethod("Effect", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic);
+            const DragDropEffects both = DragDropEffects.Copy | DragDropEffects.Move;
+            Func<string[], int, DragDropEffects, DragDropEffects> drop = (files, keys, allowed) =>
+                (DragDropEffects)effect.Invoke(p,new object[] {
+                    new DragEventArgs(new DataObject(),keys,0,0,allowed,DragDropEffects.None),files,@"X:\to"});
+            var other = new[]{@"Y:\from\one"};
+            var same = new[]{@"X:\from\one"};
+            Assert(!w.Model.MoveAcrossDrives && drop(other,0,both)==DragDropEffects.Copy &&
+                drop(same,0,both)==DragDropEffects.Move,"legacy default copy across drives and move within drive");
+            Assert(drop(other,4,both)==DragDropEffects.Move && drop(other,4,DragDropEffects.Copy)==DragDropEffects.None,
+                "explicit Shift cannot bypass source restrictions");
+            var oldCache = w.Model.Cache;
+            SettingsEdit(w,dialog => {
+                Assert(Setting<RadioButton>(dialog,"コピーする（元を残す）").Checked &&
+                    !((Button)dialog.AcceptButton).Enabled,"copy is default and unchanged save is disabled");
+                Setting<RadioButton>(dialog,"移動する（元を残さない）").PerformClick();
+                Setting<RadioButton>(dialog,"画像の高画質化").PerformClick();
+                Setting<RadioButton>(dialog,"4倍").PerformClick();
+                Setting<RadioButton>(dialog,"WebP").PerformClick();
+                Setting<RadioButton>(dialog,"サムネイル").PerformClick();
+                Setting<Button>(dialog,"現在の場所を追加").PerformClick();
+                Setting<Button>(dialog,"現在の場所を追加").PerformClick();
+                Assert(SettingControls(dialog).OfType<ListBox>().Single().Items.Count == 1,
+                    "repeated exclusion is deduplicated");
+                Setting<Button>(dialog,"除外を解除").PerformClick();
+                Setting<RadioButton>(dialog,"基本設定").PerformClick();
+                Assert(Setting<RadioButton>(dialog,"移動する（元を残さない）").Checked &&
+                    !w.Model.MoveAcrossDrives && w.Model.SumiScale == 2,"draft retained without early apply");
+            },false);
+            Assert(!w.Model.MoveAcrossDrives && w.Model.SumiScale==2 && w.Model.SumiType=="png" &&
+                   w.Model.Cache.Excluded.Length==0,"cancel discards all pending pages");
+            SettingsEdit(w,dialog=>Setting<RadioButton>(dialog,"移動する（元を残さない）").PerformClick(),true);
+            Assert(w.Model.Cache==oldCache,"general setting does not reconfigure cache");
+            Assert(w.Model.MoveAcrossDrives && drop(other,0,both)==DragDropEffects.Move &&
+                drop(same,0,both)==DragDropEffects.Move && drop(other,8,both)==DragDropEffects.Copy,
+                "configured move leaves same-drive move and Ctrl copy");
+            Assert(drop(other,0,DragDropEffects.Copy)==DragDropEffects.Copy &&
+                drop(other,8,DragDropEffects.Move)==DragDropEffects.None,
+                "copy-only source protected and explicit Ctrl never moves");
+            Assert(drop(new[]{other[0],"invalid"},0,both)==DragDropEffects.None &&
+                drop(new[]{@"X:\to\item"},0,both)==DragDropEffects.None &&
+                drop(new[]{@"X:\to"},0,both)==DragDropEffects.None,"reject invalid mixed or recursive and same-folder drops");
+            WithMenu(w,"表示形式",items=>Assert(!items.Any(i=>i.Text.Contains("設定")) &&
+                items.Any(i=>i.Text=="サムネイルを再作成"), "view keeps current-tab commands only"));
+            SettingsEdit(w,dialog=>{
+                Assert(Setting<RadioButton>(dialog,"移動する（元を残さない）").Checked, "reopen shows move choice");
+                Setting<RadioButton>(dialog,"コピーする（元を残す）").PerformClick();
+            },true);
+            Assert(!w.Model.MoveAcrossDrives && drop(other,0,both)==DragDropEffects.Copy,"return to default via settings");
+            p.List.SelectedIndices.Add(0);
+            p.List.SelectedIndices.Add(1);
+            p.ContextAt(p.List.PointToScreen(new Point(20,30)));
+            await Until(()=>VisiblePopup(w)!=null,2000,"multiple image menu");
+            var popup=VisiblePopup(w);
+            var commands=popup.Items.OfType<ToolStripMenuItem>().ToArray();
+            Assert(commands[0].Text.Contains("見比べる") && !commands.Any(i=>i.Text=="名前の変更") &&
+                   commands.Any(i=>i.Text=="プロパティ") && commands.Last().Text.Contains("Windows"),
+                   "multiple images offer comparison and omit single-item actions");
+            Assert(commands.Single(i=>i.Text=="別の枠へ移動").DropDownItems.Count==3 &&
+                   commands.Single(i=>i.Text=="別の枠へコピー").DropDownItems.Count==3,
+                   "context targets exclude current pane");
+            p.List.SelectedIndices.Clear();
+            p.List.SelectedIndices.Add(2);
+            commands.Single(i=>i.Text=="別の枠へ移動").DropDownItems[0].PerformClick();
+            if(!popup.IsDisposed)popup.Close();
+            await Until(()=>popup.IsDisposed,2000,"dismiss stale menu");
+            Assert(w.OwnedForms.Length==0 && !w.IsTransferring && p.Selection().Single().EndsWith("c.txt"),
+                    "stale context command cannot act on a new selection");
+            p.List.SelectedIndices.Clear();
+        }
+
+        static async Task CheckMenus()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root, "commands")).FullName;
+            var file = Path.Combine(dir, "session.xml");
+            var saved = Session.Load(file);
+            saved.Layout = 4;
+            saved.Active = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                var pane = saved.Panes[i];
+                pane.Tabs.Clear();
+                pane.Tabs.Add(new FolderTab(Directory.CreateDirectory(Path.Combine(dir, i.ToString())).FullName));
+            }
+            string source = saved.Panes[0].Current.Path;
+            File.WriteAllBytes(Path.Combine(source, "a.png"), SolidPng(Color.Red));
+            File.WriteAllBytes(Path.Combine(source, "b.png"), SolidPng(Color.Blue));
+            File.WriteAllText(Path.Combine(source, "c.txt"), "test");
+            saved.Save(file);
+            using (var w = new MainWindow(file))
+            {
+                w.Show();
+                w.Activate();
+                var p = w.Panes[0];
+                var dest = w.Panes[1];
+                await Until(() => p.List.VirtualListSize == 3, 5000, "menu fixture");
+                p.FocusFiles();
+                await CheckDriveAndContext(w,p);
+                Assert(SearchTerms.NameFilter("春　*.jpg; *.png；*.webp")("春01.PNG") &&
+                       SearchTerms.NameFilter("春　*.jpg; *.png；*.webp")("春.webp") &&
+                       !SearchTerms.NameFilter("春 *.jpg;*.png")("夏.jpg") &&
+                       !SearchTerms.NameFilter("*.jpg;*.png")("春.jpg.bak") &&
+                       SearchTerms.NameFilter("A;B")("A;B.txt") && !SearchTerms.NameFilter("A;B")("A.txt"),
+                       "extension alternatives retain AND and literal semicolons");
+                Assert(SearchTerms.NameFilter("　JpG 春　")("春の旅行.jpg") &&
+                    !SearchTerms.NameFilter("春 JPG")("春の旅行.png"), "full width whitespace and AND across filename");
+                Assert(SearchTerms.NameFilter("\"A B\"")("1 A B.jpg") &&
+                    !SearchTerms.NameFilter("\"A B\"")("A -- B.jpg"), "quotes preserve literal filename spaces");
+                Assert(SearchTerms.NameFilter("*.JPG 01")("img_0102.jpg") &&
+                    !SearchTerms.NameFilter("*.jpg")("img.jpg.bak") &&
+                    SearchTerms.NameFilter("a*?b*.png")("a12b3.png") &&
+                    !SearchTerms.NameFilter("a?b.png")("ab.png"), "extension and character wildcard matching");
+                p.Filter("*.PNG");
+                Assert(p.List.VirtualListSize == 2 && dest.Tab.Filter == "", "extension filter excludes text files and stays local");
+                p.Filter("b　*.png");
+                Assert(p.List.VirtualListSize == 1 && p.List.Items[0].Text == "b.png", "combine keyword with extension");
+                p.Filter("");
+                WithMenu(w, "操作", items => Assert(!items.Single(x=>x.Text=="選択フォルダーを別タブで開く").Enabled,
+                    "folder command disabled without selection"));
+                ChooseMenu(w, "操作", "タブをピン留め");
+                WithMenu(w, "操作", items => Assert(p.Tab.Pinned && !FindCommand(items,"タブを閉じる").Enabled,
+                    "pin command disables close"));
+                ChooseMenu(w, "操作", "ピン留めを解除");
+                Assert(!p.Tab.Pinned, "unpin from menu");
+                Action<string> op = name => ChooseMenu(w, "操作", name);
+                Action<string> view = name => ChooseMenu(w, "表示形式", name);
+                Action<string> split = name => ChooseMenu(w, "分割", name);
+                Func<string, bool> enabled = name => {
+                    bool value = false;
+                    WithMenu(w, "操作", items => value = FindCommand(items, name).Enabled);
+                    return value;
+                };
+                Command(w,Keys.Alt | Keys.D4);
+                Assert(w.Active==w.Panes[3],"Alt+4 targets the fourth pane");
+                Command(w,Keys.Alt | Keys.D1);
+                Assert(w.Active==p,"Alt+1 returns to first pane");
+                var original = p.Tab;
+                var prefixRows = new[]{ new Entry { Name = "旅行.png" }, new Entry { Name = "Draft" }, new Entry { Name = "旅行記" } };
+                Assert(Pane.PrefixIndex(prefixRows, "旅行", 1) == 2 && Pane.PrefixIndex(prefixRows, "旅行.", 2) == 0 &&
+                       Pane.PrefixIndex(prefixRows, "dr", 2) == 1, "prefix Japanese, case and wrap");
+                Assert(Pane.PrefixIndex(prefixRows, "aft", 0) == -1 && Pane.PrefixIndex(prefixRows, "", 1) == -1 &&
+                       Pane.PrefixIndex(new Entry[0], "a", -1) == -1, "prefix misses and empty list");
+                Assert(!enabled("別の枠へコピー") && !enabled("次の選択項目"), "no review or pane copy without selection");
+                p.List.SelectedIndices.Clear();
+                p.List.SelectedIndices.Add(1);
+                var reviewed = p.RecycleSelection();
+                Assert(reviewed.Length == 1 && reviewed[0].Name == "b.png" && p.StillSelected(reviewed),
+                    "unchanged recycle selection accepted");
+                using (var review = new RecycleReview(w.Font, p.Tab.Path, reviewed))
+                {
+                    review.Shown += (sender,args) => review.BeginInvoke((Action)(() => {
+                        var confirm = review.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>()
+                            .Single(button => button.DialogResult == DialogResult.OK);
+                        confirm.PerformClick();
+                    }));
+                    Assert(review.ShowDialog(w) == DialogResult.OK, "explicit recycle button returns OK without invoking shell in test");
+                }
+                op("選択を反転");
+                WithMenu(w, "操作", items => {
+                    var copy = items.Single(i => i.Text == "別の枠へコピー");
+                    copy.ShowDropDown();
+                    var targets = copy.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Available).ToArray();
+                    Assert(targets.Length == 3 && targets.All(i => i.Enabled) && targets[0].ToolTipText == dest.Tab.Path &&
+                        targets[0].ShortcutKeyDisplayString == "Ctrl+Alt+2", "pane copy exposes other live destinations");
+                });
+                p.List.Items[1].Focused = true;
+                Command(w, Keys.F7);
+                Assert(p.List.FocusedItem.Index == 2 && p.Status.Text.Contains("2 / 2"), "F7 from unselected row");
+                Command(w, Keys.F7 | Keys.Shift);
+                Assert(p.List.FocusedItem.Index == 0 && p.Status.Text.Contains("1 / 2"), "Shift F7 reverse with position");
+                Assert(!p.StillSelected(reviewed), "changed selection invalidates recycle review");
+                Assert(p.List.SelectedIndices.Cast<int>().SequenceEqual(new[]{0,2}), "invert menu selects complement");
+                op("選択を反転");
+                Assert(p.List.SelectedIndices.Cast<int>().SequenceEqual(new[]{1}), "invert twice restores original selection");
+                WithMenu(w,"操作",items => Assert(items.Length == 15 && !items.Any(i => i.Text == "設定") && !items.Any(i => i.Text == "プロパティ" ||
+                    i.Text == "開いているタブを検索") && items.Any(i => i.Text == "タブの操作"), "compact operations menu without duplicate actions"));
+                WithMenu(w,"並べ替え",choices=>{
+                    Assert(choices.Length==8 && choices[0].Checked,"eight sort orders and current indicator");
+                    choices[3].PerformClick();
+                });
+                Assert(p.Tab.SortColumn==1 && p.Tab.Descending && Path.GetFileName(p.Selection().Single())=="b.png",
+                       "date sort retains selected file");
+                p.SortRows(0,false);
+                p.List.SelectedIndices.Clear();
+                Assert(!enabled("閉じたタブを戻す"), "menu starts with no closed tabs");
+                op("新しいタブ");
+                var opened = p.Tab;
+                Assert(p.PreviousTab == original && enabled("直前のタブに切り替え"), "prior tab enabled after new tab");
+                Command(w, Keys.Alt | Keys.Q);
+                Assert(p.Tab == original && p.PreviousTab == opened, "Alt Q returns to prior tab by identity");
+                op("直前のタブに切り替え");
+                Assert(p.Tab == opened, "prior tab menu switches back");
+                Command(w,Keys.Control | Keys.Shift | Keys.PageUp);
+                Assert(p.Tab==opened && p.State.Index==0 && p.State.Tabs[1]==original,"keyboard reorder preserves current tab");
+                Command(w,Keys.Control | Keys.Shift | Keys.PageDown);
+                Assert(p.Tab==opened && p.State.Index==1 && p.State.Tabs[0]==original,"keyboard reorder back");
+                op("タブを閉じる");
+                Assert(original != opened && p.Tab == original && enabled("閉じたタブを戻す"), "menu close enables reopen");
+                dest.FocusFiles();
+                Assert(!enabled("閉じたタブを戻す"), "closed tabs are local to each pane");
+                p.FocusFiles();
+                op("閉じたタブを戻す");
+                Assert(p.Tab == opened && !enabled("閉じたタブを戻す"), "menu restores last tab and disables reopen");
+                opened.Pinned = true;
+                var activeButton = p.Controls.OfType<FlowLayoutPanel>().Single().Controls
+                    .OfType<FolderButton>().Single(b => b.Tag == opened);
+                Assert(activeButton.CloseBox.IsEmpty && !enabled("タブを閉じる"), "pinned tab has no close target");
+                opened.Pinned = false;
+                Assert(!activeButton.CloseBox.IsEmpty, "active regular tab has close target");
+                dest.FocusFiles();
+                Assert(activeButton.CloseBox.IsEmpty, "inactive pane cannot close tab on first click");
+                p.FocusFiles();
+
+                view("隠し項目を表示");
+                await Until(()=>p.List.VirtualListSize==3,5000,"show hidden menu completes");
+                Assert(p.Tab.ShowHidden && p.Tab.NewWithView(source).ShowHidden && TabSet.Copy(p.State)[p.State.Index].ShowHidden,
+                    "hidden preference inherited by view copy and tab set");
+                view("隠し項目を表示");
+                await Until(()=>p.List.VirtualListSize==3,5000,"hide again");
+                Assert(!p.Tab.ShowHidden, "hidden preference toggled off");
+                p.SetThumbnailSize(2);
+                p.List.SelectedIndices.Clear();
+                p.List.SelectedIndices.Add(1);
+                string selectedPath = p.Selection().Single();
+                for (int order = 0; order < 8; order++)
+                {
+                    WithMenu(w, "並べ替え", choices => choices[order].PerformClick());
+                    WithMenu(w, "並べ替え", choices => Assert(choices.Length == 8 && choices.Single(i => i.Checked) == choices[order] &&
+                        p.Tab.SortColumn == order / 2 && p.Tab.Descending == (order % 2 == 1) && p.Tab.Pictures &&
+                        p.Tab.ThumbnailSize == 2 && p.Selection().Single() == selectedPath, "large thumbnail order keeps file " + order));
+                }
+                p.List.SelectedIndices.Clear();
+                p.ContextAt(p.List.PointToScreen(new Point(18, 26)));
+                await Until(() => VisiblePopup(w) != null, 3000, "background sort menu visible");
+                var background = VisiblePopup(w);
+                Assert(background.Items.Cast<ToolStripItem>().Any(i => i.Text == "このフォルダーのプロパティ"), "folder properties remains available");
+                var orders = background.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "並べ替え");
+                orders.ShowDropDown();
+                var options = orders.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
+                Assert(options.Length == 8 && options[7].Checked, "background reflects current size sort");
+                options[0].PerformClick();
+                if (!background.IsDisposed) background.Close();
+                Assert(p.Tab.SortColumn == 0 && !p.Tab.Descending && p.Tab.Pictures, "background menu sorts large thumbnails");
+                p.SetView(false);
+                var names = new[]{ "1画面", "左右2枠", "上下2枠", "左2枠・右1枠", "左1枠・右2枠", "4枠" };
+                var modes = new[]{ 1, 2, 3, 5, 6, 4 };
+                for (int i = 0; i < names.Length; i++)
+                {
+                    split(names[i]);
+                    WithMenu(w, "分割", items => {
+                        var jump = items.Single(x => x.Text == "枠を切り替える");
+                        Assert(jump.Available == (i != 0) && items.Count(x => x.Available) == (i == 0 ? 6 : 10),
+                            "compact layout commands " + names[i]);
+                        if (jump.Available)
+                        {
+                            jump.ShowDropDown();
+                            var targets = jump.DropDownItems.OfType<ToolStripMenuItem>().Skip(2).Where(x => x.Available).ToArray();
+                            Assert(targets.Length == PaneLayout.VisibleCount(modes[i]) && targets.Count(x => x.Checked) == 1,
+                                "pane submenu current position " + names[i]);
+                            jump.HideDropDown();
+                        }
+                        var ratios = items.Single(x=>x.Text=="分割比率");
+                        var group = ratios.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
+                        Assert(ratios.Enabled==(i!=0) && group.Length==6 && group.All(x=>x.Enabled==x.Available) &&
+                            group.Take(3).All(x=>x.Enabled==(i!=0 && i!=2)) &&
+                            group.Skip(3).All(x=>x.Enabled==(i>=2)), "split ratio axes match " + names[i]);
+                    });
+                    WithMenu(w, "分割", items => Assert(w.Model.Layout == modes[i] &&
+                        items.Single(x => x.Checked).Text == names[i] &&
+                        w.Panes.Count(x => x.Visible) == PaneLayout.VisibleCount(modes[i]) &&
+                        items.Skip(6).All(x => x.Enabled == (i != 0) && x.Available == (i != 0)), "layout menu " + names[i]));
+                }
+                split("次の枠へ");
+                Assert(w.Active == dest, "menu next pane");
+                split("前の枠へ");
+                split("この枠を広げる");
+                WithMenu(w, "分割", items => Assert(w.Active == p && w.Panes.Count(x => x.Visible) == 1 &&
+                    !items.Single(x => x.Text == "均等に分割").Available && !items.Single(x => x.Text == "分割比率").Available &&
+                    items.Single(x => x.Text == "枠を切り替える").Available, "menu previous pane and expand"));
+                split("分割に戻す");
+                Assert(w.Panes.All(x => x.Visible), "menu restore from expanded pane");
+                await Until(() => p.List.VirtualListSize == 3, 5000, "visible list");
+                for(int key=1;key<=4;key++)
+                {
+                    Command(w, Keys.Control | Keys.Shift | (Keys)((int)Keys.D0 + key));
+                    Assert(key==4 ? !p.Tab.Pictures : p.Tab.Pictures && p.Tab.ThumbnailSize==3-key,
+                        "view shortcut " + key);
+                }
+                foreach (var size in new[]{ 0, 2, 1 })
+                {
+                    var name = "サムネイル　" + new[]{ "小", "標準", "大" }[size];
+                    view(name);
+                    WithMenu(w, "表示形式", items => Assert(p.Tab.Pictures && p.Tab.ThumbnailSize == size &&
+                        items.Single(x => x.Checked).Text == name && !items.Single(x=>x.Text.StartsWith("列幅")).Available &&
+                        items.Single(x=>x.Text.StartsWith("サムネイル枠")).Available, "menu " + name));
+                }
+                view("サムネイル枠を正方形にする");
+                Assert(p.Tab.SquareThumbnails && !original.SquareThumbnails, "square frames affect only current tab");
+                view("サムネイル枠を正方形にする");
+                view("詳細一覧");
+                WithMenu(w, "表示形式", items => Assert(items.Single(i => i.Text.StartsWith("列幅")).Available &&
+                    !items.Single(i => i.Text.StartsWith("サムネイル枠")).Available && items.Count(i => i.Available) == 7,
+                    "details view shows relevant options only"));
+                p.List.Columns[0].Width = 45;
+                view("列幅を自動調整に戻す");
+                Assert(!p.Tab.Pictures && p.List.Columns[0].Width > 45, "details and column reset menu");
+                p.List.SelectedIndices.Clear();
+                foreach (int count in new[]{ 0, 1, 2 })
+                {
+                    if (count > 0) p.List.SelectedIndices.Add(count - 1);
+                    WithMenu(w, "画像プレビュー", items => Assert(items[0].Enabled == (count > 0) &&
+                        items[1].Enabled == (count > 1) && items[1].Available == (count > 0), "image menu selection count " + count));
+                    Assert(enabled("コピー") == (count > 0) && enabled("切り取り") == (count > 0) &&
+                        enabled("ごみ箱へ") == (count > 0) && enabled("名前の変更") == (count == 1),
+                        "file menu selection count " + count);
+                }
+                var search = w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripControlHost>()
+                    .Select(h => h.Control).OfType<SearchField>().Single();
+                var both = p.Selection();
+                p.List.Items[1].Focused = true;
+                search.Text = "missing";
+                WithMenu(w, "画像プレビュー", items => Assert(items.All(x => !x.Enabled) &&
+                    p.List.VirtualListSize == 0 && p.Selection().Length == 0, "preview flushes pending zero-hit filter"));
+                search.Text = "missing2";
+                w.ClearPaneFilter(p);
+                Assert(p.Selection().SequenceEqual(both) && p.List.FocusedItem.Index == 1,
+                    "clearing repeated zero-hit queries restores selection and focus");
+                search.Text = "missing";
+                WithMenu(w, "操作", items => Assert(!items.Single(i => i.Text == "ごみ箱へ").Enabled &&
+                    !items.Single(i => i.Text == "コピー").Enabled && p.Selection().Length == 0,
+                    "file menu flushes pending filter before enabling commands"));
+                search.Text = "b.png";
+                WithMenu(w, "操作", items => Assert(items.Single(i => i.Text == "名前の変更").Enabled &&
+                    p.Selection().SequenceEqual(both.Skip(1)), "correction restores only matching files"));
+                w.ClearPaneFilter(p);
+                Assert(p.Selection().SequenceEqual(both.Skip(1)), "clearing does not reselect a filtered-out file");
+                p.List.SelectedIndices.Clear();
+                p.Filter("missing");
+                p.Filter("");
+                Assert(p.Selection().Length == 0, "explicit deselection survives a failed search");
+                p.List.SelectedIndices.Add(2);
+                WithMenu(w, "画像プレビュー", items => Assert(items.All(x => !x.Enabled), "text file cannot be previewed as image"));
+                p.List.SelectedIndices.Clear();
+                p.ContextAt(p.List.PointToScreen(new Point(20, 30)));
+                await ClickPopupCommand(w, "更新");
+                await Until(() => p.List.VirtualListSize == 3, 5000, "menu refresh");
+
+                var caption = p.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>()
+                    .Single(b => b.Tag == original);
+                Action openTabMenu = () => {
+                    PostMessage(caption.Handle, 0x204, (IntPtr)2, (IntPtr)0x50005);
+                    PostMessage(caption.Handle, 0x205, IntPtr.Zero, (IntPtr)0x50005);
+                };
+                openTabMenu();
+                await Until(() => VisiblePopup(w) != null, 3000, "tab menu");
+                var popup = VisiblePopup(w);
+                var transfer = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "タブを別の枠へ移動");
+                Assert(transfer.DropDownItems.Count == 3 && transfer.DropDownItems[2].Text.StartsWith("枠 4（右下）"),
+                    "move tab menu shows numbered positions");
+                var other = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "別の枠にタブを複製");
+                other.ShowDropDown();
+                Assert(other.DropDownItems.Count == 3, "open in pane lists the three other visible panes");
+                other.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text.StartsWith("枠 4")).PerformClick();
+                popup.Close();
+                await Until(() => popup.IsDisposed, 3000, "nested tab menu closed");
+                Assert(w.Active == w.Panes[3] && w.Active.Tab.Path == source && w.Active.Tab != original &&
+                    p.Tab == opened && dest.State.Tabs.Count == 1, "nested tab command targets fourth pane only");
+                p.FocusFiles();
+                var clip = offscreen && !Environment.UserInteractive ? Clipboard.GetDataObject() : null;
+                if (offscreen && !Environment.UserInteractive && (clip == null || clip.GetFormats().Length == 0))
+                {
+                    try
+                    {
+                        openTabMenu();
+                        await ClickPopupCommand(w, "フォルダーのパスをコピー");
+                        Assert(Clipboard.GetText() == source, "tab context copies folder path");
+                        p.List.SelectedIndices.Add(0);
+                        var path = p.Selection().Single();
+                        op("パスをコピー");
+                        Assert(Clipboard.GetText() == path && !enabled("貼り付け"), "path text cannot be pasted as a file");
+                        dest.FocusFiles();
+                        dest.ContextAt(dest.List.PointToScreen(new Point(20, 30)));
+                        var blank = VisiblePopup(w);
+                        Assert(!blank.Items.Cast<ToolStripItem>().Single(i => i.Text == "貼り付け").Enabled,
+                            "background paste disabled for path text");
+                        blank.Close();
+                        await Until(() => blank.IsDisposed, 3000, "dismiss background menu");
+                        p.FocusFiles();
+                        op("コピー");
+                        dest.FocusFiles();
+                        Assert(enabled("貼り付け"), "copied file enables paste");
+                        op("貼り付け");
+                        var copy = Path.Combine(dest.Tab.Path, Path.GetFileName(path));
+                        await Until(() => !w.IsTransferring && File.Exists(copy) && dest.List.VirtualListSize == 1, 8000, "paste file");
+                        Assert(File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(path)), "menu paste copies file bytes");
+                        dest.List.SelectedIndices.Add(0);
+                        op("切り取り");
+                        var target = w.Panes[2];
+                        target.FocusFiles();
+                        target.ContextAt(target.List.PointToScreen(new Point(20, 30)));
+                        await ClickPopupCommand(w, "貼り付け");
+                        var moved = Path.Combine(target.Tab.Path, Path.GetFileName(path));
+                        await Until(() => !w.IsTransferring && File.Exists(moved) && !File.Exists(copy), 8000, "background paste move");
+                        Assert(!enabled("貼り付け") && File.ReadAllBytes(moved).SequenceEqual(File.ReadAllBytes(path)),
+                            "cut and background paste move file and retire clipboard command");
+                    }
+                    finally { Clipboard.Clear(); }
+                }
+                w.Close();
+                await Until(() => w.IsDisposed, 5000, "menu test closed");
+            }
+        }
+    }
+}

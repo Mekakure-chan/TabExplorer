@@ -1,0 +1,2180 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Drawing;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Collections.Generic;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    sealed partial class Entry
+    {
+        public string Path, Name, Kind, Key;
+        public bool Folder, Image, Cover, OwnIcon, Hidden, Offline;
+        internal System.Drawing.Size? Pixels;
+        public string Caption { get { return Hidden ? "〔隠し〕" + Name : Name; } }
+        public string IconKey;
+        public string Volume;
+        public long Modified;
+        public bool ForcePicture;
+        public long Size;
+        public DateTime Date;
+        public static Entry From(FileSystemInfo f, string volume = null)
+        {
+            bool folder = (f.Attributes & FileAttributes.Directory) != 0;
+            string ext = f.Extension.ToLowerInvariant();
+            long size = folder ? 0 : ((FileInfo)f).Length;
+            DateTime date = f.LastWriteTime;
+            bool own = !folder && (ext == ".exe" || ext == ".lnk" || ext == ".ico" ||
+                ext == ".cur" || ext == ".url" || ext == ".scr" || ext == ".cpl" || ext == ".appref-ms") &&
+                (f.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) == 0 &&
+                !f.FullName.StartsWith(@"\\", StringComparison.Ordinal);
+            string key = f.FullName + "|" + date.Ticks + "|" + size + (folder ? "|D" : "");
+            return new Entry { Path = f.FullName,
+                               Modified = f.LastWriteTimeUtc.Ticks,
+                               Offline = (f.Attributes & FileAttributes.Offline) != 0,
+                               Hidden = (f.Attributes & FileAttributes.Hidden) != 0,
+                               Volume = (f.Attributes & (FileAttributes.Offline | FileAttributes.ReparsePoint | FileAttributes.Hidden)) == 0 ? volume : null,
+                               OwnIcon = own, IconKey = own ? key + "|I" : "|A" + ext,
+                               Name = f.Name,
+                               Folder = folder,
+                               Cover = folder && (f.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) == 0,
+                               Image = !folder && Pictures.IsImageExtension(ext),
+                               Size = size,
+                               Date = date,
+                               Kind = folder ? "フォルダー" : ext.TrimStart('.').ToUpperInvariant(),
+                               Key = key };
+        }
+    }
+    sealed partial class FileList : ListView
+    {
+        // LVM_SETITEMSTATE with index -1 updates the entire virtual list in one notification.
+        [StructLayout(LayoutKind.Sequential)]
+        struct NativeListItem
+        {
+            public uint Mask;
+            public int Item, SubItem;
+            public uint State, StateMask;
+            public IntPtr Text;
+            public int TextCapacity, Image;
+            public IntPtr Param;
+            public int Indent, GroupId;
+            public uint ColumnCount;
+            public IntPtr Columns, ColumnFormats;
+            public int Group;
+        }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr index, ref NativeListItem item);
+        public void SelectAllRows()
+        {
+            if (VirtualListSize == 0) return;
+            const uint Selected = 2;
+            var item = new NativeListItem { StateMask = Selected, State = Selected };
+            SendMessage(Handle, 0x102B, new IntPtr(-1), ref item);
+        }
+        internal void InvertRows()
+        {
+            int total=VirtualListSize, count=SelectedIndices.Count;
+            if(total==0)return;
+            if(count==0){SelectAllRows();return;}
+            if(count==total){SelectedIndices.Clear();return;}
+            // Change the whole list once, then correct only the smaller set.
+            bool startSelected=count<=total/2;
+            var selected=new System.Collections.BitArray(total);
+            foreach(int i in SelectedIndices)selected[i]=true;
+            if(startSelected)SelectAllRows();
+            else SelectedIndices.Clear();
+            var item=new NativeListItem {StateMask=2,State=startSelected ? 0u : 2u};
+            for(int i=0;i<total;i++)
+                if(selected[i]==startSelected)SendMessage(Handle,0x102B,(IntPtr)i,ref item);
+        }
+        public event Action<int> Zoom;
+        public event Action BeforeScroll;
+        internal int ScrollOffset { get { return IsHandleCreated ? GetScrollPos(Handle, 1) : 0; } }
+        public event Func<bool> PreviewRequested;
+        int wheelRemainder;
+        [DllImport("user32.dll")]
+        static extern int GetScrollPos(IntPtr window, int bar);
+        int lastThumbnailClick;
+        bool scrolledAfterClick;
+        bool RecentThumbnailClick
+        {
+            get { return unchecked((uint)(Environment.TickCount - lastThumbnailClick)) <
+                         (uint)(SystemInformation.DoubleClickTime + 250); }
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keys)
+        {
+            if (keys == Keys.Space && PreviewRequested != null)
+            {
+                // After Space closes a preview, Windows sends subsequent repeats to this list.
+                if ((msg.LParam.ToInt64() & 0x40000000L) != 0 || PreviewRequested()) return true;
+            }
+            return base.ProcessCmdKey(ref msg, keys);
+        }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x004E && PaintColumnHeader(ref m)) return;
+            const int MouseWheel = 0x020A, ControlDown = 8;
+            long data = m.WParam.ToInt64();
+            const int KeyDown = 0x0100, VerticalScroll = 0x0115;
+            // Commit the pending resize before the native control applies a new
+            // scroll. Otherwise the debounce timer restores the earlier viewport.
+            if (BeforeScroll != null &&
+                (m.Msg == MouseWheel || m.Msg == VerticalScroll ||
+                 (m.Msg == KeyDown && data >= (int)Keys.PageUp && data <= (int)Keys.Down)))
+                BeforeScroll();
+            if (m.Msg == MouseWheel && (data & ControlDown) != 0 && View == View.LargeIcon && Zoom != null)
+            {
+                wheelRemainder += (short)(data >> 16);
+                int steps = wheelRemainder / 120;
+                wheelRemainder %= 120;
+                if (steps != 0) Zoom(steps);
+                return;
+            }
+            const int LeftDown = 0x0201, Timer = 0x0113;
+            if (m.Msg == MouseWheel) wheelRemainder = 0;
+            if (m.Msg == LeftDown && View == View.LargeIcon)
+            {
+                lastThumbnailClick = Environment.TickCount;
+                scrolledAfterClick = false;
+            }
+            else if (m.Msg == MouseWheel || m.Msg == VerticalScroll)
+                scrolledAfterClick = View == View.LargeIcon && RecentThumbnailClick;
+            else if (m.Msg == Timer && scrolledAfterClick && RecentThumbnailClick &&
+                     View == View.LargeIcon && MouseButtons == MouseButtons.None)
+            {
+                // Native icon view can reveal the previous click after a double-click
+                // interval. Let the timer finish, but keep the user's newer viewport.
+                const int VerticalBar = 1, ScrollList = 0x1014;
+                int top = GetScrollPos(m.HWnd, VerticalBar);
+                base.WndProc(ref m);
+                if (IsHandleCreated && Handle == m.HWnd && View == View.LargeIcon)
+                {
+                    int delta = top - GetScrollPos(m.HWnd, VerticalBar);
+                    if (delta != 0) SendMessage(m.HWnd, ScrollList, IntPtr.Zero, (IntPtr)delta);
+                }
+                return;
+            }
+            base.WndProc(ref m);
+            if (m.Msg == 0x204E && m.LParam != IntPtr.Zero && IsHandleCreated && !IsDisposed)
+            {
+                ObserveFocus(m.LParam);
+                if (!SystemInformation.HighContrast) PaintFileItem(ref m);
+            }
+            if (m.Msg == 0x000F && dropRow >= 0)
+            {
+                var box = DropBounds(dropRow);
+                if (box.Width <= 2 || box.Height <= 2) return;
+                using (var g = CreateGraphics())
+                using (var pen = new Pen(ExplorerColors.DropEdge, Math.Max(1, LogicalToDeviceUnits(2))))
+                {
+                    pen.Alignment = System.Drawing.Drawing2D.PenAlignment.Inset;
+                    g.DrawRectangle(pen, box.X, box.Y, box.Width - 1, box.Height - 1);
+                }
+            }
+        }
+        int dropRow = -1;
+        Rectangle DropBounds(int index)
+        {
+            if (!IsHandleCreated || index < 0 || index >= VirtualListSize) return Rectangle.Empty;
+            var box = GetItemRect(index);
+            if (View == View.Details) { box.X = 0; box.Width = ClientSize.Width; }
+            return box;
+        }
+        public void MarkDropRow(int index)
+        {
+            if (index == dropRow) return;
+            var old = DropBounds(dropRow);
+            dropRow = index;
+            if (!old.IsEmpty) Invalidate(old);
+            var next = DropBounds(index);
+            if (!next.IsEmpty) Invalidate(next);
+        }
+        public FileList()
+        {
+            DoubleBuffered = true;
+        }
+    }
+    sealed class TabStrip : FlowLayoutPanel
+    {
+        public int RowHeight { get; set; }
+
+        protected override void WndProc(ref Message m)
+        {
+            const int VerticalScrollMessage = 0x115, MouseWheelMessage = 0x20A;
+            if ((m.Msg != VerticalScrollMessage && m.Msg != MouseWheelMessage) || RowHeight < 1)
+            {
+                base.WndProc(ref m);
+                return;
+            }
+            int before = -AutoScrollPosition.Y;
+            base.WndProc(ref m);
+            int after = -AutoScrollPosition.Y;
+            if (after == before || !VerticalScroll.Visible) return;
+            int row = after > before ? (after + RowHeight - 1) / RowHeight : after / RowHeight;
+            AutoScrollPosition = new Point(-AutoScrollPosition.X, row * RowHeight);
+        }
+    }
+
+    sealed partial class Pane : Panel
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l);
+        [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling=true)]
+        static extern int StrCmpLogicalW(string left, string right);
+        internal static readonly IComparer<string> FileNames = Comparer<string>.Create(StrCmpLogicalW);
+        readonly ToolTip paths = new ToolTip();
+        public readonly PaneState State;
+        public FolderTab Tab
+        {
+            get {
+                return State.Current;
+            }
+        }
+        readonly MainWindow host;
+        readonly List<KeyValuePair<int, FolderTab>> recentlyClosed = new List<KeyValuePair<int, FolderTab>>();
+        readonly TabStrip strip =
+            new TabStrip { Dock = DockStyle.Top, WrapContents = true, AutoScroll = true, Height = 30,
+                                  Margin = Padding.Empty };
+        readonly Button addTab = new Button { Text = "+", AccessibleName = "新しいタブ", Height = 25,
+                                              Width = 30, Margin = new Padding(0,1,0,1), TabStop = false };
+        public readonly FileList List = new FileList();
+        // Treat the empty message as part of the list background for clicks and drops.
+        sealed class EmptyMessage : Label
+        {
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == 0x84) { m.Result = new IntPtr(-1); return; }
+                base.WndProc(ref m);
+            }
+        }
+        readonly Label emptyMessage = new EmptyMessage { Visible = false, TabStop = false,
+            TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true,
+            Text = "このフォルダーは空です" };
+        readonly LinkLabel noMatches = new LinkLabel { Visible = false, TabStop = false, UseMnemonic = false,
+            TextAlign = ContentAlignment.MiddleCenter, AccessibleName = "該当なし・絞り込みを解除",
+            LinkBehavior = LinkBehavior.AlwaysUnderline };
+        internal readonly Label Status = new Label { Dock = DockStyle.Bottom, Visible = false,
+                                            TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+        ImageList small = Pictures.Icons(16, 16);
+        ImageList large = Pictures.Icons(Pictures.Width, Pictures.Height);
+        readonly Dictionary<string, int> slots =
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        readonly Queue<string> cached = new Queue<string>();
+        readonly Stack<int> freeSlots = new Stack<int>();
+        readonly HashSet<string> failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly Queue<int> pending = new Queue<int>();
+        readonly HashSet<int> queued = new HashSet<int>();
+        Entry[] all = new Entry[0], rows = new Entry[0];
+        CancellationTokenSource cancel;
+        FolderWatch watcher;
+        readonly System.Windows.Forms.Timer change = new System.Windows.Forms.Timer { Interval = 450 };
+        readonly System.Windows.Forms.Timer resizeGrid = new System.Windows.Forms.Timer { Interval = 140 };
+        CancellationTokenSource coverRead;
+        int version;
+        bool live, loaded, refreshAgain;
+        public bool Live
+        {
+            get {
+                return live;
+            }
+        }
+        static readonly SemaphoreSlim readers = new SemaphoreSlim(2);
+        public Pane(MainWindow owner, PaneState state)
+        {
+            host = owner;
+            State = state;
+            Font = owner.Font;
+            Padding = new Padding(2);
+            strip.Padding = new Padding(3, 1, 3, 1);
+            addTab.FlatStyle = FlatStyle.Flat;
+            addTab.Height = Math.Max(25, Font.Height + 9);
+            Status.Height = Math.Max(22, Font.Height + 7);
+            Status.Padding = new Padding(6, 0, 4, 0);
+            Status.UseMnemonic = false;
+            MouseEventHandler focusPane = (s, e) => {
+                if (e.Button == MouseButtons.Left) FocusFiles();
+            };
+            Status.MouseDown += focusPane;
+            strip.MouseDown += focusPane;
+            MouseDown += focusPane;
+            ApplyColors();
+            List.Dock = DockStyle.Fill;
+            List.BorderStyle = BorderStyle.None;
+            List.FullRowSelect = true;
+            List.HideSelection = false;
+            List.VirtualMode = true;
+            List.LabelWrap = false;
+            List.ShowItemToolTips = true;
+            List.View = View.Details;
+            List.SmallImageList = small;
+            List.LargeImageList = large;
+            List.Zoom += steps =>
+            {
+                SetThumbnailSize(Math.Max(0, Math.Min(2, Tab.ThumbnailSize + steps)));
+            };
+            List.AllowDrop = true;
+            List.AccessibleName = "ファイル一覧";
+            List.Columns.Add("名前", LogicalToDeviceUnits(245));
+            List.Columns.Add("更新日時", LogicalToDeviceUnits(135));
+            List.Columns.Add("種類", LogicalToDeviceUnits(85));
+            List.Columns.Add("サイズ", LogicalToDeviceUnits(90), HorizontalAlignment.Right);
+            List.ColumnWidthChanging += (s, e) => {
+                if (fittingColumns) return;
+                if (e.ColumnIndex == 1 && dateOnly) { dateOnly = false; List.Invalidate(); }
+                var widths = manualWidths[detailProfile];
+                if (widths == null)
+                    widths = manualWidths[detailProfile] = List.Columns.Cast<ColumnHeader>().Select(c => c.Width).ToArray();
+                widths[e.ColumnIndex] = e.NewWidth;
+                manualDateOnly[detailProfile] = dateOnly;
+            };
+            // Updating the header inside WM_SIZE can leave a stale horizontal
+            // scrollbar after a wide details list returns to a narrow pane.
+            bool fitQueued = false;
+            List.SizeChanged += (s, e) => {
+                if (!live || List.Width <= 0) return;
+                if (!fitQueued && List.View == View.Details && List.IsHandleCreated)
+                {
+                    fitQueued = true;
+                    List.BeginInvoke((Action)(() => {
+                        fitQueued = false;
+                        if (!IsDisposed && !Disposing && live) FitDetailColumns();
+                    }));
+                }
+                resizeGrid.Stop();
+                resizeGrid.Start();
+            };
+            resizeGrid.Tick += (s, e) => FinishResize();
+            releaseTiles.Tick += (s,e) => ReleaseUnusedTiles();
+            List.BeforeScroll += () => {
+                if (resizeGrid.Enabled && !applyingRows) FinishResize();
+                if (Tab.Pictures)
+                {
+                    previousScroll = List.ScrollOffset;
+                    lastScroll = Environment.TickCount;
+                    pictureDirection = 1;
+                }
+            };
+            Controls.Add(List);
+            List.Controls.Add(emptyMessage);
+            List.Controls.Add(noMatches);
+            noMatches.LinkClicked += (s, e) => host.ClearPaneFilter(this);
+            List.SizeChanged += (s, e) => {
+                if (noMatches.Visible) PlaceNoMatches();
+                if (emptyMessage.Visible) PlaceEmptyMessage();
+            };
+            Controls.Add(Status);
+            Controls.Add(strip);
+            List.SearchForVirtualItem += (s,e) => {
+                if (e.IsTextSearch && loaded && !applyingRows && rows.Length == List.VirtualListSize)
+                    e.Index = PrefixIndex(rows, e.Text, e.StartIndex);
+            };
+            List.RetrieveVirtualItem += (s, e) =>
+            {
+                if (e.ItemIndex >= rows.Length)
+                {
+                    e.Item = new ListViewItem("");
+                    return;
+                }
+                Entry r = rows[e.ItemIndex];
+                int image = r.Folder ? 0 : !Tab.Pictures && r.Image ? 2 : 1, slot;
+                if (Tab.Pictures && (r.Image || r.Cover))
+                {
+                    if (slots.TryGetValue(r.Key, out slot))
+                        image = slot;
+                    else if (!failed.Contains(r.Key) && queued.Add(e.ItemIndex))
+                    {
+                        pending.Enqueue(e.ItemIndex);
+                        host.WakePictures();
+                    }
+                }
+                if (!r.Folder && (!Tab.Pictures || !r.Image || failed.Contains(r.Key)))
+                    image = FileSlot(r, e.ItemIndex, image);
+                int width = Tab.Pictures ? List.ThumbnailLabelWidth :
+                    List.Columns[0].Width - small.ImageSize.Width - LogicalToDeviceUnits(13);
+                string label = r.VisibleName(List, width);
+                e.Item = new ListViewItem(
+                    new[] { label, r.Date.ToString(dateOnly ? "yyyy/MM/dd" : "yyyy/MM/dd HH:mm"), r.Kind,
+                            r.Folder ? "" : DisplaySize(r.Size) },
+                    image);
+                if (!Tab.Pictures && (dateOnly || List.Columns[2].Width == 0 || List.Columns[3].Width == 0))
+                    e.Item.ToolTipText = r.Name + "\n" + r.Kind + "　" + r.Date.ToString("yyyy/MM/dd HH:mm") +
+                        (r.Folder ? "" : "　" + DisplaySize(r.Size));
+                else if (label != r.Caption) e.Item.ToolTipText = r.Name;
+            };
+            List.Enter += (s, e) => { host.ActivatePane(this); RevealTab(); };
+            List.Leave += (s, e) => CancelDeferredPreview();
+            List.PreviewRequested += () =>
+            {
+                if (afterFilterLoad == FilterAction.None) return PreviewSelection();
+                afterFilterLoad = FilterAction.Preview;
+                return true;
+            };
+            List.RowFocusChanged += () => { if (host.Active == this && !host.IsDisposed) host.RefreshSummary(); };
+            List.SelectedIndexChanged += (s, e) => { review = null; UpdateStatus(); };
+            List.VirtualItemsSelectionRangeChanged += (s, e) => { review = null; UpdateStatus(); };
+            List.KeyDown += (s, e) => EndReview();
+            List.MouseDown += (s, e) => EndReview();
+            List.MouseDown += (s, e) =>
+            {
+                host.ActivatePane(this);
+                RevealTab();
+                if (e.Button == MouseButtons.Right)
+                {
+                    var hit = List.GetItemAt(e.X, e.Y);
+                    if (hit == null)
+                        List.SelectedIndices.Clear();
+                    else if (!hit.Selected)
+                    {
+                        List.SelectedIndices.Clear();
+                        hit.Selected = true;
+                    }
+                }
+            };
+            List.MouseUp += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Right)
+                    ContextAt(List.PointToScreen(e.Location), (ModifierKeys & Keys.Shift) != 0);
+            };
+            List.ItemActivate += (s, e) => OpenSelection();
+            List.ColumnClick += (s, e) => SortRows(e.Column,Tab.SortColumn == e.Column && !Tab.Descending);
+            List.ItemDrag += (s, e) =>
+            {
+                var files = Selection();
+                if (files.Length > 0)
+                {
+                    var data = new DataObject(DataFormats.FileDrop, files);
+                    try { List.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move); }
+                    finally { host.EndFileDrop(null); }
+                }
+            };
+            RegisterTabTarget(List);
+            RegisterTabTarget(strip);
+            RegisterTabTarget(addTab);
+            RegisterTabTarget(noMatches);
+            change.Tick += (s, e) =>
+            {
+                change.Stop();
+                if (!live)
+                    return;
+                if (cancel != null)
+                    refreshAgain = true;
+                else
+                    Reload(true);
+            };
+            strip.SizeChanged += (s, e) => { FitStrip(); RevealTab(); };
+            SizeChanged += (s, e) => { FitStrip(); RevealTab(); };
+            strip.VisibleChanged += (s, e) => { if (strip.Visible) { FitStrip(); RevealTab(); } };
+            paths.SetToolTip(addTab, "このフォルダーを新しいタブで開く  Ctrl+T");
+            addTab.Click += (s, e) => { host.ActivatePane(this); AddTab(Tab.Path, true); };
+            strip.Controls.Add(addTab);
+            InstallOverflowTools();
+            RenderTabs();
+        }
+        int DropFolder(DragEventArgs e)
+        {
+            var p = List.PointToClient(new Point(e.X, e.Y));
+            var item = List.GetItemAt(p.X, p.Y);
+            return item != null && item.Index >= 0 && item.Index < rows.Length && rows[item.Index].Folder ? item.Index : -1;
+        }
+        DragDropEffects Effect(DragEventArgs e, string[] files, string dest)
+        {
+            if (files.Length == 0) return DragDropEffects.None;
+            bool same = true;
+            try
+            {
+                string root = Path.GetPathRoot(dest);
+                foreach (string path in files)
+                {
+                    // Reject the complete drop if an external source included a bad path,
+                    // even after an item from another drive. Do not contact disks on hover.
+                    string from = Actions.TransferRoot(path);
+                    if (from == null) return DragDropEffects.None;
+                    if (!String.Equals(from, root, StringComparison.OrdinalIgnoreCase))
+                        same = false;
+                }
+            }
+            catch (ArgumentException) { return DragDropEffects.None; }
+            catch (PathTooLongException) { return DragDropEffects.None; }
+            bool preferMove = (e.KeyState & 4) != 0 || same || host.Model.MoveAcrossDrives;
+            var effect = (e.KeyState & 8) != 0 || !preferMove ? DragDropEffects.Copy : DragDropEffects.Move;
+            if ((e.KeyState & (4 | 8)) == 0 && effect == DragDropEffects.Move &&
+                (e.AllowedEffect & DragDropEffects.Move) == 0)
+                effect = DragDropEffects.Copy;
+            if (Actions.ContainsDestination(files, dest) ||
+                (effect == DragDropEffects.Move && Actions.AlreadyHere(files, dest)))
+                return DragDropEffects.None;
+            return effect & e.AllowedEffect;
+        }
+        void DragOverFiles(object s, DragEventArgs e)
+        {
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            int row = DropFolder(e);
+            string dest = row < 0 ? Tab.Path : rows[row].Path;
+            e.Effect = files == null ? DragDropEffects.None : Effect(e, files, dest);
+            host.ShowFileDrop(this, Tab, dest, row, e.Effect);
+        }
+        bool AcceptFiles(DragEventArgs e, string destination)
+        {
+            e.Effect = DragDropEffects.None;
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files == null || files.Length == 0) return false;
+            var effect = Effect(e, files, destination);
+            if (effect == DragDropEffects.None) return false;
+            // The asynchronous shell move owns source removal.
+            e.Effect = effect == DragDropEffects.Move ? DragDropEffects.None : effect;
+            host.Transfer(files, destination, effect == DragDropEffects.Move, false);
+            return true;
+        }
+        bool activePane;
+        FolderTab dropTarget;
+        internal void PaintFileDrop(FolderTab tab, int row)
+        {
+            if (dropTarget != tab)
+            {
+                var previous = dropTarget;
+                dropTarget = tab;
+                BackColor = tab == null ? ExplorerColors.Line : ExplorerColors.DropEdge;
+                foreach (Button b in strip.Controls)
+                    if (b.Tag is FolderTab && (b.Tag == tab || b.Tag == previous)) StyleTab(b, (FolderTab)b.Tag);
+                Invalidate();
+            }
+            List.MarkDropRow(row);
+        }
+        void StyleTab(Button b, FolderTab t)
+        {
+            bool selected = t == Tab;
+            var tab = (FolderButton)b;
+            tab.Current = selected;
+            b.Font = selected ? host.Emphasis : Font;
+            tab.Operating = selected && activePane;
+            tab.PlaceFilterReset();
+            b.BackColor = t == dropTarget ? ExplorerColors.Drop : selected ? (activePane ? ExplorerColors.Accent : ExplorerColors.Surface) : TabPalette.Fill(t.TabColor, strip.BackColor);
+            b.ForeColor = t == dropTarget ? ExplorerColors.OnDrop : selected && activePane ? ExplorerColors.OnAccent : ExplorerColors.Ink;
+            b.FlatAppearance.MouseOverBackColor = selected || t == dropTarget ? b.BackColor : ExplorerColors.Selected;
+            b.Invalidate();
+        }
+        public void Highlight(bool active)
+        {
+            if (activePane == active) return;
+            activePane = active;
+            ApplyColors();
+        }
+        void ApplyColors()
+        {
+            BackColor = dropTarget == null ? ExplorerColors.Line : ExplorerColors.DropEdge;
+            List.ForeColor = ExplorerColors.Ink;
+            List.BackColor = List.View == View.LargeIcon ? ExplorerColors.Matte : ExplorerColors.Surface;
+            strip.BackColor = activePane ? ExplorerColors.ActiveRail : ExplorerColors.Rail;
+            Invalidate();
+            Status.BackColor = activePane ? ExplorerColors.Selected : ExplorerColors.Rail;
+            Status.ForeColor = ExplorerColors.Ink;
+            addTab.BackColor = strip.BackColor;
+            addTab.ForeColor = ExplorerColors.SecondaryInk;
+            addTab.FlatAppearance.BorderSize = SystemInformation.HighContrast ? 1 : 0;
+            addTab.FlatAppearance.BorderColor = ExplorerColors.Line;
+            addTab.FlatAppearance.MouseOverBackColor = ExplorerColors.Selected;
+            ColorOverflowTools();
+            foreach (Button b in strip.Controls)
+                if (b.Tag is FolderTab)
+                {
+                    StyleTab(b, (FolderTab)b.Tag);
+                    if (b.Tag == Tab) b.Invalidate();
+                }
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (!activePane || dropTarget != null) return;
+            using (var edge = new SolidBrush(ExplorerColors.Accent))
+                e.Graphics.FillRectangle(edge, 0, 0, ClientSize.Width, Padding.Top);
+        }
+        protected override void OnSystemColorsChanged(EventArgs e)
+        {
+            base.OnSystemColorsChanged(e);
+            if (strip != null && Status != null && addTab != null) ApplyColors();
+        }
+        static string TabDescription(FolderTab tab)
+        {
+            return String.Join("　", new[] { tab.Alias, tab.TabColor == 0 ? "" : TabPalette.Names[tab.TabColor],
+                tab.Pinned ? "ピン留め" : "", tab.ShowHidden ? "隠し項目を表示中" : "", String.IsNullOrEmpty(tab.Filter) ? "" : "絞り込み「" + tab.Filter + "」" }
+                .Where(part => !String.IsNullOrEmpty(part)));
+        }
+        void SetTabCaption(Button button, FolderTab tab)
+        {
+            button.Text = tab.Title;
+            button.AccessibleDescription = TabDescription(tab);
+            int extra = LogicalToDeviceUnits((tab.Pinned ? 14 : 0) + (tab.TabColor == 0 ? 0 : 13));
+            button.Padding = new Padding(LogicalToDeviceUnits(5) + extra, 0, LogicalToDeviceUnits(3), 0);
+            var folder = (FolderButton)button;
+            folder.SetFilter(tab.Filter, host.Emphasis);
+            folder.PreferredTabWidth = folder.PreferredFilterWidth + Math.Max(LogicalToDeviceUnits(60), Math.Min(LogicalToDeviceUnits(168),
+                Math.Max(TextRenderer.MeasureText(button.Text, Font).Width, TextRenderer.MeasureText(button.Text, host.Emphasis).Width) + LogicalToDeviceUnits(21) + extra));
+            button.Width = folder.PreferredTabWidth;
+            folder.PlaceFilterReset();
+            folder.Invalidate();
+            button.AccessibleName = tab.Path;
+            paths.SetToolTip(button, (String.IsNullOrEmpty(button.AccessibleDescription) ? "" : button.AccessibleDescription + "\n") + tab.Path);
+        }
+        internal void EditTab(FolderTab tab)
+        {
+            using (var editor = new TabAppearance(host.Font, tab))
+            {
+                if (editor.ShowDialog(host) != DialogResult.OK || !State.Tabs.Contains(tab)) return;
+                if (tab.Alias == editor.Alias && tab.TabColor == editor.ColorIndex) return;
+                tab.Alias = editor.Alias;
+                tab.TabColor = editor.ColorIndex;
+                RenderTabs();
+                host.Dirty();
+            }
+        }
+        internal void FitTabMetrics()
+        {
+            int side = LogicalToDeviceUnits(22);
+            if (small.ImageSize.Width != side)
+            {
+                var previous = small;
+                ClearDetailIcons(true);
+                small = Pictures.Icons(side, side);
+                List.SmallImageList = small;
+                previous.Dispose();
+            }
+            FitDetailColumns();
+            strip.SuspendLayout();
+            try
+            {
+                addTab.Height = Math.Max(LogicalToDeviceUnits(28), Font.Height + LogicalToDeviceUnits(7));
+                Status.Height = Math.Max(LogicalToDeviceUnits(22), Font.Height + LogicalToDeviceUnits(5));
+                foreach (Button button in strip.Controls)
+                {
+                    var tab = button.Tag as FolderTab;
+                    if (tab == null) continue;
+                    button.Height = addTab.Height;
+                    button.Margin = addTab.Margin;
+                    SetTabCaption(button, tab);
+                }
+            }
+            finally { strip.ResumeLayout(true); }
+            FitStrip();
+            RevealTab();
+        }
+        void FinishResize()
+        {
+            resizeGrid.Stop();
+            if (!live || !loaded || !List.IsHandleCreated || IsDisposed || Disposing) return;
+            if (strip.HorizontalScroll.Visible || strip.VerticalScroll.Visible)
+            {
+                strip.PerformLayout();
+                // A docked strip can finish laying out after its parent's SizeChanged.
+                if (strip.HorizontalScroll.Visible) FitStrip();
+                RevealTab();
+            }
+            if (Tab.Pictures) ReflowPictures();
+            else
+            {
+                int focus = resizeFocus;
+                resizeFocus = -1;
+                FitDetailColumns();
+                if (focus >= 0 && focus < rows.Length && List.SelectedIndices.Contains(focus))
+                {
+                    var current = List.FocusedItem;
+                    if (current != null && current.Index == focus) List.EnsureVisible(focus);
+                }
+            }
+        }
+        // A drag in a folders-only view must not permanently hide file metadata.
+        readonly int[][] manualWidths = new int[2][];
+        readonly bool[] manualDateOnly = new bool[2];
+        int detailProfile;
+        bool fittingColumns, dateOnly;
+        void FitDetailColumns()
+        {
+            if (fittingColumns || List.View != View.Details ||
+                List.Columns.Count != 4 || List.ClientSize.Width <= 0) return;
+            fittingColumns = true;
+            try
+            {
+                // Folders sort first, so the last item identifies an all-folder list.
+                bool folders = rows.Length > 0 && rows[rows.Length - 1].Folder;
+                int profile = folders ? 1 : 0;
+                if (manualWidths[profile] != null)
+                {
+                    if (profile != detailProfile)
+                    {
+                        dateOnly = manualDateOnly[profile];
+                        for (int i = 0; i < 4; i++) List.Columns[i].Width = manualWidths[profile][i];
+                        List.Invalidate();
+                    }
+                    detailProfile = profile;
+                    return;
+                }
+                detailProfile = profile;
+                int date = TextRenderer.MeasureText("0000/00/00 00:00", List.Font).Width + LogicalToDeviceUnits(10);
+                // The vertical scroll bar can appear after a virtual list is populated.
+                int available = Math.Min(List.ClientSize.Width, List.Width - SystemInformation.VerticalScrollBarWidth);
+                bool compact = available < LogicalToDeviceUnits(490);
+                bool narrow = available < LogicalToDeviceUnits(Tab.SortColumn == 1 ? 395 : 465);
+                bool tight = available < LogicalToDeviceUnits(395);
+                if (narrow) date = TextRenderer.MeasureText("0000/00/00", List.Font).Width + LogicalToDeviceUnits(10);
+                // Preserve the active sort key. Redundant metadata should not squeeze out the name.
+                int kind = tight && Tab.SortColumn != 2 ? 0 : LogicalToDeviceUnits(compact ? 64 : 85);
+                int size = LogicalToDeviceUnits(narrow ? 74 : compact ? 78 : 86);
+                if (folders)
+                {
+                    if (Tab.SortColumn != 2) kind = 0;
+                    if (Tab.SortColumn != 3) size = 0;
+                }
+                if (((available < LogicalToDeviceUnits(305) && size != 0) || (tight && Tab.SortColumn == 2)) &&
+                    Tab.SortColumn != 1) date = 0;
+                if (available < LogicalToDeviceUnits(230) && Tab.SortColumn != 3) size = 0;
+                if (dateOnly != narrow) { dateOnly = narrow; List.Invalidate(); }
+                int name = Math.Max(LogicalToDeviceUnits(86), available - date - kind - size - 3);
+                int[] widths = { name, date, kind, size };
+                for (int i = 0; i < widths.Length; i++)
+                    if (List.Columns[i].Width != widths[i]) List.Columns[i].Width = widths[i];
+            }
+            finally { fittingColumns = false; }
+        }
+        internal void ResetColumns()
+        {
+            manualWidths[0] = manualWidths[1] = null;
+            FitDetailColumns();
+        }
+        // Only retain live tabs in this pane. Position and path are not identities.
+        readonly List<FolderTab> recentTabs = new List<FolderTab>();
+        void TrackCurrentTab()
+        {
+            if (recentTabs.Count != 0 && recentTabs[0] == Tab) return;
+            recentTabs.Remove(Tab);
+            recentTabs.Insert(0, Tab);
+            if (recentTabs.Count > 16) recentTabs.RemoveAt(16);
+        }
+        internal FolderTab PreviousTab
+        {
+            get { return recentTabs.FirstOrDefault(t => t != Tab && State.Tabs.Contains(t)); }
+        }
+        internal void SwitchPrevious()
+        {
+            var previous = PreviousTab;
+            if (previous == null) host.TabHint("この枠でほかのタブを開くと、Alt+Q で交互に切り替えられます");
+            else SelectTab(previous);
+        }
+        public void RenderTabs()
+        {
+            strip.SuspendLayout();
+            try
+            {
+                var buttons = strip.Controls.OfType<Button>().Where(b => b.Tag is FolderTab)
+                                   .ToDictionary(b => (FolderTab)b.Tag);
+                var existingTabs = new HashSet<FolderTab>(State.Tabs);
+                recentTabs.RemoveAll(t => !existingTabs.Contains(t));
+                TrackCurrentTab();
+                foreach (var entry in buttons)
+                    if (!existingTabs.Contains(entry.Key))
+                    {
+                        paths.SetToolTip(entry.Value, null);
+                        entry.Value.Dispose();
+                    }
+                for (int i = 0; i < State.Tabs.Count; i++)
+                {
+                    var tab = State.Tabs[i];
+                    Button button;
+                    if (!buttons.TryGetValue(tab, out button))
+                    {
+                        button = CreateTabButton(tab);
+                        strip.Controls.Add(button);
+                    }
+                    if (button.AccessibleName != tab.Path || button.Text != tab.Title ||
+                        button.AccessibleDescription != TabDescription(tab))
+                        SetTabCaption(button, tab);
+                    StyleTab(button, tab);
+                    if (strip.Controls.GetChildIndex(button) != i) strip.Controls.SetChildIndex(button, i);
+                }
+            }
+            finally { strip.ResumeLayout(true); }
+            FitStrip();
+            RevealTab();
+        }
+        void RevealTab()
+        {
+            if (!strip.Visible || !strip.IsHandleCreated || !strip.VerticalScroll.Visible) return;
+            var current = strip.Controls.OfType<Button>().FirstOrDefault(b => b.Tag == Tab);
+            if (current == null || strip.RowHeight < 1) return;
+            // FlowLayoutPanel can leave a fractional row offset when a resize
+            // rewraps the tabs. Keep the active row visible on a whole-row boundary.
+            int row = strip.RowHeight;
+            int offset = -strip.AutoScrollPosition.Y;
+            int index = Math.Max(0, (current.Top + offset - strip.Padding.Top) / row);
+            int visible = Math.Max(1, (strip.ClientSize.Height - strip.Padding.Vertical) / row);
+            int first = Math.Max(index - visible + 1, Math.Min(index, (offset + row / 2) / row));
+            if (offset != first * row) strip.AutoScrollPosition = new Point(0, first * row);
+        }
+        Button CreateTabButton(FolderTab t)
+        {
+            var b = new FolderButton {
+                Height = addTab.Height,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(3, 0, 1, 0),
+                AutoEllipsis = true,
+                Margin = addTab.Margin,
+                FlatStyle = FlatStyle.Flat,
+                TabStop = false,
+                AllowDrop = true
+            };
+            b.CloseTab = () => CloseTab(t);
+            b.ClearFilter = () => { if (t == Tab) host.ClearPaneFilter(this); };
+            b.Tag = t;
+            b.UseMnemonic = false;
+            b.Click += (s, e) => SelectTab(t);
+            Point start = Point.Empty;
+            bool armed = false;
+            b.MouseDown += (s, e) =>
+            {
+                start = e.Location;
+                armed = e.Button == MouseButtons.Left;
+                // A drag may be cancelled. Commit a left click only in SelectTab.
+                if (!armed) host.ActivatePane(this);
+                if (e.Button == MouseButtons.Middle)
+                    CloseTab(t);
+                if (e.Button == MouseButtons.Right)
+                    TabMenu(b, t);
+            };
+            b.MouseCaptureChanged += (s,e) => { if (!b.Capture) armed = false; };
+            b.MouseMove += (s, e) =>
+            {
+                if (armed && e.Button == MouseButtons.Left && b.Capture &&
+                    (Math.Abs(e.X - start.X) > SystemInformation.DragSize.Width ||
+                     Math.Abs(e.Y - start.Y) > SystemInformation.DragSize.Height))
+                {
+                    armed = false;
+                    b.Capture = false;
+                    host.StartTabMove(this, b, t);
+                }
+            };
+            RegisterTabTarget(b);
+            return b;
+        }
+        void TabMenu(Control b, FolderTab t)
+        {
+            var m = host.CreatePopupMenu(true);
+            m.Items.Add("タブを複製", null, (s, e) => InsertCopy(t));
+            m.Items.Add("フォルダーのパスをコピー", null, (s, e) => host.CopyText(t.Path));
+            m.Items.Add(new ToolStripMenuItem(t.Pinned ? "ピン留めを解除" : "ピン留め", null, (s,e) => TogglePin(t))
+                { ShortcutKeyDisplayString = t == Tab ? "Ctrl+Shift+K" : "" });
+            m.Items.Add(new ToolStripMenuItem("タブの色と別名…", null, (s, e) => EditTab(t))
+                { ShortcutKeyDisplayString = t == Tab ? "Shift+F2" : "" });
+            if (State.Tabs.Count > 1 || host.Panes.Any(p => p != this && p.Live)) m.Items.Add(new ToolStripSeparator());
+            var move = new ToolStripMenuItem("タブを別の枠へ移動");
+            var copy = new ToolStripMenuItem("別の枠にタブを複製");
+            for (int i = 0; i < host.Panes.Length; i++)
+            {
+                var destination = host.Panes[i];
+                if (destination == this || !destination.Live) continue;
+                string label = host.PanePosition(i) + "　" + ShortLabel(destination.Tab.Title, 26).Replace("&", "&&");
+                var target = move.DropDownItems.Add(label, null, (s, e) => {
+                    if (host.MovingTab == null) destination.MoveTabHere(this, t, destination.State.Index + 1);
+                });
+                var duplicate = copy.DropDownItems.Add(label, null, (s, e) => {
+                    if (!State.Tabs.Contains(t) || !destination.Live) return;
+                    if (t == Tab) Remember();
+                    destination.InsertCopy(t);
+                });
+                target.ToolTipText = duplicate.ToolTipText = destination.Tab.Path;
+            }
+            if (move.DropDownItems.Count > 0) m.Items.AddRange(new ToolStripItem[] { move, copy });
+            else { copy.Dispose(); move.Dispose(); }
+            if (State.Tabs.Count > 1) m.Items.Add(ReorderMenu(t));
+            if (CanReopenTab || !t.Pinned) m.Items.Add(new ToolStripSeparator());
+            if(CanReopenTab)
+            {
+                var history=new ToolStripMenuItem("閉じたタブを選んで戻す");
+                for(int i=recentlyClosed.Count-1;i>=0;i--)
+                {
+                    var tab=recentlyClosed[i].Value;
+                    string parent=Path.GetDirectoryName(FolderAddress.TrimEndSeparators(tab.Path));
+                    string location=String.IsNullOrEmpty(tab.Alias) ?
+                        (String.IsNullOrEmpty(parent) ? "" : Path.GetFileName(parent)) : tab.FolderName;
+                    string label=tab.Title+(String.IsNullOrEmpty(location)?"":"　｜　"+location);
+                    if(!String.IsNullOrEmpty(tab.Filter))label+="　絞り込み「"+tab.Filter+"」";
+                    if(label.Length>48)label=label.Substring(0,Char.IsHighSurrogate(label[47])?47:48)+"…";
+                    var item=new ToolStripMenuItem(label.Replace("&","&&"),null,(s,e)=>ReopenClosed(tab));
+                    item.ToolTipText=tab.Path+(String.IsNullOrEmpty(tab.Filter)?"":"\n絞り込み「"+tab.Filter+"」");
+                    if(i==recentlyClosed.Count-1)item.ShortcutKeyDisplayString="Ctrl+Shift+T";
+                    history.DropDownItems.Add(item);
+                }
+                m.Items.Add(history);
+            }
+            if (!t.Pinned) m.Items.Add(new ToolStripMenuItem("タブを閉じる", null, (s, e) => CloseTab(t)) {
+                ShortcutKeyDisplayString = t == Tab ? "Ctrl+W" : ""
+            });
+            m.Show(b, new Point(0, b.Height));
+        }
+        public void SelectTab(FolderTab t)
+        {
+            if (t == Tab)
+            {
+                RevealTab();
+                FocusFiles();
+                return;
+            }
+            host.ActivatePane(this);
+            Remember();
+            State.Index = State.Tabs.IndexOf(t);
+            TrackCurrentTab();
+            foreach (Button b in strip.Controls)
+            {
+                if (!(b.Tag is FolderTab)) continue;
+                StyleTab(b, (FolderTab)b.Tag);
+            }
+            RevealTab();
+            Switched(false);
+        }
+        internal void InsertCopy(FolderTab source)
+        {
+            Remember();
+            var copy = source.NewWithView(source.Path);
+            copy.Alias = source.Alias;
+            copy.TabColor = source.TabColor;
+            copy.Back.AddRange(source.Back.Select(visit => visit.Copy()));
+            copy.Forward.AddRange(source.Forward.Select(visit => visit.Copy()));
+            int sourceIndex = State.Tabs.IndexOf(source);
+            copy.Opener = new WeakReference<FolderTab>(sourceIndex >= 0 ? source : Tab);
+            State.Index = (sourceIndex >= 0 ? sourceIndex : State.Index) + 1;
+            State.Tabs.Insert(State.Index, copy);
+            Switched();
+        }
+        public void AddTab(string path, bool copyView, FolderVisit visit = null)
+        {
+            Remember();
+            var t = copyView ? Tab.NewWithView(path) : new FolderTab(path);
+            if (visit != null) visit.Restore(t);
+            t.Opener = new WeakReference<FolderTab>(Tab);
+            State.Tabs.Insert(++State.Index, t);
+            Switched();
+        }
+        void Switched(bool rebuild = true)
+        {
+            if (rebuild) RenderTabs();
+            Reload(false);
+            FocusFiles();
+            host.Dirty();
+        }
+        internal void FocusFiles()
+        {
+            host.BeginPaneAction();
+            host.ActivatePane(this);
+            List.Focus();
+        }
+        internal void TogglePin(FolderTab tab)
+        {
+            if (!State.Tabs.Contains(tab)) return;
+            tab.Pinned = !tab.Pinned;
+            RenderTabs();
+            host.Dirty();
+            string action = tab.Pinned ? "ピン留めしました" : "ピン留めを解除しました";
+            host.TabHint(action + "　" + tab.Title, action);
+        }
+        public void CloseTab(FolderTab t)
+        {
+            if (t.Pinned)
+            {
+                host.TabHint(t == Tab && host.Active == this ?
+                    "ピン留め中です。Ctrl+Shift+K で解除してから閉じてください" :
+                    "ピン留め中です。タブを右クリックして解除できます");
+                return;
+            }
+            var current = Tab;
+            int i = State.Tabs.IndexOf(t);
+            if (i < 0) return;
+            if (t == current) Remember();
+            recentlyClosed.Add(new KeyValuePair<int, FolderTab>(i, t));
+            if (recentlyClosed.Count > 10) recentlyClosed.RemoveAt(0);
+            State.Tabs.Remove(t);
+            if (State.Tabs.Count == 0)
+                State.Tabs.Add(new FolderTab(Session.Home));
+            FolderTab preferred = current;
+            if (t == current && t.Opener != null) t.Opener.TryGetTarget(out preferred);
+            int reopen = State.Tabs.IndexOf(preferred);
+            State.Index = reopen >= 0 ? reopen : Math.Min(i, State.Tabs.Count - 1);
+            if (t == current)
+                Switched();
+            else
+            {
+                RenderTabs();
+                host.Dirty();
+            }
+        }
+        internal bool CanReopenTab { get { return recentlyClosed.Count > 0; } }
+        public void ReopenTab()
+        {
+            if(CanReopenTab)ReopenClosed(recentlyClosed[recentlyClosed.Count-1].Value);
+        }
+
+        internal void ReopenClosed(FolderTab wanted)
+        {
+            int target=recentlyClosed.FindIndex(pair=>pair.Value==wanted);
+            if(target<0)return;
+            Remember();
+            // Replay at most ten closes in reverse, then close all but the chosen
+            // tab in their original order. Each stored index belongs to that step.
+            var order=new List<FolderTab>(State.Tabs);
+            for(int i=recentlyClosed.Count-1;i>=0;i--)
+            {
+                var entry=recentlyClosed[i];
+                order.Insert(Math.Min(entry.Key,order.Count),entry.Value);
+            }
+            recentlyClosed.RemoveAt(target);
+            for(int i=0;i<recentlyClosed.Count;i++)
+            {
+                var tab=recentlyClosed[i].Value;
+                int slot=order.IndexOf(tab);
+                recentlyClosed[i]=new KeyValuePair<int,FolderTab>(slot,tab);
+                order.RemoveAt(slot);
+            }
+            int position=order.IndexOf(wanted);
+            State.Tabs.Insert(position,wanted);
+            State.Index=position;
+            Switched();
+        }
+        public bool NavigateAddress(string input, bool newTab = false)
+        {
+            try
+            {
+                string path = FolderAddress.Resolve(input, Tab.Path);
+                if (path == null) return false;
+                if (newTab) AddTab(path, true);
+                else Navigate(path);
+                return true;
+            }
+            catch (Exception e)
+            {
+                host.Error(e);
+                return false;
+            }
+        }
+        public void Navigate(string folder)
+        {
+            string path = FolderAddress.TrimEndSeparators(folder);
+            if (!String.Equals(path, FolderAddress.TrimEndSeparators(Tab.Path), StringComparison.OrdinalIgnoreCase))
+                OpenLocation(new FolderVisit(path));
+        }
+        void RecordVisit(List<FolderVisit> history)
+        {
+            Remember();
+            Tab.RecordHistory(history);
+        }
+        void OpenLocation(FolderVisit visit)
+        {
+            if (Tab.Pinned)
+            {
+                AddTab(visit.Path, true, visit);
+                return;
+            }
+            RecordVisit(Tab.Back);
+            Tab.Forward.Clear();
+            visit.Restore(Tab);
+            Switched();
+        }
+        public void History(bool forward, int steps = 1)
+        {
+            var from = forward ? Tab.Forward : Tab.Back;
+            var to = forward ? Tab.Back : Tab.Forward;
+            if (steps < 1 || steps > from.Count) return;
+            if (Tab.Pinned)
+            {
+                var target = from[from.Count - steps];
+                AddTab(target.Path, true, target);
+                return;
+            }
+            // Capture the visible list only once. Intermediate visits never reload the pane.
+            Remember();
+            for (int i = 0; i < steps; i++)
+            {
+                Tab.RecordHistory(to);
+                from[from.Count - 1].Restore(Tab);
+                from.RemoveAt(from.Count - 1);
+            }
+            Switched();
+        }
+        public void Up()
+        {
+            string child = FolderAddress.TrimEndSeparators(Tab.Path);
+            string parent = Path.GetDirectoryName(child);
+            if (!String.IsNullOrEmpty(parent))
+            {
+                OpenAncestor(parent, child);
+            }
+        }
+        internal void OpenAncestor(string parent, string child)
+        {
+            OpenLocation(new FolderVisit(parent) { Anchor = child, FocusedPath = child, Selected = new[]{child} });
+        }
+        void SetListView(bool pictures)
+        {
+            ScheduleTileRelease();
+            List.View = pictures ? View.LargeIcon : View.Details;
+            if (pictures && List.IsHandleCreated)
+            {
+                int width = List.ThumbnailPitch;
+                int height = TileHeight(large.ImageSize);
+                const int SetIconSpacing = 0x1035;
+                SendMessage(List.Handle, SetIconSpacing, IntPtr.Zero, new IntPtr(width | (height << 16)));
+            }
+            List.BackColor = pictures ? ExplorerColors.Matte : ExplorerColors.Surface;
+        }
+        internal void SortRows(int column, bool descending)
+        {
+            if(column<0 || column>3 || (Tab.SortColumn==column && Tab.Descending==descending))return;
+            Remember();
+            Tab.SortColumn=column;
+            Tab.Descending=descending;
+            if(loaded)
+            {
+                // A former top item can become the very last item after reversing.
+                // Follow the selection, otherwise start at the new first row.
+                Tab.Anchor=Tab.Selected.Contains(Tab.FocusedPath) ? Tab.FocusedPath : Tab.Selected.FirstOrDefault();
+                Tab.AnchorY=0;
+                Apply();
+                if(Tab.Anchor==null && List.VirtualListSize>0)List.EnsureVisible(0);
+            }
+            host.Dirty();
+        }
+        internal void ToggleHidden()
+        {
+            Remember();
+            Tab.ShowHidden = !Tab.ShowHidden;
+            RenderTabs();
+            // Remove hidden selections immediately, before another file command can run.
+            Reload(false);
+            FocusFiles();
+            host.Dirty();
+        }
+        // Keep the working item in sight when a larger tile moves it below the viewport.
+        // A selection scrolled away on purpose should never pull the viewport back.
+        void ChangeView(bool pictures, int size, bool square)
+        {
+            Remember();
+            var current = List.FocusedItem;
+            int index = current == null ? -1 : current.Index;
+            bool follow = loaded && index >= 0 && index < rows.Length && current.Selected &&
+                List.ClientRectangle.IntersectsWith(List.GetItemRect(index));
+            Tab.Pictures = pictures;
+            Tab.ThumbnailSize = size;
+            Tab.SquareThumbnails = square;
+            Apply();
+            if (follow && index < List.VirtualListSize && List.SelectedIndices.Contains(index) &&
+                !List.ClientRectangle.Contains(List.GetItemRect(index)))
+                List.EnsureVisible(index);
+            host.Dirty();
+        }
+        public void SetView(bool pics)
+        {
+            ChangeView(pics, Tab.ThumbnailSize, Tab.SquareThumbnails);
+        }
+        public void PauseForRename(PathRename rename)
+        {
+            if (live && rename.AffectsListing(Tab.Path)) Stop();
+        }
+        public void FollowRename(PathRename rename)
+        {
+            string currentPath = Tab.Path;
+            bool refresh = live && rename.AffectsListing(currentPath);
+            if (refresh) Remember();
+            foreach (var tab in State.Tabs) rename.Update(tab);
+            foreach (var closed in recentlyClosed) rename.Update(closed.Value);
+            // Renaming a parent can change multiple captions. Rewrap once and reveal the active row.
+            if (strip.Controls.OfType<FolderButton>().Any(b => b.AccessibleName != ((FolderTab)b.Tag).Path))
+                RenderTabs();
+            if (refresh) Reload(false);
+        }
+        public void SetThumbnailSize(int setting)
+        {
+            if (setting < 0 || setting > 2 || (Tab.Pictures && Tab.ThumbnailSize == setting)) return;
+            ChangeView(true, setting, Tab.SquareThumbnails);
+        }
+        public void ToggleSquareThumbnails()
+        {
+            ChangeView(true, Tab.ThumbnailSize, !Tab.SquareThumbnails);
+            FocusFiles();
+        }
+        int TileHeight(Size size)
+        {
+            return size.Height + List.Font.Height + LogicalToDeviceUnits(16);
+        }
+        Size GridSize(out int pitch)
+        {
+            // Use the outer width so showing a scrollbar cannot trigger a resize loop.
+            // Predict whether the full-width grid needs a gutter, then fit it once.
+            int width = Math.Max(1, List.Width - 2);
+            int gap = LogicalToDeviceUnits(14);
+            int setting = Tab.ThumbnailSize;
+            var basis = Pictures.TileSize(setting, Tab.SquareThumbnails);
+            int target = setting == 0 ? LogicalToDeviceUnits(104) :
+                         setting == 1 ? LogicalToDeviceUnits(160) : basis.Width + gap;
+            int reserve = SystemInformation.VerticalScrollBarWidth;
+            for (int pass = 0; ; pass++)
+            {
+                int columns = Math.Max(1, (width + target / 2) / target);
+                if (setting == 1) columns = Math.Min(columns,
+                    Math.Max(1, width / LogicalToDeviceUnits(columns == 3 ? 136 : 140)));
+                pitch = Math.Max(1, width / columns);
+                int w = Math.Max(1, Math.Min(256, pitch - gap));
+                int h = Math.Max(1, (w * basis.Height + basis.Width / 2) / basis.Width);
+                var size = new Size(w, h);
+                if (pass != 0 || (long)((rows.Length + columns - 1) / columns) * TileHeight(size) <= List.Height)
+                    return size;
+                width = Math.Max(1, width - reserve);
+            }
+        }
+        int resizeAnchor = -1, resizeOffset, resizeFocus = -1;
+        // Win32 rewraps icons during WM_SIZE, even before the new spacing is set.
+        // Take one snapshot at the start of the drag, while the old rows still exist.
+        internal void BeforeGridResize()
+        {
+            if (resizeAnchor >= 0 || resizeFocus >= 0 || !live || !loaded || !List.IsHandleCreated ||
+                applyingRows || rows.Length == 0 || List.VirtualListSize != rows.Length ||
+                List.ClientSize.Height <= 0) return;
+            // Only follow a selected item that the user could actually see before
+            // shrinking the list. Never pull a deliberately scrolled-away row back.
+            var focus = List.FocusedItem;
+            resizeFocus = focus != null && focus.Selected && List.ClientRectangle.IntersectsWith(List.GetItemRect(focus.Index))
+                          ? focus.Index : -1;
+            resizeGrid.Stop();
+            resizeGrid.Start();
+            if (List.View != View.LargeIcon) return;
+            int lo = 0, hi = rows.Length;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                if (List.GetItemRect(mid).Bottom <= 0) lo = mid + 1;
+                else hi = mid;
+            }
+            if (lo >= rows.Length) return;
+            resizeAnchor = lo;
+            resizeOffset = List.GetItemRect(lo).Top;
+        }
+        void ReflowPictures()
+        {
+            int anchor = resizeAnchor, top = resizeOffset, focus = resizeFocus;
+            // A click or keyboard selection made while the resize timer was waiting
+            // takes priority over the file that was focused before the drag.
+            var current = List.FocusedItem;
+            if (current != null && current.Index != focus && current.Selected &&
+                List.ClientRectangle.IntersectsWith(List.GetItemRect(current.Index)))
+                focus = current.Index;
+            resizeAnchor = resizeFocus = -1;
+            int pitch;
+            var size = GridSize(out pitch);
+            if (anchor < 0 && pitch == List.ThumbnailPitch && size == large.ImageSize) return;
+            List.BeginUpdate();
+            try
+            {
+                ConfigureTiles();
+                SetListView(true);
+            }
+            finally { List.EndUpdate(); }
+            if (anchor >= 0 && anchor < rows.Length)
+            {
+                List.EnsureVisible(anchor);
+                int delta = List.GetItemRect(anchor).Top - Math.Max(top, 1 - TileHeight(size));
+                if (delta != 0) SendMessage(List.Handle, 0x1014, IntPtr.Zero, (IntPtr)delta);
+                if (focus >= 0 && focus < rows.Length && List.SelectedIndices.Contains(focus) &&
+                    !List.ClientRectangle.Contains(List.GetItemRect(focus)))
+                    List.EnsureVisible(focus);
+            }
+            List.Invalidate();
+        }
+        void ConfigureTiles()
+        {
+            if (!Tab.Pictures) return;
+            int pitch;
+            Size size = GridSize(out pitch);
+            List.ThumbnailPitch = pitch;
+            if (size == large.ImageSize) return;
+            ReplaceTiles(size);
+        }
+        void ReplaceTiles(Size size)
+        {
+            var previous = large;
+            large = Pictures.Icons(size.Width, size.Height);
+            List.ImageBounds.Clear();
+            slots.Clear();
+            cached.Clear();
+            freeSlots.Clear();
+            failed.Clear();
+            ResetPictureQueue();
+            List.LargeImageList = large;
+            previous.Dispose();
+        }
+        internal int SelectedImageCount()
+        {
+            if (!live || !loaded) return 0;
+            int count = 0;
+            foreach (int i in List.SelectedIndices)
+                if (i >= 0 && i < rows.Length && rows[i].Image) count++;
+            return count;
+        }
+        public bool PreviewSelection(bool selectedOnly = false)
+        {
+            var focused = List.FocusedItem;
+            var selected = List.SelectedIndices.Cast<int>().Where(i => i >= 0 && i < rows.Length && rows[i].Image)
+                               .OrderBy(i => i).ToArray();
+            if (selected.Length < (selectedOnly ? 2 : 1)) return false;
+            int first = focused != null && Array.IndexOf(selected, focused.Index) >= 0 ? focused.Index : selected[0];
+            var files = selectedOnly ? selected.Select(i => rows[i].Path).ToArray()
+                                     : rows.Where(r => r.Image).Select(r => r.Path).ToArray();
+            host.ShowPreview(this, files, Array.IndexOf(files, rows[first].Path), selectedOnly);
+            return true;
+        }
+        internal Entry[] SelectedImages(FolderTab origin)
+        {
+            if (!live || !loaded || Tab != origin) return new Entry[0];
+            return List.SelectedIndices.Cast<int>().Where(i => i >= 0 && i < rows.Length && rows[i].Image)
+                .Select(i => rows[i]).ToArray();
+        }
+        internal int PreviewRow(FolderTab origin, string path)
+        {
+            if (!live || !loaded || Tab != origin) return -1;
+            return Array.FindIndex(rows, r => r.Image && String.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+        }
+        enum FilterAction { None, Select, Preview }
+        FilterAction afterFilterLoad;
+        public bool CancelDeferredPreview()
+        {
+            if (afterFilterLoad != FilterAction.Preview) return false;
+            afterFilterLoad = FilterAction.Select;
+            return true;
+        }
+        public void FocusFilterResults()
+        {
+            // Leave the caret in the input so a failed query can be corrected immediately.
+            if (loaded && rows.Length == 0 && !String.IsNullOrEmpty(Tab.Filter)) return;
+            List.Focus();
+            if (String.IsNullOrEmpty(Tab.Filter)) return;
+            if (loaded) SelectFilterResult();
+            else afterFilterLoad = FilterAction.Select;
+        }
+        void SelectFilterResult()
+        {
+            if (rows.Length == 0) return;
+            var focused = List.FocusedItem;
+            int index = focused != null && focused.Selected ? focused.Index :
+                List.SelectedIndices.Count > 0 ? List.SelectedIndices[0] : 0;
+            List.Items[index].Selected = true;
+            List.Items[index].Focused = true;
+            List.EnsureVisible(index);
+        }
+        public void Filter(string value)
+        {
+            afterFilterLoad = FilterAction.None;
+            // A typo may briefly hide every row. Reuse the last visible selection
+            // during editing only. Reload and tab changes still take a fresh snapshot.
+            if (rows.Length != 0 || all.Length == 0) Remember();
+            Tab.Filter = value;
+            UpdateFilterCaption();
+            Apply();
+            host.Dirty();
+        }
+        // The native list supplies its incremental search buffer and starting row.
+        // Match the actual name, never badges, columns or a previously displayed tab.
+        internal static int PrefixIndex(Entry[] visible, string prefix, int start)
+        {
+            if (String.IsNullOrEmpty(prefix) || visible.Length == 0) return -1;
+            if (start < 0 || start >= visible.Length) start = 0;
+            int i = start;
+            do
+            {
+                if (visible[i].Name.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase)) return i;
+                if (++i == visible.Length) i = 0;
+            } while (i != start);
+            return -1;
+        }
+        public string[] Selection()
+        {
+            return List.SelectedIndices.Cast<int>()
+                .Where(i => i >= 0 && i < rows.Length)
+                .Select(i => rows[i].Path)
+                .ToArray();
+        }
+        internal IEnumerable<string> SelectedFolders()
+        {
+            return List.SelectedIndices.Cast<int>()
+                .Where(i => i >= 0 && i < rows.Length && rows[i].Folder)
+                .Select(i => rows[i].Path);
+        }
+        internal void OpenFolders(string[] paths)
+        {
+            if (paths.Length == 0) return;
+            Remember();
+            var source = Tab;
+            var opener = new WeakReference<FolderTab>(source);
+            var tabs = paths.Select(path => {
+                var tab = source.NewWithView(path);
+                tab.Opener = opener;
+                return tab;
+            }).ToList();
+            State.Tabs.InsertRange(State.Index + 1, tabs);
+            State.Index++;
+            Switched();
+        }
+        public void OpenSelection()
+        {
+            var focused = List.FocusedItem;
+            if (focused != null && focused.Selected && focused.Index >= 0 && focused.Index < rows.Length)
+            {
+                Open(rows[focused.Index].Path);
+                return;
+            }
+            var selected = Selection();
+            if (selected.Length > 0)
+                Open(selected[0]);
+        }
+        public bool IsListedFile(string path)
+        {
+            return rows.Any(r => !r.Folder && r.Path == path);
+        }
+        public void Open(string path)
+        {
+            var r = rows.FirstOrDefault(x => x.Path == path);
+            if (r != null && r.Folder)
+            {
+                Navigate(path);
+                return;
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (Exception e)
+            {
+                host.Error(e);
+            }
+        }
+        public void ContextAt(Point point, bool windowsMenu = false)
+        {
+            if (List.SelectedIndices.Count == 0)
+            {
+                host.BackgroundMenu(this, point);
+                return;
+            }
+            if (windowsMenu)
+                host.Shell(this, Selection(), point);
+            else host.SelectionMenu(this, point);
+        }
+        public void Remember()
+        {
+            if (!loaded)
+                return;
+            Tab.Selected = Selection();
+            var focused = List.FocusedItem;
+            Tab.FocusedPath = focused != null && focused.Index >= 0 && focused.Index < rows.Length
+                ? rows[focused.Index].Path : null;
+            if (rows.Length == 0)
+                return;
+            if (List.View == View.Details && List.TopItem != null)
+            {
+                Tab.Anchor = rows[List.TopItem.Index].Path;
+                Tab.AnchorY = 0;
+            }
+            else
+            {
+                Size tile = large.ImageSize;
+                int probeX = Math.Min(tile.Width / 2, Math.Max(0, List.ClientSize.Width - 1));
+                for (int y = 2; y < Math.Min(tile.Height + Font.Height * 3 + 16, List.Height); y += 8)
+                {
+                    var it = List.GetItemAt(probeX, y);
+                    if (it != null)
+                    {
+                        Tab.Anchor = rows[it.Index].Path;
+                        Tab.AnchorY = List.GetItemRect(it.Index).Top;
+                        break;
+                    }
+                }
+            }
+        }
+        public void SetLive(bool value)
+        {
+            if (value == live)
+                return;
+            if (!value)
+                Remember();
+            live = value;
+            ScheduleTileRelease();
+            if (value)
+                Reload(false);
+            else
+            {
+                Stop();
+                ClearRows();
+            }
+        }
+        HashSet<string> Stop(bool keepWatch = false)
+        {
+            HashSet<string> changes = null;
+            resizeGrid.Stop();
+            resizeAnchor = resizeFocus = -1;
+            if (coverRead != null) coverRead.Cancel();
+            afterFilterLoad = FilterAction.None;
+            version++;
+            if (cancel != null)
+            {
+                cancel.Cancel();
+                cancel = null;
+            }
+            if (watcher != null && watcher.Pending)
+            {
+                bool restart;
+                var changed = watcher.Drain(out restart);
+                changes = changed;
+                host.Cache.Changed(watcher.Path, changed, listingVolume);
+                InvalidateThumbnails(changed);
+                if (restart) keepWatch = false;
+            }
+            if (!keepWatch && watcher != null)
+            {
+                watcher.Dispose();
+                watcher = null;
+            }
+            change.Stop();
+            refreshAgain = false;
+            return changes;
+        }
+        void ClearRows()
+        {
+            host.EndFileDrop(this);
+            loaded = false;
+            emptyMessage.Visible = false;
+            noMatches.Visible = false;
+            host.PreviewSelectionChanged(this);
+            List.VirtualListSize = 0;
+            all = rows = new Entry[0];
+            ResetQueue();
+        }
+        void ResetQueue()
+        {
+            ResetIconRequests();
+            ResetPictureQueue();
+        }
+        void ResetPictureQueue()
+        {
+            if (coverRead != null) coverRead.Cancel();
+            pending.Clear();
+            queued.Clear();
+            pictureDirection = 0;
+        }
+        public async void Reload(bool remember)
+        {
+            if (!live) return;
+            UpdateFilterCaption();
+            string path = Tab.Path;
+            if (host.ListingRenamePending(path))
+            {
+                if (remember) Remember();
+                Stop();
+                if (!remember || !loaded) ClearRows();
+                SetStatus(host.MovePending(path) ? "移動中…" : "名前変更中…");
+                return;
+            }
+            await host.TrackRead(path, ReadDirectory(remember));
+        }
+        internal string SuggestFolderName()
+        {
+            const string stem = "新しいフォルダー";
+            var names = new HashSet<string>(all.Select(entry => entry.Name), StringComparer.OrdinalIgnoreCase);
+            if (!names.Contains(stem)) return stem;
+            for (int i = 2; ; i++)
+            {
+                string candidate = stem + " (" + i + ")";
+                if (!names.Contains(candidate)) return candidate;
+            }
+        }
+
+        internal void RevealCreatedFolder(string path, bool keepSelection)
+        {
+            // Replace the old list before accepting another command (notably F2).
+            // Anchor by path because sorting and a watcher notification can both move the row.
+            if (keepSelection) Remember();
+            else
+            {
+                Tab.Selected = new[] { path };
+                Tab.FocusedPath = path;
+            }
+            Tab.Anchor = path;
+            Tab.AnchorY = 0;
+            if (!String.IsNullOrEmpty(Tab.Filter) && !SearchTerms.NameFilter(Tab.Filter)(Path.GetFileName(path)))
+            {
+                Tab.Filter = "";
+                host.Dirty();
+            }
+            Reload(false);
+            FocusFiles();
+        }
+
+        string listingVolume;
+        int lastScroll = unchecked(Environment.TickCount - 500);
+        public void RefreshFolder(bool force = false)
+        {
+            if (force && Tab.Pictures && List.IsHandleCreated)
+            {
+                // Tag just the current viewport. Never queue the entire directory.
+                forcePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                // Native icon view is arranged in rows, including a possible partial top row.
+                int lo = 0, hi = Math.Min(rows.Length,List.VirtualListSize);
+                while (lo < hi)
+                {
+                    int middle = lo + (hi - lo) / 2;
+                    if (List.GetItemRect(middle).Bottom <= 0) lo = middle + 1;
+                    else hi = middle;
+                }
+                for (int i = lo; i < rows.Length && i < List.VirtualListSize; i++)
+                {
+                    var rect = List.GetItemRect(i);
+                    if (rect.Top >= List.ClientSize.Height) break;
+                    if (List.ClientRectangle.IntersectsWith(rect)) forcePaths.Add(rows[i].Path);
+                }
+            }
+            if (this == host.Active) host.UpdateCapacity();
+            Stop();
+            ClearDetailIcons(false);
+            InvalidateThumbnails(null);
+            Reload(true);
+        }
+        HashSet<string> forcePaths;
+        void InvalidateThumbnails(HashSet<string> paths, bool coversOnly = false)
+        {
+            // Keys contain a path followed by metadata, separated by an invalid filename character.
+            Predicate<string> changed = key => (!coversOnly || key.EndsWith("|D", StringComparison.Ordinal)) &&
+                (paths == null || paths.Contains(key.Substring(0, key.IndexOf('|'))));
+            failed.RemoveWhere(changed);
+            int count = cached.Count;
+            for (int i = 0; i < count; i++)
+            {
+                string key = cached.Dequeue();
+                if (changed(key))
+                {
+                    freeSlots.Push(slots[key]);
+                    slots.Remove(key);
+                }
+                else cached.Enqueue(key);
+            }
+        }
+        async Task ReadDirectory(bool remember)
+        {
+            if (!live)
+                return;
+            if (remember)
+                Remember();
+            var changes = Stop(remember && watcher != null && watcher.Path == Tab.Path);
+            if (!remember) changes = null;
+            if (watcher == null) listingVolume = null;
+            // Overwriting a child image need not update the directory timestamp.
+            // Recheck covers (including misses) when returning after a watch gap.
+            if (watcher == null) InvalidateThumbnails(null, true);
+            var my = ++version;
+            cancel = new CancellationTokenSource();
+            var source = cancel;
+            var token = source.Token;
+            string path = Tab.Path;
+            bool showHidden = Tab.ShowHidden;
+            bool preserve = remember && loaded;
+            if (!preserve)
+                ClearRows();
+            SetStatus("読み込み中…");
+            if (!Tab.Pictures) SetListView(false);
+            FitDetailColumns();
+            try
+            {
+                if (watcher == null)
+                {
+                    var next = await Task.Run(() => FolderWatch.TryOpen(path, Notify), token);
+                    if (my != version || IsDisposed)
+                    {
+                        if (next != null)
+                            next.Dispose();
+                        return;
+                    }
+                    watcher = next;
+                    if (next != null && next.Pending) change.Start();
+                }
+                string currentVolume = null;
+                var data = await Task.Run(async delegate {
+                    await readers.WaitAsync(token).ConfigureAwait(false);
+                    try
+                    {
+                        var entries = new List<Entry>();
+                        currentVolume = ThumbnailCache.Volume(path);
+                        var changedCovers = new List<string>();
+                        foreach (var f in new DirectoryInfo(path).EnumerateFileSystemInfos())
+                        {
+                            token.ThrowIfCancellationRequested();
+                            try
+                            {
+                                if ((f.Attributes & FileAttributes.System) == 0 &&
+                                    (showHidden || (f.Attributes & FileAttributes.Hidden) == 0))
+                                {
+                                    var entry = Entry.From(f, currentVolume);
+                                    // A directory can be replaced while retaining its old timestamp.
+                                    // Only recheck notified covers, and only read pixels on demand.
+                                    if (entry.Cover && changes != null && changes.Contains(entry.Path))
+                                    {
+                                        entry.ForcePicture = true;
+                                        changedCovers.Add(entry.Path);
+                                    }
+                                    entries.Add(entry);
+                                }
+                            }
+                            catch (FileNotFoundException)
+                            {
+                            }
+                            catch (DirectoryNotFoundException)
+                            {
+                            }
+                            catch (UnauthorizedAccessException)
+                            {
+                            }
+                        }
+                        if (changedCovers.Count > 0)
+                            host.Cache.CoversChanged(path, changedCovers, currentVolume);
+                        return entries.ToArray();
+                    }
+                    finally
+                    {
+                        readers.Release();
+                    }
+                }, token);
+                if (my != version || IsDisposed)
+                    return;
+                if (preserve)
+                    Remember();
+                all = data;
+                // Even an empty folder needs an identity for incoming file notifications.
+                listingVolume = currentVolume;
+                if (forcePaths != null)
+                {
+                    foreach (var row in data) row.ForcePicture |= forcePaths.Contains(row.Path);
+                    forcePaths = null;
+                }
+                loaded = true;
+                Apply();
+                var requested = afterFilterLoad;
+                afterFilterLoad = FilterAction.None;
+                if (requested != FilterAction.None && List.Focused)
+                {
+                    SelectFilterResult();
+                    if (requested == FilterAction.Preview) PreviewSelection();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception e)
+            {
+                if (my == version && !IsDisposed)
+                {
+                    afterFilterLoad = FilterAction.None;
+                    ClearRows();
+                    SetStatus("開けません　" + e.Message, true);
+                }
+            }
+            finally
+            {
+                if (cancel == source)
+                {
+                    cancel = null;
+                    if (refreshAgain && live && !IsDisposed)
+                    {
+                        refreshAgain = false;
+                        change.Start();
+                    }
+                }
+                source.Dispose();
+            }
+        }
+        void Notify(FolderWatch w)
+        {
+            try
+            {
+                BeginInvoke((Action)delegate {
+                    if (w == watcher && w.Pending && !IsDisposed && !change.Enabled)
+                        change.Start();
+                });
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+        bool applyingRows;
+        void Apply()
+        {
+            resizeAnchor = resizeFocus = -1;
+            host.EndFileDrop(this);
+            ResetQueue();
+            var t = Tab;
+            int anchor = -1;
+            review = null;
+            applyingRows = true;
+            List.BeginUpdate();
+            try
+            {
+                List.SelectedIndices.Clear();
+                List.VirtualListSize = 0;
+                var matches = String.IsNullOrEmpty(t.Filter) ? null : SearchTerms.NameFilter(t.Filter);
+                var q = all.Where(r => matches == null || matches(r.Name)).OrderByDescending(r => r.Folder);
+                Func<Entry, IComparable> key = r =>
+                {
+                    switch (t.SortColumn)
+                    {
+                    case 1:
+                        return r.Date;
+                    case 2:
+                        return r.Kind;
+                    case 3:
+                        return r.Size;
+                    default:
+                        return r.Name;
+                    }
+                };
+                if (t.SortColumn == 0)
+                    rows = (t.Descending ? q.ThenByDescending(r => r.Name, FileNames)
+                                         : q.ThenBy(r => r.Name, FileNames)).ToArray();
+                else
+                    rows = (t.Descending ? q.ThenByDescending(key) : q.ThenBy(key))
+                               .ThenBy(r => r.Name, FileNames).ToArray();
+                ConfigureTiles();
+                SetListView(t.Pictures);
+                FitDetailColumns();
+                string[] columns = {"名前", "更新日時", "種類", "サイズ"};
+                for (int column = 0; column < columns.Length; column++)
+                {
+                    string title = columns[column] + (column == t.SortColumn ? (t.Descending ? " ▼" : " ▲") : "");
+                    if (List.Columns[column].Text != title) List.Columns[column].Text = title;
+                }
+                List.VirtualListSize = rows.Length;
+                var selected = new HashSet<string>(t.Selected, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    if (selected.Contains(rows[i].Path))
+                        List.SelectedIndices.Add(i);
+                    if (String.Equals(rows[i].Path, t.FocusedPath, StringComparison.OrdinalIgnoreCase))
+                        List.Items[i].Focused = true;
+                    if (String.Equals(rows[i].Path, t.Anchor, StringComparison.OrdinalIgnoreCase))
+                        anchor = i;
+                }
+            }
+            finally
+            {
+                List.EndUpdate();
+                applyingRows = false;
+                FitDetailColumns();
+            }
+            // Changing views can defer native icon layout until WM_SETREDRAW is restored.
+            if (anchor >= 0)
+            {
+                if (List.View == View.Details)
+                    List.TopItem = List.Items[anchor];
+                else
+                {
+                    List.EnsureVisible(anchor);
+                    int offset = t.AnchorY <= -TileHeight(large.ImageSize) ? 0 : t.AnchorY;
+                    int delta = List.GetItemRect(anchor).Top - offset;
+                    if (delta != 0)
+                        SendMessage(List.Handle, 0x1014, IntPtr.Zero, (IntPtr)delta);
+                }
+            }
+            UpdateStatus();
+            List.Invalidate();
+        }
+        void PlaceEmptyMessage()
+        {
+            int top = List.View == View.Details ? Font.Height + LogicalToDeviceUnits(10) : 0;
+            int room = Math.Max(0, List.ClientSize.Height - top);
+            int height = Math.Min(room, Font.Height + LogicalToDeviceUnits(10));
+            emptyMessage.BackColor = List.BackColor;
+            emptyMessage.ForeColor = ExplorerColors.SecondaryInk;
+            emptyMessage.SetBounds(0, top + (room - height) / 2, List.ClientSize.Width, height);
+        }
+        void PlaceNoMatches()
+        {
+            int top = List.View == View.Details ? Font.Height + LogicalToDeviceUnits(10) : 0;
+            int room = Math.Max(0, List.ClientSize.Height - top);
+            int height = Math.Min(room, Font.Height * 2 + LogicalToDeviceUnits(12));
+            int width = Math.Min(List.ClientSize.Width, LogicalToDeviceUnits(280));
+            string link = "絞り込みを解除";
+            string hint = height >= Font.Height * 2 + 3 && width >= LogicalToDeviceUnits(206)
+                ? "一致する項目がありません\n" : "";
+            noMatches.BackColor = List.BackColor;
+            noMatches.ForeColor = ExplorerColors.SecondaryInk;
+            noMatches.LinkColor = ExplorerColors.Accent;
+            noMatches.Text = hint + link;
+            noMatches.LinkArea = new LinkArea(hint.Length, link.Length);
+            noMatches.SetBounds((List.ClientSize.Width - width) / 2, top + (room - height) / 2, width, height);
+        }
+        void UpdateFilterCaption()
+        {
+            var current = strip.Controls.OfType<FolderButton>().FirstOrDefault(b => b.Tag == Tab);
+            if (current == null || current.FilterText == (Tab.Filter ?? "")) return;
+            SetTabCaption(current, Tab);
+            FitStrip();
+            RevealTab();
+        }
+        internal string SelectionNames { get; private set; }
+        void SetStatus(string text, bool showInPane = false, string selectionNames = null)
+        {
+            SelectionNames = selectionNames;
+            Status.Text = text;
+            Status.Visible = showInPane;
+            if (host.Active == this) host.RefreshSummary();
+        }
+        internal static string DisplaySize(long bytes)
+        {
+            if (bytes < 1024) return bytes.ToString("N0") + " B";
+            if (bytes < 1048576) return (bytes / 1024.0).ToString("0.#") + " KB";
+            if (bytes < 1073741824) return (bytes / 1048576.0).ToString("0.#") + " MB";
+            return (bytes / 1073741824.0).ToString("0.##") + " GB";
+        }
+        string review;
+        void EndReview()
+        {
+            if (review == null) return;
+            review = null;
+            UpdateStatus();
+        }
+        internal void WalkSelection(int step)
+        {
+            FocusFiles();
+            if (!loaded || applyingRows || rows.Length != List.VirtualListSize) return;
+            int count = List.SelectedIndices.Count;
+            if (count == 0)
+            {
+                if (rows.Length > 0)
+                {
+                    review = "一覧で項目を選んでから F7 を押してください";
+                    UpdateStatus();
+                }
+                return;
+            }
+            var focus = List.FocusedItem;
+            int current = focus == null ? -1 : focus.Index;
+            // Enumerate once. Indexing the virtual selection repeatedly can be quadratic.
+            int index = -1, position = 0, seen = 0;
+            foreach (int i in List.SelectedIndices)
+            {
+                seen++;
+                if (step > 0)
+                {
+                    // The first row is the wrap target when no later selection exists.
+                    if (seen == 1) { index = i; position = seen; }
+                    if (i <= current) continue;
+                    index = i;
+                    position = seen;
+                    break;
+                }
+                // Keep the last match before focus, or the very last row when wrapping.
+                if (i >= current && index >= 0 && index < current) break;
+                index = i;
+                position = seen;
+            }
+            if (index < 0 || index >= rows.Length) return;
+            List.Items[index].Focused = true;
+            List.EnsureVisible(index);
+            review = String.Format("選択 {0:N0} / {1:N0}　{2}", position, count, rows[index].Name);
+            UpdateStatus();
+            List.Invalidate();
+        }
+        internal void InvertSelection()
+        {
+            if(!loaded || applyingRows || rows.Length==0 || rows.Length!=List.VirtualListSize)return;
+            applyingRows=true;
+            List.BeginUpdate();
+            try{List.InvertRows();}
+            finally{List.EndUpdate();applyingRows=false;}
+            UpdateStatus();
+            List.Invalidate();
+        }
+        void UpdateStatus()
+        {
+            if (applyingRows || IsDisposed || Disposing) return;
+            host.PreviewSelectionChanged(this);
+            if (!loaded) return;
+            string count = String.IsNullOrEmpty(Tab.Filter)
+                ? String.Format("{0:N0} 項目", rows.Length)
+                : String.Format("{0:N0} / {1:N0} 項目", rows.Length, all.Length);
+            int selected = List.SelectedIndices.Count;
+            if (selected > 0) count += String.Format("　{0:N0} 件選択", selected);
+            if (selected > 0 && selected <= 500 && List.VirtualListSize == rows.Length)
+            {
+                long bytes = 0;
+                int files = 0;
+                foreach (int index in List.SelectedIndices)
+                {
+                    if (rows[index].Folder) continue;
+                    bytes += rows[index].Size;
+                    files++;
+                }
+                if (files > 0) count += (files == selected ? "　" : "　ファイルのみ ") + DisplaySize(bytes);
+            }
+            string selectionNames = null;
+            if (review == null && Tab.Pictures && selected >= 2 && List.VirtualListSize == rows.Length)
+            {
+                var names = new List<string>(3);
+                for (int i = 0; i < Math.Min(3, selected); i++)
+                    names.Add(rows[List.SelectedIndices[i]].Name);
+                selectionNames = String.Join("\n", names) + (selected > 3 ? "\nほか" + (selected - 3) + "件" : "");
+            }
+            if (review != null) count = review;
+            bool noMatch = !String.IsNullOrEmpty(Tab.Filter) && rows.Length == 0;
+            if (noMatch) PlaceNoMatches();
+            noMatches.Visible = noMatch;
+            bool empty = !noMatch && rows.Length == 0;
+            if (empty) PlaceEmptyMessage();
+            emptyMessage.Visible = empty;
+            if (empty)
+                count = "このフォルダーは空です";
+            else if (rows.Length == 0)
+                count += "　該当なし　Esc で絞り込み解除";
+            SetStatus(Tab.ShowHidden ? "隠し項目を表示中　" + count : count, false, selectionNames);
+        }
+        void StoreTile(string key, Bitmap b, Size visibleSize)
+        {
+            Size dimensions = b.Size;
+            int slot;
+            // A large viewport can exceed the normal budget. Keep its visible rows
+            // plus one partial row so repainting does not evict a tile still on screen.
+            int capacity = Pictures.ThumbnailCapacity(dimensions, List.ClientSize,
+                                                       List.ThumbnailPitch, TileHeight(dimensions));
+            if (freeSlots.Count > 0)
+            {
+                slot = freeSlots.Pop();
+                large.Images[slot] = b;
+            }
+            else if (cached.Count < capacity)
+            {
+                slot = large.Images.Count;
+                large.Images.Add(b);
+            }
+            else
+            {
+                string old = cached.Dequeue();
+                slot = slots[old];
+                slots.Remove(old);
+                large.Images[slot] = b;
+            }
+            List.ImageBounds[slot] = visibleSize;
+            slots[key] = slot;
+            cached.Enqueue(key);
+        }
+        public bool HasPendingPictures { get { return live && Tab.Pictures && pending.Count != 0; } }
+        internal string ReadingPicture { get; private set; }
+        public async Task<bool> Picture()
+        {
+            if (!live || !Tab.Pictures || !List.IsHandleCreated || unchecked((uint)(Environment.TickCount - lastScroll)) < 180)
+                return false;
+            // GetItemRect can synchronously request this same virtual item again.
+            // Keep it marked queued through the bounds check and bound work per tick.
+            if (pictureDirection != 0)
+            {
+                pictureDirection = List.ScrollOffset >= previousScroll ? 1 : -1;
+                PrioritizeScroll();
+            }
+            int remaining = Math.Min(12, pending.Count);
+            while (remaining > 0 && pending.Count > 0)
+            {
+                remaining--;
+                int i = pending.Dequeue();
+                if (i >= rows.Length)
+                {
+                    queued.Remove(i);
+                    continue;
+                }
+                var r = rows[i];
+                bool visible = !slots.ContainsKey(r.Key) && !failed.Contains(r.Key) &&
+                               List.ClientRectangle.IntersectsWith(List.GetItemRect(i));
+                queued.Remove(i);
+                if (!visible || host.RenamePending(r.Path))
+                    continue;
+                // If two panes show the same slow source, reserve the spare
+                // reader for a different item instead of waiting twice.
+                if (host.Panes.Any(p => p != this && String.Equals(p.ReadingPicture,r.Path,StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (queued.Add(i)) pending.Enqueue(i);
+                    continue;
+                }
+                int my = version;
+                var target = large;
+                Size dimensions = target.ImageSize;
+                Bitmap b = null;
+                Size visibleSize = Size.Empty;
+                ReadingPicture = r.Path;
+                try
+                {
+                    if (r.Cover)
+                    {
+                        using (var job = new CancellationTokenSource())
+                        {
+                            coverRead = job;
+                            try
+                            {
+                                var read = Task.Run(() => host.Cache.Read(r, dimensions, job.Token, out visibleSize));
+                                await host.TrackRead(r.Path, read);
+                                b = read.Result;
+                            }
+                            finally { coverRead = null; }
+                        }
+                    }
+                    else
+                    {
+                        var read = Task.Run(() => host.Cache.Read(r, dimensions, CancellationToken.None, out visibleSize));
+                        await host.TrackRead(r.Path, read);
+                        b = read.Result;
+                    }
+                }
+                catch (OperationCanceledException) { return true; }
+                catch (Exception)
+                {
+                }
+                finally { ReadingPicture = null; }
+                try
+                {
+                    if (my != version || target != large || IsDisposed || !live || !Tab.Pictures)
+                        return true;
+                    if (b == null)
+                    {
+                        if (failed.Count >= 512)
+                            failed.Clear();
+                        failed.Add(r.Key);
+                        if (r.Image && i < rows.Length && rows[i] == r) List.RedrawItems(i, i, false);
+                        return true;
+                    }
+                    StoreTile(r.Key, b, visibleSize);
+                    if (i < rows.Length && rows[i].Key == r.Key)
+                        List.RedrawItems(i, i, false);
+                }
+                finally
+                {
+                    if (b != null)
+                        b.Dispose();
+                }
+                return true;
+            }
+            return false;
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Stop();
+                resizeGrid.Dispose();
+                releaseTiles.Dispose();
+                change.Dispose();
+                small.Dispose();
+                paths.Dispose();
+                large.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

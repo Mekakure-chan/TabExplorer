@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    static partial class Check
+    {
+        static byte[] SolidPng(Color color)
+        {
+            using (var image = new Bitmap(80, 80))
+            using (var graphics = Graphics.FromImage(image))
+            using (var bytes = new MemoryStream())
+            {
+                graphics.Clear(color);
+                image.Save(bytes, ImageFormat.Png);
+                return bytes.ToArray();
+            }
+        }
+
+        static bool InspectTileColor(Pane pane, string name, Color wanted)
+        {
+            int row = RowNamed(pane, name);
+            if (row < 0) return false;
+            // Thumbnails are decoded on demand. Smaller QA desktops show one column at this size.
+            if (!pane.List.ClientRectangle.IntersectsWith(pane.List.GetItemRect(row)))
+                pane.List.EnsureVisible(row);
+            var images = pane.List.LargeImageList;
+            int slot = pane.List.Items[row].ImageIndex;
+            if (slot < 2) return false;
+            using (var tile = (Bitmap)images.Images[slot])
+                return tile.GetPixel(tile.Width / 2, tile.Height / 2).ToArgb() == wanted.ToArgb();
+        }
+
+        static async Task CheckFolderPictures(MainWindow window)
+        {
+            var pane = window.Panes[3];
+            var original = pane.Tab;
+            string dir = Directory.CreateDirectory(Path.Combine(root, "folder-covers")).FullName;
+            string a = Directory.CreateDirectory(Path.Combine(dir, "album")).FullName;
+            string b = Directory.CreateDirectory(Path.Combine(dir, "empty", "nested")).FullName;
+            File.WriteAllBytes(Path.Combine(a, "10.png"), SolidPng(Color.Red));
+            File.WriteAllBytes(Path.Combine(a, "2.PNG"), SolidPng(Color.Green));
+            File.WriteAllBytes(Path.Combine(a, "1.jpg"), new byte[]{1,2,3});
+            string hidden = Path.Combine(a, "0.png");
+            File.WriteAllBytes(hidden, SolidPng(Color.Blue));
+            File.SetAttributes(hidden, FileAttributes.Hidden);
+            File.WriteAllBytes(Path.Combine(b, "1.png"), SolidPng(Color.Red));
+            Directory.SetLastWriteTimeUtc(a, DateTime.UtcNow.Date.AddDays(-1));
+            pane.AddTab(dir, false);
+            pane.SetView(true);
+            await Until(() => pane.List.VirtualListSize == 2, 5000, "two picture folders");
+            await Until(() => InspectTileColor(pane, "album", Color.Green), 6000,
+                "folder cover uses natural order and skips hidden and damaged files");
+            var misses = (HashSet<string>)typeof(Pane).GetField("failed", BindingFlags.Instance |
+                BindingFlags.NonPublic).GetValue(pane);
+            pane.List.EnsureVisible(1);
+            await Until(() => pane.List.Items[1].ImageIndex == 0 &&
+                misses.Any(k => k.StartsWith(Path.Combine(dir, "empty") + "|")), 5000, "no recursive folder covers");
+            pane.List.SelectedIndices.Add(0);
+            Assert(pane.SelectedImageCount() == 0 && pane.Selection().SequenceEqual(new[]{a}),
+                   "folder cover remains a folder for preview and selection");
+            DateTime stamp = Directory.GetLastWriteTimeUtc(a);
+            var album = pane.Tab;
+            pane.AddTab(b, false);
+            await Until(() => pane.List.VirtualListSize == 1, 5000, "switch away from cover tab");
+            var other = pane.Tab;
+            File.WriteAllBytes(Path.Combine(a, "2.PNG"), SolidPng(Color.Gold));
+            Directory.SetLastWriteTimeUtc(a, stamp);
+            pane.SelectTab(album);
+            await Until(() => pane.List.VirtualListSize == 2 && InspectTileColor(pane, "album", Color.Gold),
+                6000, "cover refreshed on returning to a tab with unchanged folder timestamp");
+            pane.CloseTab(other);
+            window.LayoutMode(1);
+            File.WriteAllBytes(Path.Combine(a, "2.PNG"), SolidPng(Color.Blue));
+            Directory.SetLastWriteTimeUtc(a, stamp);
+            window.LayoutMode(4);
+            await Until(() => pane.List.VirtualListSize == 2 && InspectTileColor(pane, "album", Color.Blue),
+                6000, "cover refreshed after changing a photo while pane was hidden");
+            Assert(pane.Selection().SequenceEqual(new[]{a}), "hidden folder selection restored");
+            File.Delete(Path.Combine(a, "2.PNG"));
+            pane.RefreshFolder();
+            await Until(() => InspectTileColor(pane, "album", Color.Red), 6000, "refresh picks next folder image");
+            var tab = pane.Tab;
+            pane.SelectTab(original);
+            pane.CloseTab(tab);
+        }
+
+        static async Task CheckLiveUpdates(MainWindow window)
+        {
+            var pane = window.Panes[2];
+            var original = pane.Tab;
+            string dir = Directory.CreateDirectory(Path.Combine(root, "live-updates")).FullName;
+            string img = Path.Combine(dir, "paint.png"), locked = Path.Combine(dir, "locked.png");
+            string marker = Path.Combine(dir, "marker.txt");
+            byte[] red = SolidPng(Color.Red), blue = SolidPng(Color.Blue);
+            int length = Math.Max(red.Length, blue.Length);
+            Array.Resize(ref red, length);
+            Array.Resize(ref blue, length);
+            File.WriteAllBytes(img, red);
+            File.WriteAllBytes(locked, blue);
+            File.WriteAllText(marker, "marker");
+            var stamp = File.GetLastWriteTimeUtc(img);
+            var failures = new List<string>();
+            Func<Func<bool>, string, Task> check = async (condition, label) => {
+                var clock = Stopwatch.StartNew();
+                while (!condition() && clock.ElapsedMilliseconds < 3200) await Task.Delay(50);
+                if (condition()) Assert(true, label);
+                else { failures.Add(label); Console.WriteLine("FAIL " + label); }
+            };
+            using (File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                pane.AddTab(dir, false);
+                pane.SetView(true);
+                var failed = (HashSet<string>)typeof(Pane).GetField("failed", BindingFlags.Instance |
+                    BindingFlags.NonPublic).GetValue(pane);
+                await Until(() => failed.Any(k => k.StartsWith(locked + "|")), 7000, "locked first tile");
+                await Until(() => InspectTileColor(pane, "paint.png", Color.Red), 7000, "initial red tile");
+            }
+            Command(window, Keys.F5);
+            await check(() => InspectTileColor(pane, "locked.png", Color.Blue), "F5 retries previously locked image");
+            pane.List.Items[RowNamed(pane, "paint.png")].Selected = true;
+            pane.List.Items[RowNamed(pane, "paint.png")].Focused = true;
+            File.WriteAllBytes(img, blue);
+            File.SetLastWriteTimeUtc(img, stamp);
+            await check(() => InspectTileColor(pane, "paint.png", Color.Blue), "same-length timestamp-preserving overwrite updates visible pixels");
+            using (File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                File.SetAttributes(marker, FileAttributes.Hidden);
+                await check(() => RowNamed(pane, "marker.txt") < 0, "hidden attribute removes row without F5");
+                File.SetAttributes(marker, FileAttributes.Normal);
+                await check(() => RowNamed(pane, "marker.txt") >= 0, "clearing hidden attribute restores row");
+                Assert(InspectTileColor(pane, "locked.png", Color.Blue), "unrelated changes reuse existing thumbnail pixels");
+            }
+            int slots = pane.List.LargeImageList.Images.Count;
+            for (int i = 0; i < 3; i++)
+            {
+                Command(window, Keys.F5);
+                await Until(() => InspectTileColor(pane, "locked.png", Color.Blue) && InspectTileColor(pane, "paint.png", Color.Blue),
+                            5000, "repeat refresh");
+            }
+            Assert(pane.List.LargeImageList.Images.Count == slots, "refresh reuses thumbnail slots");
+            var current = pane.Tab;
+            for (int i = 0; i < 5; i++) { pane.SelectTab(original); pane.SelectTab(current); }
+            File.WriteAllText(Path.Combine(dir, "new.txt"), "after switching");
+            await Until(() => RowNamed(pane, "new.txt") >= 0 && pane.List.VirtualListSize == 4, 6000, "watch new tab after rapid switches");
+            Assert(pane.Selection().SequenceEqual(new[]{img}) && pane.List.FocusedItem.Text == "paint.png",
+                   "selected image survives changes and rapid tab switches");
+            string moved = Path.Combine(root, "live-updates-moved");
+            Directory.Move(dir, moved);
+            await check(() => pane.List.VirtualListSize == 0 && pane.Status.Text.StartsWith("開けません"),
+                        "moving the open directory clears obsolete entries");
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(img, red);
+            File.SetLastWriteTimeUtc(img, stamp);
+            await check(() => pane.List.VirtualListSize == 1 && InspectTileColor(pane, "paint.png", Color.Red),
+                        "recreated directory shows replacement pixels with identical file metadata");
+            Command(window, Keys.F5);
+            await Until(() => InspectTileColor(pane, "paint.png", Color.Red), 5000, "replacement folder refreshed");
+            File.WriteAllText(marker, "in replacement");
+            await check(() => RowNamed(pane, "marker.txt") >= 0 && pane.List.VirtualListSize == 2,
+                        "subsequent changes in the replacement directory stay visible");
+            pane.CloseTab(current);
+            pane.SelectTab(original);
+            window.Panes[0].List.Focus();
+            if (failures.Count != 0) throw new Exception(String.Join(" / ", failures));
+        }
+    }
+}

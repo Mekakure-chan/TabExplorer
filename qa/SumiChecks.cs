@@ -1,0 +1,44 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace TabExplorer
+{
+    static partial class Check
+    {
+        static void CheckSumiSave()
+        {
+            var dir=Directory.CreateDirectory(Path.Combine(root,"sumi")).FullName;
+            var input=Path.Combine(dir,"朝.png");
+            var temp=Path.Combine(dir,"output.tmp");
+            File.WriteAllText(input,"source");
+            File.WriteAllText(temp,"converted");
+            var stamp=MainWindow.ReadSumiStamp(input);
+            string existing=Path.Combine(dir,"朝_sumi_2x.png");
+            File.WriteAllText(existing,"keep");
+            Func<string> save=()=>MainWindow.PublishSumi(input,temp,2,"png",stamp,CancellationToken.None);
+            var writes=new[]{Task.Run(save),Task.Run(save)};
+            Task.WaitAll(writes);
+            Assert(writes.Select(t=>Path.GetFileName(t.Result)).OrderBy(n=>n).SequenceEqual(
+                new[]{"朝_sumi_2x (2).png","朝_sumi_2x (3).png"}) &&
+                writes.All(t=>File.ReadAllText(t.Result)=="converted") &&
+                File.ReadAllText(existing)=="keep" && File.ReadAllText(input)=="source","SUMI concurrent save preserves originals and uses distinct serials");
+            Assert(MainWindow.PublishSumi(input,temp,3,"jpeg",stamp,CancellationToken.None)==Path.Combine(dir,"朝_sumi_3x.jpg"),"SUMI JPEG suffix");
+            bool cancel=false,stale=false,empty=false;
+            try{MainWindow.PublishSumi(input,temp,2,"png",stamp,new CancellationToken(true));}
+            catch(OperationCanceledException){cancel=true;}
+            File.WriteAllText(input,"edited");
+            File.SetLastWriteTimeUtc(input,new DateTime(stamp.Modified,DateTimeKind.Utc));
+            try{save();throw new Exception("same-length changed image was published");}
+            catch(IOException){Assert(!File.Exists(Path.Combine(dir,"朝_sumi_2x (4).png")),"SUMI rejects different contents even when length and timestamp match");}
+            File.AppendAllText(input,"changed");
+            try{save();}catch(IOException){stale=true;}
+            File.WriteAllText(temp,"");
+            try{save();}catch(InvalidDataException){empty=true;}
+            Assert(cancel && stale && empty && Directory.GetFiles(dir).Length==6 &&
+                !Directory.EnumerateFiles(dir,".sumi-*").Any(),"SUMI rejects cancelled, stale and empty saves without leaving partial files");
+        }
+    }
+}

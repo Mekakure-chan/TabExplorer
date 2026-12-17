@@ -1,0 +1,181 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    sealed class SumiButton : Button
+    {
+        internal bool Hot, Busy;
+        internal int Progress, Number, Total;
+        public SumiButton()
+        {
+            Text = AccessibleName = "高画質化";
+            AllowDrop = true; TabStop = false; FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g=e.Graphics;
+            g.Clear(ExplorerColors.Toolbar);
+            bool hover=ClientRectangle.Contains(PointToClient(MousePosition));
+            var fill=Hot ? ExplorerColors.Drop : Busy ? ExplorerColors.Accent : hover ? ExplorerColors.Selected : ExplorerColors.Badge;
+            var ink=Hot ? ExplorerColors.OnDrop : Busy ? ExplorerColors.OnAccent : ExplorerColors.BadgeInk;
+            Chrome.Fill(g,ClientRectangle,fill,LogicalToDeviceUnits(5));
+            bool label=Width>=LogicalToDeviceUnits(84);
+            int split=label ? LogicalToDeviceUnits(26) : Width;
+            float s=LogicalToDeviceUnits(20)/20f;
+            var saved=g.Save();
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TranslateTransform(split/2f-10*s,Height/2f-10*s);
+            g.ScaleTransform(s,s);
+            using(var pen=new Pen(ink,1.5f))
+            using(var b=new SolidBrush(ink))
+            {
+                g.DrawLines(pen,new[]{new Point(9,4),new Point(2,4),new Point(2,18),new Point(17,18),new Point(17,11)});
+                g.DrawLines(pen,new[]{new Point(2,15),new Point(7,10),new Point(10,13),new Point(12,11),new Point(17,16)});
+                g.FillPolygon(b,new[]{new Point(14,0),new Point(16,4),new Point(20,6),new Point(16,7),new Point(14,11),new Point(13,7),new Point(9,6),new Point(13,4)});
+            }
+            g.Restore(saved);
+            string caption=Busy ? Progress+"%" : Text;
+            if(Busy && Total>1)
+            {
+                string count=Number+"/"+Total;
+                string both=count+" "+caption;
+                caption=TextRenderer.MeasureText(g,both,Font,Size.Empty,TextFormatFlags.NoPadding|TextFormatFlags.SingleLine).Width<=Width-split ? both : count;
+            }
+            if(label) TextRenderer.DrawText(g,caption,Font,new Rectangle(split-1,0,Width-split,Height),ink,
+                TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine);
+            if(Busy && Total>0)using(var b=new SolidBrush(ink))
+                g.FillRectangle(b,2,Height-3,(Width-4)*((Number-1)+Progress/100f)/Total,2);
+        }
+    }
+
+    sealed partial class MainWindow
+    {
+        sealed class SumiJob
+        {
+            internal string Path, Mode, Type, Detail;
+            internal int Scale;
+            internal Task Snapshot;
+            internal SumiStamp Stamp;
+            internal Exception ReadError;
+        }
+        internal static readonly string[] modes = {"fast","quality","resize"};
+        internal static readonly string[] methodNames = {"高速AI","高品質AI","輪郭保持"};
+        internal static readonly string[] formats = {"png","jpeg","webp"};
+        readonly SumiButton enhance = new SumiButton();
+        readonly List<SumiJob> queue = new List<SumiJob>();
+        sealed class SumiResult
+        {
+            internal string Input, Output, Detail;
+            internal bool Cancelled;
+        }
+        readonly List<SumiResult> sumiResults = new List<SumiResult>();
+        Action refreshSumiPopup;
+        CancellationTokenSource sumiStop;
+        Task sumiTask;
+        string sumiMessage, lastOutput;
+        int sumiDone, sumiFailed, sumiCancelled;
+        bool cancelClosing;
+        string SumiSettings { get { return methodNames[Array.IndexOf(modes,Model.SumiMode)]+"　"+Model.SumiScale+"倍　"+Model.SumiType.ToUpperInvariant(); } }
+
+        static bool AcceptSumi(string path)
+        {
+            return !String.IsNullOrEmpty(path) && path.IndexOfAny(Path.GetInvalidPathChars())<0 &&
+                new[]{".png",".jpg",".jpeg",".webp"}.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
+        }
+        void SumiTip()
+        {
+            viewTips.SetToolTip(enhance,"画像をドロップして高画質化　"+SumiSettings+
+                "\n元画像と同じ場所に別名で保存　｜　左クリックで状況、右クリックで設定");
+        }
+        ToolStripControlHost InstallSumi()
+        {
+            if (!modes.Contains(Model.SumiMode)) Model.SumiMode="fast";
+            if (!formats.Contains(Model.SumiType)) Model.SumiType="png";
+            if (Model.SumiScale<2 || Model.SumiScale>4) Model.SumiScale=2;
+            var host=new ToolStripControlHost(enhance){AutoSize=false,Margin=new Padding(2,0,2,0),AccessibleName="高画質化"};
+            bar.Items.Add(host);
+            enhance.DragEnter += (s,e)=>{
+                var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
+                enhance.Hot=!closing && !cancelClosing && paths!=null && paths.Any(AcceptSumi) && (e.AllowedEffect&DragDropEffects.Copy)!=0;
+                e.Effect=enhance.Hot?DragDropEffects.Copy:DragDropEffects.None;
+                enhance.Invalidate();
+            };
+            enhance.DragOver += (s,e)=>e.Effect=enhance.Hot?DragDropEffects.Copy:DragDropEffects.None;
+            enhance.DragLeave += (s,e)=>{enhance.Hot=false;enhance.Invalidate();};
+            enhance.DragDrop += (s,e)=>{
+                e.Effect=DragDropEffects.None;
+                if(!enhance.Hot)return;
+                enhance.Hot=false; enhance.Invalidate();
+                var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
+                if(paths==null)return;
+                e.Effect=DragDropEffects.Copy;
+                BeginInvoke((Action)(()=>OfferSumi(paths)));
+            };
+            enhance.Click+=(s,e)=>SumiMenu();
+            enhance.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Right)ShowSettings(true);};
+            SumiTip();
+            return host;
+        }
+        void SumiMenu()
+        {
+            var menu=CreatePopupMenu();
+            menu.Font=Font;
+            AddSumiOverview(menu);
+            menu.Items.Add(new ToolStripSeparator());
+            if(Active!=null && Active.Selection().Any(AcceptSumi))
+                menu.Items.Add("選択した画像を高画質化",null,(s,e)=>OfferSumi(Active.Selection()));
+            menu.Items.Add("高画質化の設定…",null,(s,e)=>ShowSettings(true)).ToolTipText = SumiSettings;
+            menu.Show(enhance, new Point(enhance.Width, enhance.Height), ToolStripDropDownDirection.BelowLeft);
+        }
+
+        DateTime sumiNoticeUntil;
+        string sumiNotice;
+        async void SumiNotice(string message)
+        {
+            if(!enhance.Busy && !retrySequence.HasValue && !IsTransferring) { SetResult(message,message); return; }
+            sumiNotice=message;
+            var expires=DateTime.UtcNow.AddSeconds(4);
+            sumiNoticeUntil=expires;
+            RefreshSummary();
+            await Task.Delay(4000);
+            if(!IsDisposed && !Disposing && sumiNoticeUntil==expires)
+            {
+                sumiNoticeUntil=DateTime.MinValue;
+                RefreshSummary();
+            }
+        }
+        void OfferSumi(string[] paths)
+        {
+            if (closing || cancelClosing || IsDisposed || (sumiStop!=null && sumiStop.IsCancellationRequested))return;
+            var accepted=paths.Where(AcceptSumi).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(p=>!queue.Any(j=>String.Equals(j.Path,p,StringComparison.OrdinalIgnoreCase))).ToArray();
+            if(accepted.Length==0){SumiNotice("処理待ちの画像、または対象外の形式です。");return;}
+            if(queue.Count+accepted.Length>10){SumiNotice("処理中を含め10枚までです。枚数を減らして再度お試しください。");return;}
+            if(paths.Length>1 && MessageBox.Show(this,accepted.Length+" 枚を高画質化しますか？\n\n"+SumiSettings+
+                "\n元画像と同じフォルダーに別名で保存します。"+
+                (paths.Length==accepted.Length?"":"\n重複・対象外 "+(paths.Length-accepted.Length)+" 件を除外します。"),
+                "高画質化の確認",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+            bool start=sumiStop==null;
+            if(start)sumiStop=new CancellationTokenSource();
+            foreach(string path in accepted)
+            {
+                var job=new SumiJob{Path=path,Scale=Model.SumiScale,Mode=Model.SumiMode,Type=Model.SumiType};
+                queue.Add(job);
+                job.Snapshot=CaptureSumi(job,sumiStop.Token);
+            }
+            if(start)sumiTask=RunSumi();
+            else SumiProgress(enhance.Progress);
+        }
+    }
+}

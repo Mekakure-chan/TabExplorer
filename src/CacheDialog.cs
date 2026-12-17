@@ -1,0 +1,184 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Drawing;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    sealed partial class SettingsDialog : Form
+    {
+        readonly CheckBox disk = new CheckBox { Text = "再起動後もサムネイルを再利用する", AutoSize = true };
+        readonly NumericUpDown limit = new NumericUpDown { Minimum = 256, Maximum = 32768, Increment = 256, ThousandsSeparator = true };
+        readonly NumericUpDown ram = new NumericUpDown { Minimum = 16, Maximum = 512, Increment = 16 };
+        readonly TextBox location = new TextBox { ReadOnly = true };
+        readonly ListBox skip = new ListBox { HorizontalScrollbar = true, IntegralHeight = false };
+        readonly Label status = new Label { Text = "使用状況を確認しています…", UseMnemonic = false };
+        string root;
+        bool busy;
+
+        bool requestedStatus;
+        Button ActionButton(Panel page, string label, int x, int y, int width, Action run)
+        {
+            var b = Place(page,new Button { Text = label, UseVisualStyleBackColor = true }, x, y, width, 32);
+            b.Click += (s,e) => run();
+            return b;
+        }
+        void ShowLocation()
+        {
+            location.Text = String.IsNullOrEmpty(root) ? Path.GetDirectoryName(host.Cache.DatabasePath) : root;
+            if (String.IsNullOrEmpty(root) && !String.IsNullOrEmpty(host.Model.Cache.Location))
+                location.Text = "標準の保存先（アプリ設定フォルダー内）";
+            location.Select(0,0);
+        }
+        void AddExclusion(string path)
+        {
+            // Select the rule that already covers this folder instead of adding duplicates.
+            for(int i=0;i<skip.Items.Count;i++)
+                if(ThumbnailCache.Within(path,(string)skip.Items[i]))
+                {
+                    skip.SelectedIndex=i;
+                    return;
+                }
+            skip.SelectedIndex=skip.Items.Add(path);
+            Changed();
+        }
+        void Browse(bool exclude)
+        {
+            using (var d = new FolderBrowserDialog { Description = exclude ? "除外するフォルダーまたはドライブ" : "キャッシュの保存先（ローカルディスク）" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                if (!exclude) { root = d.SelectedPath; ShowLocation(); Changed(); }
+                else AddExclusion(d.SelectedPath);
+            }
+        }
+        void BuildCache()
+        {
+            var page = pages[2];
+            var options = host.Model.Cache;
+            disk.Checked = options.Disk;
+            Place(page,disk,24,72,534,30);
+            Caption(page,"ディスク上限（MB）",24,110,145,26);
+            Place(page,limit,172,110,105,28).Value = options.DiskMB;
+            Caption(page,"メモリ上限（MB）",308,110,136,26);
+            Place(page,ram,450,110,108,28).Value = options.MemoryMB;
+            Caption(page,"保存先",24,158,56,24);
+            Place(page,location,82,158,312,28);
+            root = options.Location;
+            ShowLocation();
+            var choose = ActionButton(page,"変更…",402,154,76,() => Browse(false));
+            var reset = ActionButton(page,"標準",484,154,74,() => { root = ""; ShowLocation(); Changed(); });
+            Action enable = () => limit.Enabled = location.Enabled = choose.Enabled = reset.Enabled = disk.Checked;
+            disk.CheckedChanged += (s,e) => { enable(); Changed(); };
+            limit.TextChanged += (s,e) => Changed();
+            ram.TextChanged += (s,e) => Changed();
+            enable();
+            Caption(page,"保存しない場所（サブフォルダーを含む）",24,211,534,26,true);
+            Place(page,skip,24,243,376,106).Items.AddRange(options.Excluded);
+            string current=host.Active.Tab.Path;
+            var here=ActionButton(page,"現在の場所を追加",410,243,148,() => AddExclusion(current));
+            here.AccessibleDescription=current;
+            ActionButton(page,"場所を選んで追加…",410,280,148,() => Browse(true));
+            var remove=ActionButton(page,"除外を解除",410,317,148,() => {
+                int i=skip.SelectedIndex;
+                if(i<0)return;
+                skip.Items.RemoveAt(i);
+                skip.SelectedIndex=Math.Min(i,skip.Items.Count-1);
+                Changed();
+            });
+            remove.Enabled=false;
+            skip.SelectedIndexChanged+=(s,e)=>remove.Enabled=skip.SelectedIndex>=0;
+            var pathInfo = Caption(page,"現在の場所　" + current,24,357,534,26);
+            pathInfo.AutoEllipsis = true;
+
+            page = pages[3];
+            Caption(page,"サムネイルキャッシュの使用状況",24,69,528,24,true);
+            status.BackColor = ExplorerColors.Heading;
+            status.Padding = new Padding(8,5,4,2);
+            Place(page,status,24,99,534,87);
+            ActionButton(page,"使用状況を更新",24,196,128,RefreshUsage);
+            ActionButton(page,"今すぐ整理",159,196,104,() => Run(host.Cache.Clean, false));
+            ActionButton(page,"この場所の分を消去…",284,196,150,() => {
+                string path = host.Active.Tab.Path;
+                if (MessageBox.Show(this, "このフォルダー直下のキャッシュだけを削除しますか？\n" + path +
+                    "\n画像ファイルやフォルダーは削除されません。", Text, MessageBoxButtons.OKCancel,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK)
+                    Run(() => host.Cache.ClearFolder(path), false);
+            });
+            ActionButton(page,"全件を消去…",441,196,117,() => {
+                if (MessageBox.Show(this, "現在の保存先のキャッシュをすべて削除しますか？\n元画像とタブ設定は残ります。", Text,
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK)
+                    Run(host.Cache.Clear, false);
+            });
+            Caption(page,"整理・消去は現在のキャッシュだけにすぐ反映されます。元画像は残ります。",24,234,534,30);
+            Place(page,new Panel { BackColor = ExplorerColors.Line },24,277,534,1);
+        }
+        async void RefreshUsage()
+        {
+            if (reading || busy) return;
+            requestedStatus = reading = true;
+            int request = ++statusRequest;
+            try
+            {
+                string usage = await Task.Run(() => host.Cache.Status());
+                if (!IsDisposed && request == statusRequest) status.Text = usage;
+            }
+            catch (Exception ex) { if (!IsDisposed && request == statusRequest) status.Text = ex.Message; }
+            finally { reading = false; }
+        }
+        bool reading;
+        int statusRequest;
+        // Reading Value validates the editor and interrupts typing a multi-digit number.
+        static bool SameLimit(NumericUpDown field, int old)
+        {
+            decimal entered;
+            return Decimal.TryParse(field.Text, out entered) && entered == old;
+        }
+        bool CacheChanged()
+        {
+            var old = host.Model.Cache;
+            return old.Disk != disk.Checked || !SameLimit(limit,old.DiskMB) || !SameLimit(ram,old.MemoryMB) ||
+                old.Location != root || !skip.Items.Cast<string>().SequenceEqual(old.Excluded);
+        }
+        void SaveOptions()
+        {
+            if (busy) return;
+            var diskMB = (int)limit.Value;
+            var memoryMB = (int)ram.Value;
+            if (!CacheChanged()) { Commit(); return; }
+            var next = new CacheSettings { Disk = disk.Checked, DiskMB = diskMB, MemoryMB = memoryMB,
+                Location = root, Excluded = skip.Items.Cast<string>().ToArray() };
+            var old=host.Model.Cache;
+            bool added=next.Excluded.Any(p=>!old.Excluded.Any(existing=>ThumbnailCache.Within(p,existing)));
+            if (added || next.Location != old.Location || !next.Disk && old.Disk)
+            {
+                var answer = MessageBox.Show(this, "これまでの保存先にあるキャッシュもすべて削除しますか？\n「いいえ」を選ぶと保存済みの縮小画像は残ります。",
+                    Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                if (answer == DialogResult.Cancel) return;
+                Run(() => host.Cache.Configure(next, answer == DialogResult.Yes), true, next);
+            }
+            else Run(() => host.Cache.Configure(next), true, next);
+        }
+        async void Run(Action work, bool save, CacheSettings next = null)
+        {
+            if (busy) return;
+            busy = true;
+            statusRequest++;
+            Enabled = false;
+            try
+            {
+                await Task.Run(work);
+                if (!save) status.Text = await Task.Run(() => host.Cache.Status());
+                if (save)
+                {
+                    host.Model.Cache = next;
+                    if (!String.IsNullOrEmpty(host.Cache.Problem)) MessageBox.Show(this, host.Cache.Problem, Text);
+                }
+            }
+            catch (Exception ex) { status.Text = ex.Message; save = false; MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+            finally { busy = false; Enabled = true; }
+            if (save) Commit();
+        }
+    }
+}

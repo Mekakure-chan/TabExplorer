@@ -1,0 +1,307 @@
+﻿using System;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    static partial class Check
+    {
+        static async Task UseTabSearch(MainWindow w, Func<TabSearch, Task> interact)
+        {
+            var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            w.BeginInvoke((Action)(() => {
+                try { Command(w, Keys.Control | Keys.Shift | Keys.A); closed.SetResult(true); }
+                catch (Exception ex) { closed.SetException(ex); }
+            }));
+            await Until(() => Application.OpenForms.OfType<TabSearch>().Any(d => d.Visible), 5000, "tab search opened");
+            var dialog = Application.OpenForms.OfType<TabSearch>().Single();
+            try { await interact(dialog); }
+            finally { if (!dialog.IsDisposed && dialog.Visible) dialog.Close(); }
+            await closed.Task;
+        }
+
+        static async Task CheckManyTabs()
+        {
+            string dir = Directory.CreateDirectory(Path.Combine(root, "tab-search")).FullName;
+            string file = Path.Combine(dir, "session.xml");
+            var saved = Session.Load(file);
+            for (int i = 0; i < 4; i++) saved.Panes[i].Current.Path = dir;
+            var state = saved.Panes[3];
+            for (int i = 1; i <= 32; i++)
+            {
+                string name = i == 18 || i == 32 ? "同名の作業フォルダー" : "タブの長い名前を確認する" + i;
+                string folder = Directory.CreateDirectory(Path.Combine(dir, "分類" + i, name)).FullName;
+                state.Tabs.Add(new FolderTab(folder) { Pinned = i == 18 });
+            }
+            state.Index = 32;
+            saved.Active = 3;
+            // A parent-only match appears before a matching tab in physical order.
+            saved.Panes[1].Current.Path = Directory.CreateDirectory(Path.Combine(dir, "分類32", "資料")).FullName;
+            saved.Panes[2].Current.Path = Directory.CreateDirectory(Path.Combine(dir, "分類32")).FullName;
+            saved.Panes[2].Current.Filter = "春";
+            state.Tabs[2].TabColor = 2;
+            state.Tabs[2].Alias = "  仕分け & 保留  ";
+            state.Tabs[3].TabColor = 6;
+            state.Tabs[3].Alias = "仕分け & 保留";
+            state.Tabs[4].TabColor = 999;
+            saved.Down = .74;
+            saved.Save(file);
+            using (var w = new MainWindow(file) { ClientSize = new Size(850, 490) })
+            {
+                w.Show();
+                w.Activate();
+                await Until(() => w.Active != null, 5000, "restored window initialized");
+                var pane = w.Panes[3];
+                var single = w.Panes[2];
+                var moved = single.Tab;
+                var idle = w.Panes[1];
+                var idleTab = idle.Tab;
+                idle.MoveTabHere(single, moved, 0);
+                Assert(single.State.Tabs.Count == 1 && single.Tab.Path == Session.Home &&
+                       idle.Tab == moved && moved.Filter == "春" && !single.CanReopenTab,
+                       "moving final tab leaves one usable home tab and no duplicate");
+                var home = single.Tab;
+                single.MoveTabHere(idle, moved, 0);
+                single.CloseTab(home);
+                Assert(single.Tab == moved && idle.Tab == idleTab, "returning a tab restores both panes");
+                pane.FocusFiles();
+                var personalized = pane.State.Tabs[2];
+                Assert(personalized.Title == "仕分け & 保留" && personalized.TabColor == 2 &&
+                    personalized.FolderName.EndsWith("2") && pane.State.Tabs[4].TabColor == 0,
+                    "per-tab alias and color restore independently and invalid palette indexes default safely");
+                Assert(TabPalette.CleanAlias("　　") == "" && TabPalette.CleanAlias("a\nb") == "a b" &&
+                    TabPalette.CleanAlias(new string('a', 63) + "\U0001f4f7").Length == 63,
+                    "aliases stay single-line without broken surrogate pairs");
+                var bar = w.Controls.OfType<ToolStrip>().Single();
+                var fullSize = w.Size;
+                var wider = new Size(Math.Max(fullSize.Width, w.MinimumSize.Width + w.LogicalToDeviceUnits(160)), fullSize.Height);
+                foreach (var size in new[] {w.MinimumSize, new Size(w.LogicalToDeviceUnits(806), fullSize.Height),
+                    new Size(w.LogicalToDeviceUnits(930), fullSize.Height), new Size(w.LogicalToDeviceUnits(1080), fullSize.Height),
+                    new Size(w.LogicalToDeviceUnits(1100), fullSize.Height), new Size(w.LogicalToDeviceUnits(1220), fullSize.Height),
+                    new Size(w.LogicalToDeviceUnits(1310), fullSize.Height), new Size(w.LogicalToDeviceUnits(1400), fullSize.Height), wider})
+                {
+                    w.Size = size;
+                    bar.PerformLayout();
+                    var visible = bar.Items.Cast<ToolStripItem>().ToArray();
+                    foreach (var item in visible)
+                        if (item.Placement != ToolStripItemPlacement.Main || !bar.ClientRectangle.Contains(item.Bounds))
+                            throw new Exception("Toolbar item " + item.GetType().Name + " " + item.Text + " " + item.Bounds +
+                                " placement " + item.Placement + " outside " + bar.ClientRectangle);
+                    var addressBox = bar.Items.OfType<ToolStripControlHost>().Select(h => h.Control)
+                        .OfType<TextBox>().Single(t => t.AccessibleName == "フォルダーのアドレス");
+                    Assert(addressBox.ClientSize.Width >= w.LogicalToDeviceUnits(46),
+                        "address remains visible at width " + w.Width + " pixels " + addressBox.ClientSize.Width);
+                    var filterBox = bar.Items.OfType<ToolStripControlHost>().Select(h => h.Control)
+                        .OfType<TextBox>().Single(t => t.AccessibleName == "名前で絞り込み");
+                    Assert(filterBox.ClientSize.Width >= TextRenderer.MeasureText("絞り込み", filterBox.Font).Width,
+                        "filter hint fits at width " + w.Width);
+                    if (w.Width >= w.LogicalToDeviceUnits(1080))
+                        Assert(addressBox.ClientSize.Width >= w.LogicalToDeviceUnits(190) &&
+                               filterBox.ClientSize.Width >= w.LogicalToDeviceUnits(130),
+                               "usable path and query at " + w.Width + " pixels");
+                    // The overload without a device context adds glyph overhang even with NoPadding.
+                    using (var dc = filterBox.CreateGraphics())
+                    {
+                        int dateWidth = TextRenderer.MeasureText(dc, "2026-12-18", filterBox.Font, Size.Empty,
+                            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+                        int available = filterBox.ClientSize.Width - filterBox.LogicalToDeviceUnits(21) - 2;
+                        Assert(available >= dateWidth, "date fits beside clear button at " + w.Width +
+                            " text " + dateWidth + " available " + available);
+                    }
+                    Assert(true, "navigation and menus fit at width " + w.Width);
+                    for (int i = 1; i < visible.Length; i++)
+                        if (visible[i-1].Bounds.Right > visible[i].Bounds.Left) throw new Exception("toolbar items overlap at " + w.Width + " " + visible[i-1].Bounds + " " + visible[i].Bounds);
+                }
+                w.Size = fullSize;
+                Assert(bar.Items.OfType<ToolStripLabel>().Any(l => l.Text == "枠 4"), "address shows operating pane");
+                var strip = pane.Controls.OfType<FlowLayoutPanel>().Single();
+                Func<Button> selected = () => strip.Controls.OfType<Button>().Single(b => b.Tag == pane.Tab);
+                await Until(() => strip.VerticalScroll.Visible && strip.ClientRectangle.Contains(selected().Bounds),
+                            4000, "restored last tab is visible");
+                int rowHeight = ((TabStrip)strip).RowHeight;
+                var add = pane.Controls.OfType<Button>().Single(b => b.AccessibleName == "新しいタブ");
+                Assert(add.Visible && pane.ClientRectangle.Contains(add.Bounds) &&
+                    strip.Controls.OfType<FolderButton>().All(b => !b.Bounds.IntersectsWith(
+                        new Rectangle(add.Left-strip.Left, add.Top-strip.Top, add.Width,add.Height))),
+                    "fixed add remains visible without covering crowded tabs");
+                Assert(selected().BackColor == ExplorerColors.Accent && selected().ForeColor == ExplorerColors.OnAccent,
+                    "one operating tab uses the active palette");
+                strip.AutoScrollPosition = new Point(0, Math.Max(0, -strip.AutoScrollPosition.Y - rowHeight / 2));
+                pane.SelectTab(pane.Tab);
+                // WinForms clamps the last offset at the end of the strip, excluding its
+                // trailing padding. Check the visible button rather than a scrollbar multiple.
+                Assert(strip.ClientRectangle.Contains(selected().Bounds) &&
+                    selected().Top <= strip.ClientSize.Height - selected().Height,
+                    "fractional end scroll after rewrap shows the complete selected tab");
+                var lastTab = pane.Tab;
+                pane.SelectTab(pane.State.Tabs[14]);
+                int aligned = -strip.AutoScrollPosition.Y;
+                strip.AutoScrollPosition = new Point(0, aligned + rowHeight / 2 - 1);
+                pane.SelectTab(pane.Tab);
+                Assert(strip.ClientRectangle.Contains(selected().Bounds) &&
+                    Math.Abs(-strip.AutoScrollPosition.Y - aligned) <= 1,
+                    "fractional scroll on an interior row restores full tab visibility");
+                pane.SelectTab(lastTab);
+                strip.AutoScrollPosition = Point.Empty;
+                Assert(add.Visible && add.Top < strip.Bottom, "fixed add still visible when scrolled away from last tab");
+                Assert(!strip.ClientRectangle.IntersectsWith(selected().Bounds), "operating tab can be scrolled out of sight");
+                var address = bar.Items.OfType<ToolStripControlHost>().Select(h => h.Control).OfType<TextBox>().First();
+                address.Focus();
+                pane.List.Focus();
+                Assert(strip.ClientRectangle.Contains(selected().Bounds), "returning to the list reveals its operating tab");
+                for (int delta = 0; delta < selected().Height; delta += 3)
+                {
+                    w.Size = new Size(fullSize.Width, fullSize.Height + delta);
+                    foreach (var b in strip.Controls.OfType<Button>())
+                    {
+                        var line = b.Bounds;
+                        line.Y += (line.Height - b.Font.Height) / 2;
+                        line.Height = b.Font.Height;
+                        if (line.IntersectsWith(strip.ClientRectangle) && (line.Top < 0 || line.Bottom > strip.ClientSize.Height))
+                            throw new Exception("Partly visible tab text: " + b.Text + " at " + line + " within " + strip.ClientRectangle);
+                    }
+                }
+                w.Size = fullSize;
+                Assert(true, "tab text stays on complete lines as a crowded pane changes height");
+                Assert(pane.List.Height >= strip.Height - 2, "short pane reserves room for file list");
+                // A long filter used to cover the title and move the close target over the colour dot.
+                var current = pane.Tab;
+                current.TabColor = 4;
+                current.Filter = "長い絞り込み条件のテスト";
+                pane.RenderTabs();
+                var compact = (FolderButton)selected();
+                var resetButton = compact.Controls.OfType<Button>().Single();
+                w.Model.Across = .85;
+                w.Size = w.MinimumSize;
+                w.LayoutMode(4);
+                await Task.Delay(150);
+                Console.WriteLine("Compact strip {0} tab {1} horizontal {2} filter {3}/{4} close {5} reset {6} pane {7}",
+                    strip.ClientRectangle, compact.Bounds, strip.HorizontalScroll.Visible, compact.FilterWidth,
+                    compact.PreferredFilterWidth, compact.CloseBox, resetButton.Visible, pane.Bounds);
+                Assert(!strip.HorizontalScroll.Visible && strip.ClientRectangle.Contains(compact.Bounds) &&
+                    compact.FilterWidth > 0 && compact.FilterWidth < compact.PreferredFilterWidth &&
+                    compact.CloseBox.IsEmpty && !resetButton.Visible,
+                    "minimum pane keeps title and funnel visible without a close target over the colour dot");
+                var neighbour = pane.State.Tabs[30];
+                string original = neighbour.Path;
+                string renamed = Path.Combine(Path.GetDirectoryName(original), "変更後のとても長いフォルダー名");
+                Directory.Move(original, renamed);
+                pane.FollowRename(new PathRename(original, renamed, true));
+                var neighbourButton = strip.Controls.OfType<FolderButton>().Single(b => b.Tag == neighbour);
+                Assert(neighbourButton.Text == Path.GetFileName(renamed) && neighbourButton.Right <= strip.ClientSize.Width &&
+                    !strip.HorizontalScroll.Visible && strip.ClientRectangle.Contains(compact.Bounds),
+                    "renaming a neighbour rewraps its new caption without pushing the active row out of view");
+                Directory.Move(renamed, original);
+                pane.FollowRename(new PathRename(renamed, original, true));
+                w.Size = fullSize;
+                foreach (double ratio in new[] { .8, .77, .75, .70, .60, .50, .85, .50 })
+                {
+                    w.Model.Across = ratio;
+                    w.LayoutMode(4);
+                    var closeBox = compact.CloseBox;
+                    if (strip.HorizontalScroll.Visible || !strip.ClientRectangle.Contains(compact.Bounds) ||
+                        (!closeBox.IsEmpty && (closeBox.Left - compact.FilterWidth < compact.Padding.Left + compact.LogicalToDeviceUnits(34) ||
+                        closeBox.Right > compact.Width)) ||
+                        (resetButton.Visible && (resetButton.Left < compact.FilterRight - compact.FilterWidth || resetButton.Right > compact.FilterRight ||
+                        resetButton.Bounds.IntersectsWith(closeBox) || resetButton.Text != "解除" ||
+                        !compact.ClientRectangle.Contains(resetButton.Bounds))))
+                        throw new Exception("overlap or clipping at split " + ratio + " tab " + compact.Bounds + " strip " + strip.ClientRectangle);
+                }
+                Assert(compact.FilterWidth == compact.PreferredFilterWidth && resetButton.Visible &&
+                    !compact.CloseBox.IsEmpty && current.Filter == compact.FilterText,
+                    "widening the pane restores the full badge and separate reset and close buttons");
+                resetButton.PerformClick();
+                Assert(pane.Tab == current && current.Filter == "" && !resetButton.Visible,
+                    "reset after resizing clears the filter without closing the tab");
+                current.TabColor = 0;
+                pane.RenderTabs();
+                var firstButton = strip.Controls.OfType<Button>().Single(b => b.Tag == pane.State.Tabs[0]);
+                pane.AddTab(dir, false);
+                var added = pane.Tab;
+                pane.CloseTab(added);
+                pane.ReopenTab();
+                Assert(!firstButton.IsDisposed && pane.Tab == added && strip.ClientRectangle.Contains(selected().Bounds),
+                       "reopened tab visible and existing tab buttons reused");
+                w.LayoutMode(1);
+                var before = w.Active.Tab;
+                Assert(bar.Items.OfType<ToolStripLabel>().Any(l => l.Text == "枠 1"), "address follows active pane");
+                await UseTabSearch(w, async dialog => {
+                    var query = dialog.Controls.OfType<TextBox>().Single();
+                    var list = dialog.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<ListView>()).Single();
+                    await Until(() => query.Focused, 3000, "tab search input focus");
+                    query.Text = "仕分け　保留";
+                    Assert(list.Items.Count == 2 && list.Items[0].SubItems[1].Text == personalized.Alias &&
+                        list.Items[0].SubItems[2].Text == personalized.FolderName &&
+                        list.Items[0].SubItems[3].Text.Contains("橙"), "alias search shows original folder and color");
+                    query.Text = "保留　分類3\\";
+                    Assert(list.Items.Count == 1 && list.Items[0].Tag == pane.State.Tabs[3],
+                        "tab search combines an alias with the real parent path");
+                    query.Text = personalized.FolderName;
+                    Assert(list.Items[0].Tag == personalized, "exact folder match still wins after adding alias");
+                    query.Text = "no-tab-here";
+                    Assert(list.Items.Count == 0 && !((Button)dialog.AcceptButton).Enabled, "empty tab search disables navigation");
+                    var reset = query.Controls.OfType<Button>().Single();
+                    reset.PerformClick();
+                    Assert(query.Focused && query.TextLength == 0 && list.Items.Count == 37 &&
+                        list.SelectedItems[0].Tag == before && !reset.Visible, "clear tab search returns to current tab");
+                    query.Text = "枠3 春";
+                    Assert(list.Items.Count == 1 && list.Items[0].Tag == w.Panes[2].Tab, "tab search combines pane and saved filter");
+                    query.Text = "分類32";
+                    Assert(list.Items.Count == 3 && list.SelectedItems[0].Tag == w.Panes[2].Tab &&
+                        list.Items[0].SubItems[0].Text.Contains("非表示") &&
+                        list.Items[0].SubItems[3].Text.Contains("春") &&
+                        ((Button)dialog.AcceptButton).Text.Contains("枠3"), "exact tab name beats parent, hidden pane and filter identified");
+                    query.Text = "";
+                    dialog.Size = dialog.MinimumSize;
+                    await Task.Delay(140);
+                    Assert(list.SelectedItems.Count == 1 && list.SelectedItems[0].Tag == before &&
+                        list.ClientRectangle.IntersectsWith(list.SelectedItems[0].Bounds) &&
+                        list.Columns[3].Width == 0, "narrow search keeps selection visible and collapses status");
+                    var counts = dialog.Controls.OfType<Label>().Single();
+                    Assert(counts.Text.Contains("37 / 37") && TextRenderer.MeasureText(counts.Text,counts.Font).Width <= counts.Width,
+                        "narrow search count fits");
+                    Assert(list.Parent.Controls.OfType<Label>().Any(l=>l.Visible && l.Text.Contains(before.Title)),
+                        "selected tab shown below narrow search");
+                    Assert(dialog.ClientRectangle.Contains(query.Bounds) && list.ClientSize.Height > 0 &&
+                        list.Columns.Cast<ColumnHeader>().Sum(c => c.Width) <= list.ClientSize.Width,
+                        "minimum tab search window keeps columns and results in view");
+                    PostMessage(query.Handle, 0x100, (IntPtr)Keys.Escape, (IntPtr)1);
+                    await Until(() => !dialog.Visible, 3000, "cancel tab search");
+                });
+                Assert(w.Model.Layout == 1 && w.Active.Tab == before, "cancel keeps pane and layout");
+                var wanted = pane.State.Tabs[32];
+                await UseTabSearch(w, async dialog => {
+                    var query = dialog.Controls.OfType<TextBox>().Single();
+                    var list = dialog.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<ListView>()).Single();
+                    query.Text = "作業　分類32";
+                    Assert(list.Items.Count == 1 && list.Items[0].Tag == wanted &&
+                        dialog.Controls.OfType<Label>().Any(l => l.Text.Contains("1 / 37 タブ")),
+                        "AND search across title and parent with result count");
+                    query.Text = "\"作業　分類32\"";
+                    Assert(list.Items.Count == 0, "quoted phrase keeps literal whitespace");
+                    query.Text = "分類18";
+                    Assert(list.Items.Count == 1 && list.Items[0].SubItems[3].Text.Contains("ピン留め"), "search by parent path shows pinned tab");
+                    query.Text = "同名の作業";
+                    Assert(list.Items.Count == 2 && list.Items[0].SubItems[2].Text == "分類18" &&
+                           list.Items[1].SubItems[2].Text == "分類32",
+                           "same-name tabs show distinguishing parent folders first");
+                    await new KeyBarrier().Press(query, Keys.Down);
+                    var detail = list.Parent.Controls.OfType<TextBox>().Single();
+                    Assert(detail.ReadOnly && detail.Text == wanted.Path, "full path follows keyboard selection");
+                    PostMessage(query.Handle, 0x100, (IntPtr)Keys.Enter, (IntPtr)1);
+                    await Until(() => !dialog.Visible, 3000, "enter accepts chosen tab");
+                });
+                Assert(w.Model.Layout == 4 && w.Active == pane && pane.Tab == wanted && pane.List.Focused &&
+                    strip.ClientRectangle.Contains(selected().Bounds), "hidden pane revealed with correct tab, focus and caption");
+                w.Close();
+                await Until(() => w.IsDisposed, 5000, "tab search window closed");
+            }
+            var restored = Session.Load(file);
+            Assert(restored.Active == 3 && restored.Panes[3].Index == 32 && restored.Panes[3].Tabs[18].Pinned,
+                   "chosen tab and existing pinned order persist");
+        }
+    }
+}

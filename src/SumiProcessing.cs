@@ -1,0 +1,255 @@
+﻿using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace TabExplorer
+{
+    sealed partial class MainWindow
+    {
+        // Snapshot new requests in the background, with one sequential reader
+        // even when a second batch is dropped during inference.
+        readonly SemaphoreSlim sumiReader=new SemaphoreSlim(1);
+        internal sealed class SumiStamp
+        {
+            internal long Length, Modified;
+            internal string Digest;
+        }
+        static string SumiDigest(Stream file)
+        {
+            using(var sha=SHA256.Create())return Convert.ToBase64String(sha.ComputeHash(file));
+        }
+        internal static SumiStamp ReadSumiStamp(string path)
+        {
+            using(var source=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.SequentialScan))
+            {
+                if(source.Length>20*1024*1024)throw new IOException("入力画像は20 MBまでです。");
+                return new SumiStamp{Length=source.Length,Modified=File.GetLastWriteTimeUtc(path).Ticks,Digest=SumiDigest(source)};
+            }
+        }
+        async Task WaitSumiPath(SumiJob job,CancellationToken token)
+        {
+            while(RenamePending(job.Path))await Task.Delay(50,token);
+            token.ThrowIfCancellationRequested();
+        }
+        async Task CaptureSumi(SumiJob job,CancellationToken token)
+        {
+            try
+            {
+                await sumiReader.WaitAsync(token);
+                try
+                {
+                    await WaitSumiPath(job,token);
+                    string path=job.Path;
+                    var stamp=Task.Run(()=>ReadSumiStamp(path),token);
+                    await TrackRead(path,stamp);
+                    job.Stamp=stamp.Result;
+                }
+                finally{sumiReader.Release();}
+            }
+            catch(Exception ex){job.ReadError=ex;}
+        }
+        void SumiProgress(int percent)
+        {
+            int done=sumiDone+sumiFailed;
+            enhance.Progress=percent;
+            enhance.Number=done+1;
+            enhance.Total=done+queue.Count;
+            enhance.Invalidate();
+            if(refreshSumiPopup!=null)refreshSumiPopup();
+            sumiMessage=String.Format("高画質化　{0}/{1} 枚　{2}%　{3}",done+1,done+queue.Count,percent,Path.GetFileName(queue[0].Path));
+            RefreshSummary();
+        }
+        void RecordCancelled(SumiJob job,bool started)
+        {
+            sumiCancelled++;
+            sumiResults.Add(new SumiResult{Input=job.Path,Cancelled=true,
+                Detail=started?"処理を中止しました。":"待機中に中止しました。"});
+        }
+        async Task RunSumi()
+        {
+            sumiNoticeUntil=DateTime.MinValue;
+            var token=sumiStop.Token;
+            enhance.Busy=true;
+            sumiDone=sumiFailed=sumiCancelled=0;
+            sumiResults.Clear();
+            lastOutput=null;
+            string error=null;
+            try
+            {
+                while(queue.Count!=0 && !token.IsCancellationRequested)
+                {
+                    var job=queue[0];
+                    SumiProgress(0);
+                    string temp=Path.Combine(Path.GetTempPath(),"TabExplorer-"+Guid.NewGuid().ToString("N")+".tmp");
+                    try
+                    {
+                        await job.Snapshot;
+                        if(job.ReadError!=null)throw job.ReadError;
+                        await WaitSumiPath(job,token);
+                        await Compute(job,temp,token);
+                        await WaitSumiPath(job,token);
+                        string input=job.Path;
+                        var saving=Task.Run(()=>PublishSumi(input,temp,job.Scale,job.Type,job.Stamp,token));
+                        await TrackRead(input,saving);
+                        lastOutput=saving.Result;
+                        sumiResults.Add(new SumiResult{Input=job.Path,Output=lastOutput,Detail=job.Detail});
+                        sumiDone++;
+                    }
+                    catch(Exception ex)
+                    {
+                        if(token.IsCancellationRequested){RecordCancelled(job,true);break;}
+                        error=ex.Message;
+                        sumiResults.Add(new SumiResult{Input=job.Path,Detail=error});
+                        sumiFailed++;
+                    }
+                    finally
+                    {
+                        queue.RemoveAt(0);
+                        // Further drops can extend one run indefinitely. Keep only the latest ten results.
+                        if(sumiResults.Count>10)sumiResults.RemoveAt(0);
+                        try{ File.Delete(temp); }catch(IOException){}catch(UnauthorizedAccessException){}
+                    }
+                }
+                await Task.WhenAll(queue.Select(j=>j.Snapshot));
+            }
+            finally
+            {
+                if(token.IsCancellationRequested)
+                    foreach(var waiting in queue)RecordCancelled(waiting,false);
+                if(sumiResults.Count>10)sumiResults.RemoveRange(0,sumiResults.Count-10);
+                queue.Clear();
+                bool stopped=sumiCancelled>0;
+                sumiStop.Dispose(); sumiStop=null;
+                enhance.Busy=false;
+                sumiNoticeUntil=DateTime.MinValue;
+                if(!IsDisposed && !Disposing)
+                {
+                    enhance.Invalidate();
+                    sumiMessage=(stopped?"高画質化を中止":"高画質化")+"　"+sumiDone+" 枚保存"+
+                        (sumiFailed==0?"":"・"+sumiFailed+" 枚失敗")+
+                        (stopped?"・"+sumiCancelled+" 枚中止":"");
+                    if(refreshSumiPopup!=null)refreshSumiPopup();
+                    string detail=error??(sumiDone>0?lastOutput:"");
+                    if(retrySequence.HasValue || IsTransferring)RefreshSummary();
+                    else SetResult(sumiMessage+"　"+detail,sumiMessage+(error!=null?"　"+error:""));
+                }
+            }
+        }
+        async Task Compute(SumiJob job,string temp,CancellationToken token)
+        {
+            string folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Sumi");
+            var start=new ProcessStartInfo(Path.Combine(folder,"SumiWorker.exe")){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,WorkingDirectory=folder
+            };
+            var vars=start.EnvironmentVariables;
+            vars["TE_SUMI_INPUT"]=job.Path;
+            vars["TE_SUMI_DIGEST"]=job.Stamp.Digest;
+            vars["TE_SUMI_RESULT"]=temp;
+            vars["TE_SUMI_MODE"]=job.Mode;
+            vars["TE_SUMI_SCALE"]=job.Scale.ToString();
+            vars["TE_SUMI_TYPE"]=job.Type;
+            vars["TE_SUMI_PROFILE"]=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)),"SumiWebView");
+            using(var parent=Process.GetCurrentProcess())vars["TE_SUMI_OWNER"]=parent.Id.ToString();
+            using(var p=new Process{StartInfo=start})
+            using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                var clock=Stopwatch.StartNew();
+                var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var read=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                string backend="",size="",reason=null;
+                limit.CancelAfter(TimeSpan.FromMinutes(3));
+                IProgress<int> progress=new Progress<int>(n=>{if(!IsDisposed && queue.Count>0 && queue[0]==job)SumiProgress(n);});
+                p.OutputDataReceived+=(s,e)=>{
+                    string line=e.Data;
+                    if(line==null){done.TrySetResult(true);return;}
+                    if(line=="READ")read.TrySetResult(true);
+                    else if(line.StartsWith("P "))
+                    {
+                        int n;
+                        if(Int32.TryParse(line.Substring(2),out n) && n>=0 && n<=100)
+                        {
+                            limit.CancelAfter(TimeSpan.FromMinutes(3));
+                            progress.Report(n);
+                        }
+                    }
+                    else if(line.StartsWith("BACKEND "))backend=line.Substring(8);
+                    else if(line.StartsWith("DONE "))size=line.Substring(5);
+                    else if(line.StartsWith("ERR "))
+                    {
+                        try{reason=Encoding.UTF8.GetString(Convert.FromBase64String(line.Substring(4)));}
+                        catch(FormatException){reason="画像処理に失敗しました。";}
+                    }
+                };
+                token.ThrowIfCancellationRequested();
+                var reading=TrackRead(job.Path,Task.WhenAny(read.Task,done.Task));
+                try {await Task.Run(()=>p.Start());}
+                catch {done.TrySetResult(true);throw;}
+                try
+                {
+                    p.BeginOutputReadLine();
+                    using(limit.Token.Register(()=>{try{if(!p.HasExited)p.Kill();}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}}))
+                    {
+                        await reading;
+                        await done.Task;
+                        await Task.Run(()=>p.WaitForExit());
+                    }
+                    token.ThrowIfCancellationRequested();
+                    if(limit.IsCancellationRequested)throw new TimeoutException("3分間進捗がないため中止しました。");
+                    if(p.ExitCode!=0 || size.Length==0)throw new IOException(reason??"高画質化に失敗しました。Sumi フォルダーと WebView2 を確認してください。");
+                    job.Detail=methodNames[Array.IndexOf(modes,job.Mode)]+" "+backend+" "+size+"　"+clock.Elapsed.TotalSeconds.ToString("0.0")+" 秒";
+                }
+                finally
+                {
+                    done.TrySetResult(true);
+                    if(!p.HasExited)try{p.Kill();}catch(InvalidOperationException){}
+                }
+            }
+        }
+
+        // Publish only complete results. A competing writer winning a name never
+        // causes an overwrite, including when the original and output stems match.
+        internal static string PublishSumi(string input,string temp,int scale,string type,SumiStamp stamp,CancellationToken token)
+        {
+            string dir=Path.GetDirectoryName(input);
+            string ext=type=="jpeg"?"jpg":type;
+            string suffix="_sumi_"+scale+"x";
+            string stem=Path.GetFileNameWithoutExtension(input);
+            int cap=Math.Min(216,246-dir.Length-suffix.Length-ext.Length);
+            if(cap<1)throw new IOException("保存先のパスが長すぎます。");
+            if(stem.Length>cap)stem=stem.Substring(0,Char.IsHighSurrogate(stem[cap-1])?cap-1:cap);
+            string staged=Path.Combine(dir,".sumi-"+Guid.NewGuid().ToString("N")+".tmp");
+            bool owned=false;
+            try
+            {
+                using(var src=File.OpenRead(temp))
+                using(var dst=new FileStream(staged,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    owned=true;
+                    if(src.Length==0)throw new InvalidDataException("出力が空です。");
+                    src.CopyToAsync(dst,81920,token).GetAwaiter().GetResult();
+                    dst.Flush(true);
+                }
+                // Prevent replacement between the final digest check and the atomic rename.
+                using(var current=new FileStream(input,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.SequentialScan))
+                {
+                    if(current.Length!=stamp.Length || File.GetLastWriteTimeUtc(input).Ticks!=stamp.Modified || SumiDigest(current)!=stamp.Digest)
+                        throw new IOException("元画像が変更されたため保存を中止しました。");
+                    for(int n=1;n<=10000;n++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        string name=Path.Combine(dir,stem+suffix+(n==1?"":" ("+n+")")+"."+ext);
+                        try{ File.Move(staged,name); owned=false; return name; }
+                        catch(IOException){if(!File.Exists(name) && !Directory.Exists(name))throw;}
+                    }
+                    throw new IOException("保存名の空きがありません。");
+                }
+            }
+            finally{if(owned)File.Delete(staged);}
+        }
+    }
+}

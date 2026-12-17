@@ -1,0 +1,124 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Windows.Forms;
+using System.Threading.Tasks;
+using System.Drawing;
+using System.Diagnostics;
+
+namespace TabExplorer
+{
+    static partial class Check
+    {
+        static async Task CheckWorkspaces()
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root,"workspace")).FullName;
+            var file = Path.Combine(dir,"session.xml");
+            var model = Session.Load(file);
+            model.Active = 2;
+            model.Across = .42;
+            for (int i=0; i<4; i++)
+            {
+                var pane = model.Panes[i];
+                pane.Tabs.Clear();
+                var folder = Directory.CreateDirectory(Path.Combine(dir,"pane"+i)).FullName;
+                for (int n=0; n<16; n++)
+                    pane.Tabs.Add(new FolderTab(folder) { Alias = "場所" + i + "-" + n, Pinned = n == 0,
+                        Filter = n == 3 ? "*.txt" : "", TabColor = n % 9, Pictures = true });
+                for (int n=0; n<8; n++) File.WriteAllBytes(Path.Combine(folder,n+".png"), SolidPng(Color.Red));
+            }
+            model.Save(file);
+            using (var w = new MainWindow(file))
+            {
+                w.Show();
+                w.Activate();
+                await Until(() => w.Panes.All(p => p.List.VirtualListSize == 8 && p.List.LargeImageList.Images.Count >= 5),10000,"64 tabs in four loaded panes");
+                var original = w.Active;
+                var tabs = original.State.Tabs;
+                Assert(w.DuplicateSuggestions().Count==0,"personalized duplicates are not automatically checked");
+                var plain=new FolderTab(original.Tab.Path);
+                var extra=new FolderTab(original.Tab.Path);
+                var visited=new FolderTab(original.Tab.Path);
+                visited.Back.Add(new FolderVisit(dir));
+                tabs.AddRange(new[]{plain,extra,visited});
+                Assert(w.DuplicateSuggestions().SetEquals(new[]{plain,extra}),"existing navigation history kept as the representative");
+                extra.Selected=new[]{Path.Combine(dir,"anything")};
+                Assert(w.DuplicateSuggestions().SetEquals(new[]{plain}),"selection is protected from duplicate suggestions");
+                plain.ShowHidden=true;
+                Assert(w.DuplicateSuggestions().Count==0,"hidden visibility distinguishes otherwise equal views");
+                plain.ShowHidden=false;
+                plain.Pictures=true;
+                Assert(w.DuplicateSuggestions().Count==0,"different view retained when paths match");
+                tabs.RemoveRange(tabs.Count-3,3);
+                Command(w,Keys.Control | Keys.D);
+                Assert(w.Model.Favorites.SequenceEqual(new[]{original.Tab.Path}),"Ctrl+D stores location");
+                WithMenu(w,"場所・ドライブ", items => Assert(items.Any(x => x.Text.StartsWith("★") && x.ToolTipText == original.Tab.Path),"favorite listed by full path"));
+                WithMenu(w,"場所・ドライブ",items=>Assert(items.Any(x=>x.Text.StartsWith("お気に入り一覧・検索…") && x.Enabled),
+                    "favorite picker available after registration"));
+                for(int n=1;n<=30;n++) w.Model.Favorites.Add(Path.Combine(dir, "Test & " + n, "Folder"));
+                WithMenu(w,"場所・ドライブ",items=>{
+                    var quick=items.Where(x=>x.Text.StartsWith("★")).ToArray();
+                    Assert(quick.Length==5 && quick[1].ShortcutKeyDisplayString=="Test && 1" &&
+                        quick[2].ShortcutKeyDisplayString=="Test && 2" && items.Any(x=>x.Text.Contains("31件")),
+                        "favorite shortcuts bounded, same leaf names show distinct parent folders");
+                });
+                w.Model.Favorites.RemoveRange(1,30);
+                w.StoreSet("64枠");
+                var set = w.Model.TabSets.Single();
+                Assert(w.DuplicateGroups().Count == 4 && !w.CanRemoveTabs(new HashSet<FolderTab>{tabs[0]}),"group same paths and protect pinned tabs");
+                Assert(!w.CanRemoveTabs(new HashSet<FolderTab>(tabs)), "reject empty pane");
+                w.RemoveTabs(new HashSet<FolderTab>{ tabs[1], tabs[3] });
+                Assert(tabs.Count == 14 && set.Panes[2].Tabs.Count == 16 && original.Tab.Pinned, "batch closes exactly checked tabs without changing preset");
+                original.ReopenTab();
+                Assert(tabs.Count == 15 && original.Tab.Alias == "場所2-1", "reopen a duplicate at its former position");
+                w.LayoutMode(1);
+                var off = w.Panes[3];
+                int oldCount = off.List.LargeImageList.Images.Count;
+                off.ReleaseUnusedTiles();
+                int newCount = off.List.LargeImageList.Images.Count;
+                Console.WriteLine("INACTIVE images_before=" + oldCount + " after=" + newCount + " tile=" + off.List.LargeImageList.ImageSize);
+                Assert(oldCount >= 5 && newCount <= 3,"hidden pane releases decoded tiles");
+                w.Active.ReleaseUnusedTiles();
+                Assert(w.Active.List.LargeImageList.Images.Count >= 5,"visible tiles remain");
+                var watch = Stopwatch.StartNew();
+                WithMenu(w,"操作", items => {
+                    var options = items.Single(x => x.Text == "タブセット");
+                    options.ShowDropDown();
+                    options.DropDownItems.OfType<ToolStripMenuItem>().Single(x => x.Text == "64枠").PerformClick();
+                });
+                Console.WriteLine("SET menu_and_switch_ms=" + watch.ElapsedMilliseconds);
+                Assert(w.Model.Layout == 4 && w.Active == original && w.Model.Across == .42 &&
+                       original.State.Tabs.Count == 16 && original.Tab.Pinned && original.State.Tabs[3].Filter == "*.txt" &&
+                       original.State.Tabs[3].Alias == "場所2-3" && original.State.Tabs[3].TabColor == 3, "restore 64 tabs, pins, filters, aliases, colors and geometry");
+                await Until(() => w.Panes.All(p => p.List.VirtualListSize == 8), 5000,"restored lists loaded");
+                w.ApplySet(w.Model.PreviousSet);
+                Assert(w.Model.Layout == 1 && w.Panes[2].State.Tabs.Count == 15,"previous workspace includes hidden panes");
+                w.ApplySet(w.Model.PreviousSet);
+                Assert(w.Model.Layout == 4 && w.Active == original && original.State.Tabs.Count == 16,"second switch restores live active pane");
+                w.StoreSet("64枠");
+                Assert(w.Model.TabSets.Count == 1,"replace only matching set");
+                SettingsEdit(w, dialog => {
+                    var show=Setting<CheckBox>(dialog,"上部に「プレビュー」を表示");
+                    Assert(show.Checked && Setting<CheckBox>(dialog,"下部に「使い方」を表示").Checked,
+                           "settings show positive visibility checks");
+                    show.Checked = false;
+                },true);
+                SettingsEdit(w,dialog=>Assert(!Setting<CheckBox>(dialog,"上部に「プレビュー」を表示").Checked,
+                    "hidden preview has no check mark"),false);
+                Assert(w.Model.FolderTools && !w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>()
+                    .Single(x => x.AccessibleName == "画像プレビュー").Available,"folder toolbar hides preview menu");
+                w.Close();
+                await Until(() => w.IsDisposed,5000,"save workspace profile on close");
+            }
+            var saved = Session.Load(file);
+            Assert(saved.FolderTools && saved.Favorites.Count == 1 && saved.PreviousSet.Layout == 1 &&
+                   saved.TabSets.Count == 1 && saved.TabSets.Single().Panes.Sum(x=>x.Tabs.Count) == 64,"restart restores favorites, preferences and both setups");
+            var log = Path.Combine(dir,"ui-delays.log");
+            Assert(!File.Exists(log),"no delay file by default");
+            File.WriteAllText(log,new string('x',262144));
+            MainWindow.WriteDelay(file,"gap_ms=3001");
+            Assert(File.ReadAllText(log)=="gap_ms=3001","delay log bounded");
+        }
+    }
+}

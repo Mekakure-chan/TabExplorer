@@ -1,0 +1,133 @@
+﻿using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    // Leave editing, IME composition and keyboard shortcuts to the native text box.
+    sealed class SearchField : TextBox
+    {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, string value);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr value);
+        internal sealed class ClearButton : Button
+        {
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                int x = Width / 2, y = Height / 2;
+                int r = Math.Max(2, Math.Min(LogicalToDeviceUnits(4), y - 2));
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var pen = new Pen(ForeColor, Math.Max(1.4f, LogicalToDeviceUnits(1))))
+                {
+                    e.Graphics.DrawLine(pen, x - r, y - r, x + r, y + r);
+                    e.Graphics.DrawLine(pen, x - r, y + r, x + r, y - r);
+                }
+            }
+        }
+
+        readonly Button reset = new ClearButton { FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+            TabStop = false, Visible = false, UseVisualStyleBackColor = false, Padding = Padding.Empty };
+        readonly string cue, shortCue;
+        internal Action ResetSearch;
+
+        public SearchField(string hint, string compact, string clearName)
+        {
+            cue = hint;
+            shortCue = compact;
+            reset.AccessibleName = clearName;
+            reset.FlatAppearance.BorderSize = 0;
+            reset.Click += (s, e) => {
+                if (ResetSearch != null) ResetSearch();
+                else Clear();
+                Focus();
+            };
+            Controls.Add(reset);
+            TextChanged += (s, e) => { if (hasText != (TextLength != 0)) Fit(); };
+            SizeChanged += (s, e) => Fit();
+            FontChanged += (s, e) => Fit();
+            HandleCreated += (s, e) => Fit();
+        }
+
+        bool hasText;
+        void Fit()
+        {
+            if (!IsHandleCreated || Disposing || IsDisposed) return;
+            hasText = TextLength != 0;
+            int width = LogicalToDeviceUnits(21);
+            reset.SetBounds(Math.Max(0, ClientSize.Width - width), 0, width, ClientSize.Height);
+            reset.BackColor = BackColor;
+            reset.ForeColor = ForeColor;
+            reset.FlatAppearance.MouseOverBackColor = ExplorerColors.Selected;
+            reset.Visible = hasText;
+            // EM_SETMARGINS, EC_RIGHTMARGIN. Long queries scroll before reaching the clear button.
+            SendMessage(Handle, 0xD3, (IntPtr)2, (IntPtr)((TextLength == 0 ? 1 : width + 2) << 16));
+            if (TextLength == 0)
+                SendMessage(Handle, 0x1501, (IntPtr)1,
+                    TextRenderer.MeasureText(cue, Font).Width <= ClientSize.Width ? cue : shortCue);
+        }
+    }
+
+    static class SearchTerms
+    {
+        internal static string[] Split(string text)
+        {
+            string term = (text ?? "").Trim();
+            if (term.Length >= 2 && term[0] == '"' && term[term.Length - 1] == '"')
+                return new[] { term.Substring(1, term.Length - 2) };
+            return term.Split(new[] { ' ', '　', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        internal static Func<string, bool> NameFilter(string text)
+        {
+            // Only group extension masks. A semicolon is legal in ordinary Windows filenames.
+            string term=(text??"").Trim();
+            if(term.StartsWith("*.",StringComparison.Ordinal) || term.Contains(" *.") || term.Contains("　*."))
+                term=System.Text.RegularExpressions.Regex.Replace(term,@"(\*\.[^;；\s]+)[;；]\s*(?=\*\.)","$1;");
+            var words = Split(term);
+            var alternatives = new string[words.Length][];
+            for(int i=0;i<words.Length;i++)
+            {
+                string word=words[i];
+                if(!word.Contains("*") && !word.Contains("?"))continue;
+                string[] parts=word.Split(';','；');
+                alternatives[i]=Array.TrueForAll(parts,p=>p.StartsWith("*.",StringComparison.Ordinal) && p.Length>2)
+                    ? parts : new[]{word};
+            }
+            return name => {
+                for (int i = 0; i < words.Length; i++)
+                {
+                    if(alternatives[i]==null)
+                    {
+                        if(name.IndexOf(words[i],StringComparison.CurrentCultureIgnoreCase)<0)return false;
+                        continue;
+                    }
+                    bool matched=false;
+                    foreach(string pattern in alternatives[i])
+                        if(Glob(name,pattern)){matched=true;break;}
+                    if(!matched)return false;
+                }
+                return true;
+            };
+        }
+
+        // Match the whole filename when wildcard syntax is used. No disk enumeration or regex.
+        static bool Glob(string name, string pattern)
+        {
+            if (pattern == "*.*") return true;
+            int i = 0, j = 0, star = -1, retry = 0;
+            while (i < name.Length)
+            {
+                if (j < pattern.Length && pattern[j] == '*') { star = j++; retry = i; }
+                else if (j < pattern.Length && (pattern[j] == '?' ||
+                    Char.ToUpperInvariant(pattern[j]) == Char.ToUpperInvariant(name[i]))) { i++; j++; }
+                else if (star >= 0) { j = star + 1; i = ++retry; }
+                else return false;
+            }
+            while (j < pattern.Length && pattern[j] == '*') j++;
+            return j == pattern.Length;
+        }
+    }
+}

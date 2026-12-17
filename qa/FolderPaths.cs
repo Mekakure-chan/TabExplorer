@@ -1,0 +1,316 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    static partial class Check
+    {
+        [DllImport("user32.dll")]
+        static extern bool GetKeyboardState([Out] byte[] state);
+        [DllImport("user32.dll")]
+        static extern bool SetKeyboardState(byte[] state);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr window, int msg, IntPtr w, IntPtr l);
+
+        static void EditorKey(TextBox input, Keys code)
+        {
+            if (!input.Focused) throw new Exception("Expected focus on " + input.AccessibleName);
+            var key = Message.Create(input.Handle, 0x100, (IntPtr)(int)code, (IntPtr)1);
+            if (input.PreProcessControlMessage(ref key) == PreProcessControlState.MessageNeeded)
+                SendMessage(key.HWnd, key.Msg, key.WParam, key.LParam);
+        }
+
+        static void AltArrow(TextBox input, Keys arrow)
+        {
+            if (!input.Focused) throw new Exception("Expected keyboard focus in " + input.AccessibleName);
+            var original = new byte[256];
+            if (!GetKeyboardState(original)) throw new Exception("Could not read test thread keyboard state");
+            var keys = (byte[])original.Clone();
+            keys[(int)Keys.Menu] = 0x80;
+            try
+            {
+                if (!SetKeyboardState(keys)) throw new Exception("Could not set test thread Alt modifier");
+                var key = Message.Create(input.Handle, 0x104, (IntPtr)(int)arrow, (IntPtr)0x20000001);
+                input.PreProcessMessage(ref key);
+            }
+            finally { SetKeyboardState(original); }
+        }
+
+        static async Task CheckDriveMenu(MainWindow w)
+        {
+            var pane = w.Panes[1];
+            var pinned = pane.Tab;
+            var originalPaths = w.Panes.Select(p => p.Tab.Path).ToArray();
+            var drive = Path.GetPathRoot(root);
+            var menu = w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>()
+                .Single(item => item.AccessibleName == "場所・ドライブ");
+            pane.FocusFiles();
+            Command(w, Keys.F4);
+            var choices = menu.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Tag is string).ToArray();
+            Assert(menu.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Tag == null).Select(i => i.Text)
+                .SequenceEqual(new[]{"ダウンロード","デスクトップ","ドキュメント","ピクチャ","ユーザーフォルダー"}),
+                "F4 also offers common Windows folders");
+            Assert(menu.DropDown.Visible && choices.Single(item => item.Checked).Text == "&" + drive &&
+                   choices.Select(item => item.Text.Substring(1)).SequenceEqual(Environment.GetLogicalDrives()),
+                   "F4 lists current drive letters and marks the active drive");
+            var current = choices.Single(item => item.Checked);
+            var footer = w.Controls.OfType<Label>().Single();
+            await Until(() => current.ShortcutKeyDisplayString.StartsWith("空き ") &&
+                current.ShortcutKeyDisplayString.EndsWith(" / " + MainWindow.CapacityText(new DriveInfo(drive).TotalSize)),
+                5000, "drive menu reports available space and actual total size");
+            Assert(MainWindow.CapacityText(0) == "0 B" && MainWindow.CapacityText(1024L * 1024 * 1024 * 1024) == "1 TB",
+                "zero and terabyte capacity formatting");
+            Assert(footer.Width == w.ClientSize.Width && footer.Text.Contains(drive.Substring(0, 2) + " 空き "),
+                "active drive free space visible in the full width footer");
+            current.PerformClick();
+            menu.HideDropDown();
+            Assert(pinned.Pinned && pane.Tab.Path == drive && !pane.Tab.Pinned &&
+                   pane.State.Tabs[pane.State.Index - 1] == pinned && pane.List.Focused,
+                   "drive root opens next to the pinned tab in its own pane");
+            var buttons = menu.Owner.Items.OfType<ToolStripButton>().ToDictionary(b => b.AccessibleName);
+            Assert(!buttons["上へ"].Enabled && !buttons["戻る"].Enabled && !buttons["進む"].Enabled,
+                   "new drive root disables parent, back and forward buttons");
+            pane.Navigate(root);
+            Command(w, Keys.F4);
+            menu.DropDownItems.OfType<ToolStripMenuItem>().Single(item => item.Checked).PerformClick();
+            menu.HideDropDown();
+            Command(w, Keys.Alt | Keys.Left);
+            Assert(pane.Tab.Path == root, "drive navigation can go back in a normal tab");
+            Assert(buttons["上へ"].Enabled && buttons["戻る"].Enabled && buttons["進む"].Enabled,
+                   "parent and history buttons follow the active location");
+            pane.CloseTab(pane.Tab);
+            pane.SelectTab(pinned);
+            Command(w, Keys.F4);
+            menu.DropDownItems.OfType<ToolStripMenuItem>().Single(item => item.Text == "ユーザーフォルダー").PerformClick();
+            menu.HideDropDown();
+            await Until(() => pane.Tab.Path == Session.Home && pane.Tab != pinned, 5000, "home shortcut from a pinned tab");
+            Assert(pane.State.Tabs[pane.State.Index - 1] == pinned && pinned.Pinned && !pane.Tab.Pinned,
+                   "common location opens next to pinned tab without replacing it");
+            pane.CloseTab(pane.Tab);
+            pane.SelectTab(pinned);
+            Assert(originalPaths.SequenceEqual(w.Panes.Select(p => p.Tab.Path)), "other pane locations preserved");
+            w.Panes[0].FocusFiles();
+        }
+
+        static async Task CheckNavigationFromInputs(MainWindow w)
+        {
+            var pane = w.Panes[0];
+            var original = pane.Tab;
+            string parent = Directory.CreateDirectory(Path.Combine(root, "input-navigation")).FullName;
+            string child = Directory.CreateDirectory(Path.Combine(parent, "納品")).FullName;
+            File.WriteAllText(Path.Combine(child, "画像メモ.txt"), "fixture");
+            File.WriteAllText(Path.Combine(child, "一覧.txt"), "fixture");
+            var inputs = w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripControlHost>()
+                .Select(h => h.Control).OfType<TextBox>().ToArray();
+            var address = inputs.Single(box => box.AccessibleName.Contains("アドレス"));
+            var filter = inputs.Single(box => box != address);
+            pane.AddTab(parent, false);
+            pane.Navigate(child);
+            await Until(() => pane.List.VirtualListSize == 2, 5000, "input navigation fixture");
+            Command(w, Keys.Control | Keys.F);
+            var sourceTab = pane.Tab;
+            int initialCount = pane.State.Tabs.Count;
+            pane.List.SelectedIndices.Add(0);
+            pane.List.SelectedIndices.Add(1);
+            filter.Text = "画像";
+            Command(w, Keys.Control | Keys.T);
+            var copy = pane.Tab;
+            Assert(copy != sourceTab && pane.State.Tabs.Count == initialCount + 1 &&
+                copy.Path == child && copy.Filter == "画像", "Ctrl+T while filtering adds a tab with the pending query");
+            await Until(() => pane.List.VirtualListSize == 1, 5000, "filtered copy loaded");
+            Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(child, "画像メモ.txt")}) &&
+                sourceTab.Selected.SequenceEqual(pane.Selection()), "tab snapshot includes only visible selected files");
+            Command(w, Keys.Control | Keys.L);
+            address.Text = "未確定";
+            Command(w, Keys.Control | Keys.W);
+            Assert(pane.Tab == sourceTab && address.Text == child && pane.State.Tabs.Count == initialCount,
+                "Ctrl+W in address closes the copy without navigating");
+            Command(w, Keys.Control | Keys.F);
+            Command(w, Keys.Control | Keys.Shift | Keys.T);
+            await Until(() => pane.Tab == copy && pane.List.VirtualListSize == 1, 5000, "reopen from filter");
+            Assert(pane.List.Focused && pane.Selection().Length == 1 && filter.Text == "画像",
+                "Ctrl+Shift+T in filter restores selection and focus");
+            Command(w, Keys.Control | Keys.F);
+            Command(w, Keys.Control | Keys.W);
+            Assert(pane.Tab == sourceTab, "Ctrl+W in filter returns to opener");
+            Command(w, Keys.Control | Keys.L);
+            address.Text = "未確定";
+            Command(w, Keys.Control | Keys.Shift | Keys.T);
+            Assert(pane.Tab == copy && address.Text == child, "Ctrl+Shift+T in address ignores draft path");
+            pane.CloseTab(copy);
+            await Until(() => pane.List.VirtualListSize == 1, 5000, "return after reopening");
+            Command(w, Keys.Control | Keys.L);
+            address.Text = "未確定";
+            Command(w, Keys.Control | Keys.T);
+            Assert(pane.Tab != sourceTab && pane.Tab.Path == child, "Ctrl+T uses current location, not an address draft");
+            pane.CloseTab(pane.Tab);
+            await Until(() => pane.Tab == sourceTab && pane.List.VirtualListSize == 1, 5000, "original filter intact");
+            w.ClearPaneFilter(pane);
+            pane.List.SelectedIndices.Clear();
+            Command(w, Keys.Control | Keys.F);
+            var split = w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>().Single(b => b.Text == "分割");
+            filter.Text = "画像";
+            split.Select();
+            EditorKey(filter, Keys.Enter);
+            Assert(!split.DropDown.Visible && pane.List.Focused && pane.List.VirtualListSize == 1 &&
+                pane.List.SelectedIndices.Count == 1, "Enter applies the filter instead of opening a highlighted toolbar menu");
+            Command(w, Keys.Control | Keys.F);
+            filter.Text = "存在しない";
+            await Until(() => pane.List.VirtualListSize == 0, 2500, "empty filtered child");
+            EditorKey(filter, Keys.Escape);
+            Assert(pane.List.Focused && filter.Text == "" && pane.List.VirtualListSize == 2,
+                "one Escape clears an empty filter from the toolbar");
+            Command(w, Keys.Control | Keys.L);
+            address.Text = "未確定";
+            EditorKey(address, Keys.Escape);
+            Assert(pane.List.Focused && address.Text == child, "one Escape cancels address editing");
+            Command(w, Keys.Control | Keys.F);
+            filter.Text = "画像";
+            AltArrow(filter, Keys.Left);
+            Assert(pane.Tab.Path == parent && address.Text == parent && filter.Text == "",
+                "Alt+Left while typing filter returns to parent without carrying filter");
+            Command(w, Keys.Control | Keys.L);
+            address.Text = "未確定のアドレス";
+            AltArrow(address, Keys.Right);
+            await Until(() => pane.Tab.Path == child && RowNamed(pane, "画像メモ.txt") == 0, 5000, "forward to filtered child");
+            Assert(address.Text == child && filter.Text == "画像" && pane.List.VirtualListSize == 1 &&
+                pane.List.Focused, "Alt+Right from address restores filtered results and list focus");
+            Command(w, Keys.Control | Keys.F);
+            AltArrow(filter, Keys.Up);
+            await Until(() => pane.Tab.Path == parent && pane.Selection().SequenceEqual(new[]{child}), 5000,
+                        "Alt+Up from filter selects child in parent");
+            Assert(filter.Text == "" && pane.List.Focused, "parent navigation clears child filter and focuses list");
+            pane.CloseTab(pane.Tab);
+            pane.SelectTab(original);
+        }
+
+        static void CheckTrail()
+        {
+            // Only record navigation requests. No file or network access for these synthetic paths.
+            var links = new Dictionary<string, string>();
+            int edits = 0;
+            using (var trail = new FolderTrail((parent, child) => links[parent] = child, () => edits++))
+            {
+                var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                var down = typeof(FolderTrail).GetMethod("OnMouseDown", flags);
+                var up = typeof(FolderTrail).GetMethod("OnMouseUp", flags);
+                Action<string, int> scan = (path, width) => {
+                    links.Clear();
+                    edits = 0;
+                    trail.Width = width;
+                    trail.Height = 24;
+                    trail.ShowPath(path);
+                    for (int x = 0; x < width; x += 3)
+                    {
+                        var args = new object[]{ new MouseEventArgs(MouseButtons.Left, 1, x, 10, 0) };
+                        down.Invoke(trail, args);
+                        up.Invoke(trail, args);
+                    }
+                };
+                scan(@"C:\A&B\納品\画像", 700);
+                Assert(edits > 0 && links.Count == 3 && links[@"C:\"] == @"C:\A&B" &&
+                    links[@"C:\A&B"] == @"C:\A&B\納品" && links[@"C:\A&B\納品"] == @"C:\A&B\納品\画像",
+                    "breadcrumb drive root, literal ampersand and intermediate selection");
+                scan(@"\\host\share\A\B", 700);
+                Assert(links.Count == 2 && links[@"\\host\share"] == @"\\host\share\A" &&
+                    links[@"\\host\share\A"] == @"\\host\share\A\B", "UNC trail stops at share");
+                scan(@"C:\" + new string('x', 80) + @"\near\leaf", 210);
+                Assert(links.Count == 1 && links.Keys.Single().EndsWith(@"\near") && edits > 0,
+                    "narrow trail exposes nearest parent and edit area");
+                scan(@"C:\", 80);
+                Assert(links.Count == 0 && edits > 0, "drive root remains editable after resize");
+            }
+        }
+
+        static async Task CheckFolderPaths(MainWindow w)
+        {
+            CheckTrail();
+            string parent = Directory.CreateDirectory(Path.Combine(root, "整理 テスト")).FullName;
+            string variable = "TABEXPLORER_QA_" + Guid.NewGuid().ToString("N");
+            string token = "%" + variable + "%";
+            string literal = Directory.CreateDirectory(Path.Combine(parent, token)).FullName;
+            string other = Directory.CreateDirectory(Path.Combine(parent, "展開先")).FullName;
+            File.WriteAllText(Path.Combine(literal, "literal.txt"), "literal");
+            File.WriteAllText(Path.Combine(other, "other.txt"), "other");
+            Environment.SetEnvironmentVariable(variable, "展開先");
+            Environment.SetEnvironmentVariable(variable + "_ROOT", parent);
+            var pane = w.Panes[3];
+            var original = pane.Tab;
+            var failures = new List<string>();
+            Action<bool, string> check = (ok, message) => {
+                Console.WriteLine((ok ? "PASS " : "FAIL ") + message);
+                if (!ok) failures.Add(message);
+            };
+            var address = w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripControlHost>()
+                .Select(h => h.Control).OfType<TextBox>().Single(b => b.AccessibleName.Contains("アドレス"));
+            Action<string> enter = value => {
+                Command(w, Keys.Control | Keys.L);
+                address.Text = value;
+                typeof(Control).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(address, new object[]{new KeyEventArgs(Keys.Enter)});
+            };
+            try
+            {
+                pane.AddTab(parent, false);
+                var pinned = pane.Tab;
+                pinned.Pinned = true;
+                await Until(() => RowNamed(pane, token) >= 0, 5000, "literal folder listed");
+                pane.List.Items[RowNamed(pane, token)].Selected = true;
+                pane.OpenSelection();
+                await Until(() => pane.List.VirtualListSize == 1, 5000, "open selected folder");
+                check(pane.Tab.Path == literal && RowNamed(pane, "literal.txt") == 0 &&
+                    pane.State.Tabs[pane.State.Index - 1] == pinned, "literal percent folder opens in adjacent tab");
+                enter(parent);
+                enter(literal);
+                check(pane.Tab.Path == literal, "absolute address with embedded variable stays literal");
+                enter("%" + variable + "_ROOT%\\" + token);
+                check(pane.Tab.Path == literal, "expand leading alias while retaining literal child");
+                enter("\"" + other + "\\\"");
+                check(pane.Tab.Path == other, "quoted spaced address opens exact folder");
+                int backCount = pane.Tab.Back.Count;
+                enter(other);
+                check(pane.Tab.Back.Count == backCount, "trailing separator creates no duplicate history");
+                // Older sessions can already contain the trailing separator.
+                pane.AddTab(other + "\\", false);
+                pane.Up();
+                await Until(() => pane.List.VirtualListSize > 0, 5000, "parent contents");
+                check(pane.Tab.Path == parent && pane.Selection().SequenceEqual(new[]{other}),
+                    "up from old trailing-separator tab selects child in real parent");
+                enter(other.Substring(Path.GetPathRoot(other).Length - 1));
+                check(pane.Tab.Path == other, "root-relative address uses active volume");
+                enter(parent);
+                enter(Path.GetPathRoot(parent).Substring(0, 2) + "展開先");
+                check(pane.Tab.Path == other, "drive-relative address uses active folder on same volume");
+                enter("..");
+                check(pane.Tab.Path == parent, "ordinary relative parent still resolves against current tab");
+                check(FolderAddress.Resolve("c:", @"C:\working\sub") == @"C:\" &&
+                      FolderAddress.Resolve("D:", @"C:\working\sub") == @"D:\" &&
+                      FolderAddress.Resolve(@"""d:""", @"\\server\share\dir") == @"D:\" &&
+                      FolderAddress.Resolve("C:child", @"C:\working") == @"C:\working\child",
+                      "bare drive always navigates to root but drive-relative child stays relative");
+                check(FolderAddress.Resolve(@"\", parent) == Path.GetPathRoot(parent) &&
+                    FolderAddress.TrimEndSeparators(Path.GetPathRoot(parent)) == Path.GetPathRoot(parent),
+                    "drive root keeps its separator");
+                pane.CloseTab(pane.Tab);
+                pane.CloseTab(pane.Tab);
+                pinned.Pinned = false;
+                pane.CloseTab(pinned);
+                pane.SelectTab(original);
+                w.Panes[0].List.Focus();
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(variable, null);
+                Environment.SetEnvironmentVariable(variable + "_ROOT", null);
+            }
+            if (failures.Count != 0) throw new Exception(String.Join(" / ", failures));
+        }
+    }
+}

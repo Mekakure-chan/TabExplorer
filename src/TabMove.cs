@@ -1,0 +1,220 @@
+﻿using System;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    sealed partial class MainWindow
+    {
+        internal FolderTab MovingTab;
+        internal Pane TabDestination;
+        internal int TabSlot;
+        internal void StartTabMove(Pane source, FolderButton button, FolderTab tab)
+        {
+            if (MovingTab != null || closing || !source.State.Tabs.Contains(tab)) return;
+            FlushFilter();
+            MovingTab = tab;
+            try
+            {
+                // Never put a folder path or a serializable tab on the system drag object.
+                // Commit only after the OLE loop has released the source button.
+                var data = new DataObject("TabExplorer.TabMove", "tab");
+                var result = button.DoDragDrop(data, DragDropEffects.Move);
+                var destination = TabDestination;
+                int slot = TabSlot;
+                if (result == DragDropEffects.Move && destination != null && !closing && !IsDisposed)
+                {
+                    ClearTabTarget();
+                    destination.MoveTabHere(source, tab, slot);
+                }
+            }
+            finally
+            {
+                MovingTab = null;
+                if (!IsDisposed && !closing)
+                {
+                    ClearTabTarget();
+                    if (ContainsFocus && Active != null && !Active.List.Focused) Active.List.Focus();
+                }
+            }
+        }
+
+        internal void ClearTabTarget()
+        {
+            if (TabDestination == null) return;
+            TabDestination.MarkTabSlot(-1);
+            TabDestination = null;
+            RefreshSummary();
+        }
+    }
+
+    sealed partial class Pane
+    {
+        FolderButton marker;
+        internal void MarkTabSlot(int slot, bool after = false)
+        {
+            if (marker != null)
+            {
+                marker.InsertEdge = 0;
+                marker.Invalidate();
+                marker = null;
+            }
+            BackColor = slot < 0 ? ExplorerColors.Line : ExplorerColors.Accent;
+            if (slot < 0) return;
+            bool end = slot == State.Tabs.Count || (after && slot > 0);
+            var target = State.Tabs[end ? slot - 1 : slot];
+            marker = strip.Controls.OfType<FolderButton>().FirstOrDefault(b => b.Tag == target);
+            if (marker != null)
+            {
+                marker.InsertEdge = end ? 1 : -1;
+                marker.Invalidate();
+            }
+        }
+        // On wrapped rows the blank area after the last button belongs to that row.
+        int InsertionSlot(Point at)
+        {
+            int index = 0;
+            foreach (var b in strip.Controls.OfType<FolderButton>())
+            {
+                if (at.Y < b.Top - b.Margin.Top ||
+                    (at.Y < b.Bottom + b.Margin.Bottom && at.X < b.Left + b.Width / 2)) break;
+                index++;
+            }
+            return index;
+        }
+        int scrollDirection;
+        DateTime nextScroll;
+        void ScrollDuringDrag(Point at)
+        {
+            int edge = LogicalToDeviceUnits(7);
+            int direction = at.Y < edge ? -1 : at.Y >= strip.ClientSize.Height - edge ? 1 : 0;
+            if (scrollDirection != direction)
+            {
+                scrollDirection = direction;
+                nextScroll = DateTime.UtcNow.AddMilliseconds(420);
+            }
+            if (direction == 0 || DateTime.UtcNow < nextScroll || !strip.VerticalScroll.Visible) return;
+            int row = Math.Max(1, strip.RowHeight);
+            int first = (-strip.AutoScrollPosition.Y + row / 2) / row;
+            strip.AutoScrollPosition = new Point(0, Math.Max(0, first + direction) * row);
+            nextScroll = DateTime.UtcNow.AddMilliseconds(300);
+        }
+        void TabHover(object sender, DragEventArgs e, bool commit = false)
+        {
+            e.Effect = DragDropEffects.None;
+            var moving = host.MovingTab;
+            if (moving == null) return;
+            bool append = sender == List || sender == noMatches || sender == addTab || sender == fixedAdd;
+            var point = strip.PointToClient(new Point(e.X, e.Y));
+            if (!append && !commit) ScrollDuringDrag(point);
+            int slot = append ? State.Tabs.Count : InsertionSlot(point);
+            int from = State.Tabs.IndexOf(moving);
+            if (from >= 0 && (sender == List || sender == noMatches || slot == from || slot == from + 1))
+            {
+                host.ClearTabTarget();
+                return;
+            }
+            e.Effect = DragDropEffects.Move;
+            if (host.TabDestination == this && host.TabSlot == slot) return;
+            host.ClearTabTarget();
+            host.TabDestination = this;
+            host.TabSlot = slot;
+            // At a line break mark the edge under the pointer, not the next row.
+            var previous = slot > 0 && !append ? strip.Controls.OfType<FolderButton>()
+                .FirstOrDefault(b => b.Tag == State.Tabs[slot - 1]) : null;
+            MarkTabSlot(slot, previous != null && point.Y < previous.Bottom + previous.Margin.Bottom);
+            host.RefreshSummary();
+        }
+        void RegisterTabTarget(Control control)
+        {
+            control.AllowDrop = true;
+            DragEventHandler hover = (s,e) => {
+                if (host.MovingTab != null) TabHover(s, e);
+                else if (s == List) DragOverFiles(s, e);
+                else if (s is FolderButton)
+                {
+                    var tab = (FolderTab)((FolderButton)s).Tag;
+                    var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                    e.Effect = files == null ? DragDropEffects.None : Effect(e, files, tab.Path);
+                    host.ShowFileDrop(this, tab, tab.Path, -1, e.Effect);
+                }
+                else e.Effect = DragDropEffects.None;
+            };
+            control.DragEnter += hover;
+            control.DragOver += hover;
+            control.DragLeave += (s,e) => {
+                scrollDirection = 0;
+                if (host.TabDestination == this) host.ClearTabTarget();
+                host.EndFileDrop(this);
+            };
+            control.DragDrop += (s,e) => {
+                if (host.MovingTab != null) { scrollDirection = 0; TabHover(s, e, true); return; }
+                host.EndFileDrop(this);
+                if (s == List)
+                {
+                    int row = DropFolder(e);
+                    if (AcceptFiles(e, row < 0 ? Tab.Path : rows[row].Path)) FocusFiles();
+                }
+                else if (s is FolderButton) AcceptFiles(e, ((FolderTab)((FolderButton)s).Tag).Path);
+                else e.Effect = DragDropEffects.None;
+            };
+        }
+        internal void ShiftTab(FolderTab tab, int offset)
+        {
+            int from=State.Tabs.IndexOf(tab);
+            if(from<0 || host.MovingTab!=null)return;
+            int to=Math.Max(0,Math.Min(State.Tabs.Count-1,from+offset));
+            if(to!=from)MoveTabHere(this,tab,to>from?to+1:to);
+        }
+
+        ToolStripMenuItem ReorderMenu(FolderTab tab)
+        {
+            var menu=new ToolStripMenuItem("この枠で並べ替え");
+            int index=State.Tabs.IndexOf(tab), count=State.Tabs.Count;
+            Action<string,int,string> add=(label,offset,keys)=>{
+                var option=new ToolStripMenuItem(label,null,(s,e)=>ShiftTab(tab,offset));
+                option.Enabled=offset<0 ? index>0 : index<count-1;
+                if(tab==Tab)option.ShortcutKeyDisplayString=keys;
+                menu.DropDownItems.Add(option);
+            };
+            add("1つ前へ",-1,"Ctrl+Shift+Page Up");
+            add("1つ後ろへ",1,"Ctrl+Shift+Page Down");
+            add("先頭へ",-count,"");
+            add("末尾へ",count,"");
+            menu.Enabled=count>1;
+            return menu;
+        }
+
+        internal void MoveTabHere(Pane source, FolderTab tab, int slot)
+        {
+            int from = source.State.Tabs.IndexOf(tab);
+            if (from < 0 || slot < 0 || slot > State.Tabs.Count || !source.Live || !Live) return;
+            var current = source.Tab;
+            if (source == this)
+            {
+                if (slot > from) slot--;
+                if (slot == from) return;
+                State.Tabs.RemoveAt(from);
+                State.Tabs.Insert(slot, tab);
+                State.Index = State.Tabs.IndexOf(current);
+                RenderTabs();
+                FocusFiles();
+                host.Dirty();
+                return;
+            }
+            if (current == tab) source.Remember();
+            Remember();
+            source.State.Tabs.RemoveAt(from);
+            if (source.State.Tabs.Count == 0) source.State.Tabs.Add(new FolderTab(Session.Home));
+            source.State.Index = current == tab ? Math.Min(from, source.State.Tabs.Count - 1)
+                                                 : source.State.Tabs.IndexOf(current);
+            tab.Opener = new WeakReference<FolderTab>(Tab);
+            State.Tabs.Insert(slot, tab);
+            State.Index = slot;
+            source.RenderTabs();
+            if (current == tab) source.Reload(false);
+            Switched();
+        }
+    }
+}

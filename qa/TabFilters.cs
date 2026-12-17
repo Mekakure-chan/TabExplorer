@@ -1,0 +1,66 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    static partial class Check
+    {
+        static async Task CheckTabFilters(MainWindow w)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root, "filter-tabs")).FullName;
+            foreach (string name in new[] { "春.txt", "夏.txt", "春.zip" })
+                File.WriteAllText(Path.Combine(dir, name), "test");
+            var pane = w.Panes[2];
+            var original = pane.Tab;
+            var editor = w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripControlHost>()
+                .Select(h => h.Control).OfType<TextBox>().Single(b => b.AccessibleName == "名前で絞り込み");
+            var strip = pane.Controls.OfType<FlowLayoutPanel>().Single();
+            Func<FolderTab, FolderButton> button = t => strip.Controls.OfType<FolderButton>().Single(b => b.Tag == t);
+            pane.AddTab(dir, false);
+            var first = pane.Tab;
+            pane.SetView(false);
+            await Until(() => pane.List.VirtualListSize == 3, 5000, "first unfiltered tab");
+            editor.Text = "*.txt";
+            Command(w, Keys.Control | Keys.T);
+            var second = pane.Tab;
+            try
+            {
+                await Until(() => pane.List.VirtualListSize == 2, 5000, "duplicate filtered view");
+                editor.Text = "*.zip";
+                pane.SelectTab(first); // Before the delayed application of the second edit.
+                await Until(() => pane.List.VirtualListSize == 2, 5000, "first tab filtered");
+                Assert(first != second && first.Filter == "*.txt" && second.Filter == "*.zip" &&
+                       editor.Text == first.Filter && button(first).FilterText == first.Filter &&
+                       button(second).FilterText == second.Filter && button(second).FilterWidth > 0,
+                       "same folder has two independent filters, both badges visible after immediate switch");
+                int left = button(second).Left;
+                pane.SelectTab(second);
+                await Until(() => pane.List.VirtualListSize == 1, 5000, "second tab filtered");
+                Assert(button(second).Left == left && editor.Text == "*.zip" && pane.List.Items[0].Text == "春.zip",
+                       "switching filters keeps the tab position and restores the matching row");
+                string path = Path.Combine(root, "filter-session.xml");
+                w.Model.Save(path);
+                var saved = Session.Load(path).Panes[2].Tabs.Where(t => t.Path == dir).ToArray();
+                Assert(saved.Length == 2 && saved[0].Filter == "*.txt" && saved[1].Filter == "*.zip",
+                       "both filters survive serialization and loading");
+                editor.Text = "長い条件でも隣のタブの絞り込みを解除しない";
+                await Until(() => pane.List.VirtualListSize == 0, 5000, "no matching files on duplicate");
+                Assert(button(second).AccessibleDescription.Contains(editor.Text) &&
+                       button(second).FilterWidth <= pane.LogicalToDeviceUnits(104), "long query is bounded with full tooltip");
+                w.ClearPaneFilter(pane);
+                Assert(first.Filter == "*.txt" && button(first).FilterWidth > 0 && second.Filter == "" &&
+                       button(second).FilterWidth == 0 && editor.Text == "" && pane.List.VirtualListSize == 3,
+                       "clearing the second filter leaves the first untouched");
+            }
+            finally
+            {
+                pane.SelectTab(original);
+                pane.CloseTab(second);
+                if (second != first) pane.CloseTab(first);
+            }
+        }
+    }
+}
