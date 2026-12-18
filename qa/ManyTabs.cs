@@ -9,6 +9,9 @@ namespace TabExplorer
 {
     static partial class Check
     {
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        static extern int ReadListStyle(IntPtr handle, int index);
+
         static async Task UseTabSearch(MainWindow w, Func<TabSearch, Task> interact)
         {
             var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -232,6 +235,34 @@ namespace TabExplorer
                     var query = dialog.Controls.OfType<TextBox>().Single();
                     var list = dialog.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<ListView>()).Single();
                     await Until(() => query.Focused, 3000, "tab search input focus");
+                    var options = dialog.Controls.OfType<Panel>().Single(p => p.Dock == DockStyle.Top);
+                    var scope = options.Controls.OfType<ComboBox>().Single(c => c.AccessibleName == "検索する枠");
+                    var status = options.Controls.OfType<ComboBox>().Single(c => c.AccessibleName == "タブの色・状態");
+                    var clear = options.Controls.OfType<Button>().Single();
+                    Assert(!clear.Enabled && list.Items.Count == 37 && list.SelectedItems.Count == 1 &&
+                        list.SelectedItems[0].Tag == before, "all tabs ready without criteria on first focus");
+                    query.Text = "橙 保留";
+                    Assert(list.Items.Count == 1 && list.Items[0].Tag == personalized, "tab search matches palette name and alias");
+                    query.Text = "操作中";
+                    Assert(list.Items.Count == 1 && list.Items[0].Tag == before, "find the active tab by state");
+                    query.Clear();
+                    scope.SelectedIndex = 4;
+                    status.SelectedItem = "橙";
+                    Assert(list.Items.Count == 1 && list.Items[0].Tag == personalized, "target a hidden pane and exact color");
+                    query.Text = "missing";
+                    Assert(!((Button)dialog.AcceptButton).Enabled && clear.Enabled, "reset available even when filters have no hits");
+                    query.Controls.OfType<Button>().Single().PerformClick();
+                    Assert(list.Items.Count == 1 && status.Text == "橙" && scope.SelectedIndex == 4, "text clear preserves both dropdowns");
+                    status.SelectedItem = "ピン留め";
+                    Assert(list.Items.Count == 1 && list.Items[0].Tag == pane.State.Tabs[18], "pinned status uses tab metadata");
+                    status.SelectedItem = "絞り込み中";
+                    Assert(list.Items.Count == 0, "saved filter limited to selected pane");
+                    scope.SelectedIndex = 3;
+                    Assert(list.Items.Count == 1 && list.Items[0].Tag == moved, "find a saved filter in another pane");
+                    query.Text = "春";
+                    clear.PerformClick();
+                    Assert(query.Focused && query.TextLength == 0 && list.Items.Count == 37 && list.SelectedItems[0].Tag == before &&
+                        !clear.Enabled, "restore original selection and query focus");
                     query.Text = "仕分け　保留";
                     Assert(list.Items.Count == 2 && list.Items[0].SubItems[1].Text == personalized.Alias &&
                         list.Items[0].SubItems[2].Text == personalized.FolderName &&
@@ -260,7 +291,12 @@ namespace TabExplorer
                     Assert(list.SelectedItems.Count == 1 && list.SelectedItems[0].Tag == before &&
                         list.ClientRectangle.IntersectsWith(list.SelectedItems[0].Bounds) &&
                         list.Columns[3].Width == 0, "narrow search keeps selection visible and collapses status");
-                    var counts = dialog.Controls.OfType<Label>().Single();
+                    Assert((ReadListStyle(list.Handle, -16) & 0x00100000) == 0,
+                        "narrow search has no residual horizontal scrollbar");
+                    Assert(options.ClientRectangle.Contains(clear.Bounds) && scope.Right < status.Left &&
+                        status.Right < clear.Left && TextRenderer.MeasureText(clear.Text, clear.Font).Width < clear.Width,
+                        "narrow search options have distinct click targets");
+                    var counts = options.Controls.OfType<Label>().Single();
                     Assert(counts.Text.Contains("37 / 37") && TextRenderer.MeasureText(counts.Text,counts.Font).Width <= counts.Width,
                         "narrow search count fits");
                     Assert(list.Parent.Controls.OfType<Label>().Any(l=>l.Visible && l.Text.Contains(before.Title)),
@@ -278,7 +314,7 @@ namespace TabExplorer
                     var list = dialog.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<ListView>()).Single();
                     query.Text = "作業　分類32";
                     Assert(list.Items.Count == 1 && list.Items[0].Tag == wanted &&
-                        dialog.Controls.OfType<Label>().Any(l => l.Text.Contains("1 / 37 タブ")),
+                        dialog.Controls.OfType<Panel>().Single(p => p.Dock == DockStyle.Top).Controls.OfType<Label>().Any(l => l.Text.Contains("1 / 37 タブ")),
                         "AND search across title and parent with result count");
                     query.Text = "\"作業　分類32\"";
                     Assert(list.Items.Count == 0, "quoted phrase keeps literal whitespace");

@@ -11,7 +11,7 @@ namespace TabExplorer
     {
         readonly Pane[] panes;
         readonly bool hasAliases;
-        readonly Label resultCount = new Label { Dock = DockStyle.Top, UseMnemonic = false };
+        readonly Label resultCount = new Label { UseMnemonic = false };
         int totalTabs;
         bool fitPending;
         readonly Label selectedInfo = new Label { Dock = DockStyle.Bottom, AutoEllipsis = true,
@@ -20,18 +20,109 @@ namespace TabExplorer
         readonly Dictionary<FolderTab, string> locations;
         readonly TextBox selectedPath = new TextBox { Dock = DockStyle.Bottom, ReadOnly = true,
             AccessibleName = "選択したタブのフルパス", BackColor = SystemColors.Window, Visible = false };
-        readonly SearchField query = new SearchField("タブ名・パス・枠番号・位置・絞り込み条件を空白で組み合わせて検索　　↑ ↓ で選択、Enter で切り替え", "タブ名・場所・絞り込み条件で検索", "タブ検索の入力をクリア")
+        readonly SearchField query = new SearchField("タブ名・パス・色などを空白で組み合わせて検索　　↑ ↓ で選択、Enter で切り替え", "タブ名・パス・色などで検索", "タブ検索の入力をクリア")
             { Dock = DockStyle.Top, AccessibleName = "名前またはパス" };
         readonly ListView results = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
             HideSelection = false, MultiSelect = false, ShowItemToolTips = true, AccessibleName = "一致するタブ",
             HeaderStyle = ColumnHeaderStyle.Nonclickable };
         readonly Button open = new Button { Text = "このタブに切り替え", AutoSize = true, DialogResult = DialogResult.OK };
-        readonly Label empty = new Label { Text = "一致するタブがありません。検索語を減らしてみてください。", Dock = DockStyle.Fill,
+        readonly Label empty = new Label { Text = "一致するタブがありません。条件を減らすか、リセットしてください。", Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleCenter, Visible = false };
         public FolderTab Choice { get; private set; }
         FolderTab SelectedTab
         {
             get { return results.SelectedItems.Count == 0 ? null : (FolderTab)results.SelectedItems[0].Tag; }
+        }
+
+        readonly ComboBox scope = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
+            AccessibleName = "検索する枠", TabIndex = 0 };
+        readonly ComboBox status = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
+            AccessibleName = "タブの色・状態", TabIndex = 1, DrawMode = DrawMode.OwnerDrawFixed };
+        readonly Button reset = new Button { Enabled = false, Text = "リセット", AccessibleName = "検索条件をすべてリセット", TabIndex = 2 };
+        const int NoColor = 3;
+        bool resetting;
+
+        Control SearchOptions()
+        {
+            scope.Items.Add("すべての枠");
+            for (int i = 0; i < panes.Length; i++) scope.Items.Add(PaneName(i));
+            status.Items.AddRange(new[] { "色・状態", "ピン留め", "絞り込み中", "色なし" });
+            for (int i = 1; i < TabPalette.Names.Length; i++) status.Items.Add(TabPalette.Names[i]);
+            status.ItemHeight = Font.Height;
+            status.MaxDropDownItems = status.Items.Count;
+            status.DrawItem += DrawStatus;
+            scope.SelectedIndex = status.SelectedIndex = 0;
+            scope.SelectedIndexChanged += (s,e) => Fill();
+            status.SelectedIndexChanged += (s,e) => Fill();
+            reset.Click += (s,e) => {
+                resetting = true;
+                try { scope.SelectedIndex = status.SelectedIndex = 0; query.Clear(); }
+                finally { resetting = false; }
+                Fill();
+                query.Focus();
+            };
+            var options = new Panel { Dock = DockStyle.Top, TabIndex = 1, Height = Font.Height + 16 };
+            options.Controls.AddRange(new Control[] { scope, status, reset, resultCount });
+            options.Layout += (s,e) => {
+                int gap = LogicalToDeviceUnits(6);
+                int h = Math.Max(scope.PreferredHeight, status.PreferredHeight);
+                int count = TextRenderer.MeasureText(totalTabs + " / " + totalTabs + " タブ", Font).Width;
+                int available = options.ClientSize.Width - count - 3 * gap;
+                int clearWidth = Math.Min(LogicalToDeviceUnits(84), Math.Max(0, available / 4));
+                int field = Math.Max(0, Math.Min(LogicalToDeviceUnits(132), (available - clearWidth) / 2));
+                scope.SetBounds(0, 1, field, h);
+                status.SetBounds(scope.Right + gap, 1, field, h);
+                reset.SetBounds(status.Right + gap, 0, clearWidth, h + 2);
+                resultCount.SetBounds(reset.Right + gap, 0, Math.Max(0, options.ClientSize.Width - reset.Right - gap), h + 2);
+            };
+            return options;
+        }
+
+        void DrawStatus(object sender, DrawItemEventArgs e)
+        {
+            e.DrawBackground();
+            if (e.Index < 0) return;
+            var box = e.Bounds;
+            box.X += LogicalToDeviceUnits(3);
+            if (e.Index >= NoColor)
+            {
+                int d = LogicalToDeviceUnits(12);
+                TabPalette.Dot(e.Graphics, new Rectangle(box.X, box.Y + (box.Height - d) / 2, d, d), e.Index - NoColor);
+                box.X += d + LogicalToDeviceUnits(4);
+            }
+            box.Width = Math.Max(0, e.Bounds.Right - box.X);
+            TextRenderer.DrawText(e.Graphics, status.Items[e.Index].ToString(), e.Font, box, e.ForeColor,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            e.DrawFocusRectangle();
+        }
+
+        bool MatchesStatus(FolderTab tab)
+        {
+            switch (status.SelectedIndex)
+            {
+                case 0: return true;
+                case 1: return tab.Pinned;
+                case 2: return !String.IsNullOrEmpty(tab.Filter);
+                default: return tab.TabColor == status.SelectedIndex - NoColor;
+            }
+        }
+
+        // Keep the keyboard target distinct even while the search field has focus.
+        void DrawResult(object sender, DrawListViewSubItemEventArgs e)
+        {
+            if (!e.Item.Selected || results.Focused || SystemInformation.HighContrast)
+            {
+                e.DrawDefault = true;
+                return;
+            }
+            var box = e.Bounds;
+            if (box.Width <= 0) return;
+            using (var fill = new SolidBrush(ExplorerColors.Accent)) e.Graphics.FillRectangle(fill, box);
+            box.Inflate(-LogicalToDeviceUnits(e.ColumnIndex == 0 ? 3 : 5), 0);
+            if (box.Width > 0)
+                TextRenderer.DrawText(e.Graphics, e.SubItem.Text, results.Font, box, ExplorerColors.OnAccent,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
+                    TextFormatFlags.NoPrefix);
         }
 
         public TabSearch(Pane[] panes, FolderTab initial)
@@ -49,7 +140,11 @@ namespace TabExplorer
             Font = panes[0].Font;
             BackColor = ExplorerColors.Surface;
             ForeColor = ExplorerColors.Ink;
-            resultCount.TextAlign = ContentAlignment.MiddleLeft;
+            resultCount.TextAlign = ContentAlignment.MiddleRight;
+            query.TabIndex = 0;
+            results.OwnerDraw = !SystemInformation.HighContrast;
+            results.DrawColumnHeader += (s,e) => e.DrawDefault = true;
+            results.DrawSubItem += DrawResult;
             results.BorderStyle = BorderStyle.FixedSingle;
             results.BackColor = ExplorerColors.Surface;
             results.ForeColor = ExplorerColors.Ink;
@@ -73,14 +168,14 @@ namespace TabExplorer
             Padding = new Padding(10);
             MinimizeBox = false;
             ShowInTaskbar = false;
-            resultCount.Height = Font.Height + 12;
-            var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
+            var options = SearchOptions();
+            var body = new Panel { TabIndex = 2, Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
             body.Controls.Add(results);
             body.Controls.Add(empty);
             body.Controls.Add(selectedInfo);
             body.Controls.Add(selectedPath);
             empty.BringToFront();
-            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+            var footer = new FlowLayoutPanel { TabIndex = 3, Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
             var cancel = new Button { Text = "キャンセル", AutoSize = true, DialogResult = DialogResult.Cancel };
             footer.Controls.Add(cancel);
             footer.Controls.Add(open);
@@ -89,13 +184,14 @@ namespace TabExplorer
             Controls.Add(body);
             Controls.Add(footer);
             Controls.Add(query);
-            Controls.Add(resultCount);
+            Controls.Add(options);
             results.Columns.Add("枠");
             results.Columns.Add("タブ名");
             results.Columns.Add("親フォルダー");
             results.Columns.Add("状態");
             results.SizeChanged += (s, e) => {
-                FitColumns();
+                // Wait for the native list to finish resizing. Fitting inside WM_SIZE
+                // leaves a stale horizontal scrollbar when the status column collapses.
                 if (fitPending || !IsHandleCreated || Disposing || IsDisposed) return;
                 fitPending = true;
                 BeginInvoke((Action)(() => {
@@ -106,7 +202,9 @@ namespace TabExplorer
                 }));
             };
             results.SelectedIndexChanged += (s, e) => ShowSelection();
-            results.MouseDoubleClick += (s, e) => { if (results.GetItemAt(e.X, e.Y) != null) open.PerformClick(); };
+            results.MouseDoubleClick += (s, e) => {
+                if (e.Button == MouseButtons.Left && results.GetItemAt(e.X, e.Y) != null) open.PerformClick();
+            };
             query.TextChanged += (s, e) => Fill();
             query.KeyDown += (s, e) => {
                 if (e.KeyData != Keys.Down && e.KeyData != Keys.Up &&
@@ -119,7 +217,8 @@ namespace TabExplorer
                     step *= Math.Max(1, results.ClientSize.Height / Math.Max(1, results.Items[0].Bounds.Height) - 2);
                 SelectRow(results.Items[Math.Max(0, Math.Min(results.Items.Count - 1, index + step))]);
             };
-            Shown += (s, e) => { FitColumns(); Fill(); query.Focus(); };
+            Load += (s, e) => Fill();
+            Shown += (s, e) => query.Focus();
             FormClosing += (s, e) => { if (DialogResult == DialogResult.OK) Choice = SelectedTab; };
             ResumeLayout(true);
         }
@@ -209,14 +308,13 @@ namespace TabExplorer
         {
             var tab = SelectedTab;
             open.Enabled = selectedInfo.Visible = selectedPath.Visible = tab != null;
+            if (!SystemInformation.HighContrast)
+                open.BackColor = tab == null ? ExplorerColors.Rail : ExplorerColors.Accent;
             if (tab != null)
             {
                 var row = results.SelectedItems[0];
                 string flags = row.SubItems[3].Text;
                 selectedInfo.Text = row.Text + "　" + tab.Title + (flags.Length == 0 ? "" : "　｜　" + flags);
-            }
-            if (tab != null)
-            {
                 int pane = Array.FindIndex(panes, p => p.State.Tabs.Contains(tab));
                 open.Text = pane >= 0 && !panes[pane].Visible ? "枠" + (pane + 1) + "を表示して切り替え" :
                     "枠" + (pane + 1) + "のタブに切り替え";
@@ -228,6 +326,8 @@ namespace TabExplorer
         }
         void Fill()
         {
+            if (resetting) return;
+            reset.Enabled = query.TextLength > 0 || scope.SelectedIndex != 0 || status.SelectedIndex != 0;
             string term = query.Text.Trim();
             var words = SearchTerms.Split(term);
             const StringComparison match = StringComparison.CurrentCultureIgnoreCase;
@@ -235,9 +335,11 @@ namespace TabExplorer
             var matches = new List<KeyValuePair<int, ListViewItem>>();
             for (int i = 0; i < panes.Length; i++)
             {
+                if (scope.SelectedIndex != 0 && scope.SelectedIndex != i + 1) continue;
                 string pane = PaneName(i);
                 foreach (var tab in panes[i].State.Tabs)
                 {
+                    if (!MatchesStatus(tab)) continue;
                     string title = tab.Title;
                     bool byState=false;
                     bool include=true;
@@ -246,8 +348,10 @@ namespace TabExplorer
                         if(tab.Path.IndexOf(word,match)>=0 || title.IndexOf(word,match)>=0) continue;
                         if((word.StartsWith("枠") && pane.StartsWith(word,StringComparison.Ordinal)) ||
                            pane.EndsWith("  "+word,StringComparison.Ordinal) ||
+                           (tab == initial && word=="操作中") ||
+                           (tab.TabColor != 0 && word == TabPalette.Names[tab.TabColor]) ||
                            (tab.Pinned && (word=="ピン" || word=="ピン留め")) ||
-                           (!String.IsNullOrEmpty(tab.Filter) && (word=="絞り込み" || tab.Filter.IndexOf(word,match)>=0)))
+                           (!String.IsNullOrEmpty(tab.Filter) && (word=="絞り込み" || word=="絞り込み中" || tab.Filter.IndexOf(word,match)>=0)))
                             byState=true;
                         else {include=false;break;}
                     }
@@ -291,8 +395,9 @@ namespace TabExplorer
                 }
             }
             finally { results.EndUpdate(); }
+            FitColumns();
             if (selected != null) SelectRow(selected);
-            resultCount.Text = String.Format("すべての枠　　{0} / {1} タブ", results.Items.Count, totalTabs);
+            resultCount.Text = String.Format("{0} / {1} タブ", results.Items.Count, totalTabs);
             empty.Visible = results.Items.Count == 0;
             ShowSelection();
         }
