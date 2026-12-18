@@ -226,6 +226,28 @@ namespace TabExplorer
             Color color = !e.Item.Enabled ? ExplorerColors.ToolbarMuted : e.Item.BackColor == ExplorerColors.Badge ?
                 ExplorerColors.BadgeInk : SystemInformation.HighContrast && e.Item.Selected ?
                 SystemColors.HighlightText : ExplorerColors.ToolbarText;
+            if (e.Item.Name == "SortOrder" && e.Text.Length > 0)
+            {
+                // Separate the direction indicator from the dropdown marker on the right.
+                var strip = e.ToolStrip;
+                int x = strip.LogicalToDeviceUnits(7), y = e.Item.Height / 2;
+                int d = strip.LogicalToDeviceUnits(5) * (e.Text[0] == '↓' ? 1 : -1);
+                int wing = strip.LogicalToDeviceUnits(4);
+                using (var pen = new Pen(SystemInformation.HighContrast ? color : ExplorerColors.Accent,
+                    strip.LogicalToDeviceUnits(2)))
+                {
+                    e.Graphics.DrawLine(pen, x, y - d, x, y + d);
+                    e.Graphics.DrawLines(pen, new[] { new Point(x - wing, y), new Point(x, y + d),
+                        new Point(x + wing, y) });
+                }
+                var label = new Rectangle(strip.LogicalToDeviceUnits(15), 0,
+                    e.Item.Width - strip.LogicalToDeviceUnits(((ToolStripDropDownButton)e.Item).ShowDropDownArrow ? 26 : 15),
+                    e.Item.Height);
+                TextRenderer.DrawText(e.Graphics, e.Text.Substring(1), font, label, color,
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.HorizontalCenter);
+                return;
+            }
             if (e.Item.Padding.Left >= e.ToolStrip.LogicalToDeviceUnits(19))
             {
                 var box = new Rectangle(0, 0, e.Item.Padding.Left, e.Item.Height);
@@ -247,7 +269,7 @@ namespace TabExplorer
                 }
                 else
                 {
-                    string icon = e.Text == "設定" ? "\uE713" : e.Text == "並べ替え" ? "\uE8CB" : e.Text == "表示形式" ? "\uEA37" : (e.Text == "画像" || e.Text == "プレビュー") ? "\uEB9F" : "\uE721";
+                    string icon = e.Text == "設定" ? "\uE713" : e.Text == "表示形式" ? "\uEA37" : (e.Text == "画像" || e.Text == "プレビュー") ? "\uEB9F" : "\uE721";
                     TextRenderer.DrawText(e.Graphics, icon, symbols, box, color,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                 }

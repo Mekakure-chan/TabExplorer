@@ -41,7 +41,8 @@ namespace TabExplorer
         readonly ToolStrip bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top,
             Padding = new Padding(5, 4, 5, 4), RenderMode = ToolStripRenderMode.System, CanOverflow = false };
         readonly PaneLabel paneLabel = new PaneLabel();
-        readonly ToolStripDropDownButton drives;
+        readonly ToolStripDropDownButton drives, order;
+        int orderStyle, shownOrder = -1;
         readonly ToolStripButton back, forward, up;
         readonly FolderTrail trail;
         readonly TextBox address = new TextBox { AccessibleName = "フォルダーのアドレス" };
@@ -616,9 +617,13 @@ namespace TabExplorer
                 for (int i = 0; i < thumbnails.Length; i++)
                     thumbnails[i].Checked = Active.Tab.Pictures && i == Active.Tab.ThumbnailSize;
             };
-            var order = Drop("並べ替え");
+            order = Drop("並べ替え");
+            order.Name = "SortOrder";
             order.AccessibleName = "並べ替え";
-            order.AccessibleDescription = "このタブの名前・更新日時・種類・サイズの順序を変更";
+            order.AutoSize = false;
+            order.MouseUp += (s, e) => {
+                if (e.Button == MouseButtons.Right && !order.DropDown.Visible) ReverseOrder();
+            };
             order.DropDownDirection = ToolStripDropDownDirection.BelowLeft;
             AddOrders(order);
             var images = Drop("画像");
@@ -728,11 +733,17 @@ namespace TabExplorer
                     findTabs.Tag = narrow && HasSymbols ? "\uE721" : null;
                     findTabs.Padding = HasSymbols && width >= 1150 ? icon : Padding.Empty;
                     layout.Padding = width >= 1190 ? icon : Padding.Empty;
-                    view.Padding = order.Padding = images.Padding = HasSymbols && width >= 1440 ? icon : Padding.Empty;
+                    view.Padding = images.Padding = HasSymbols && width >= 1440 ? icon : Padding.Empty;
                     layout.ShowDropDownArrow = view.ShowDropDownArrow = images.ShowDropDownArrow =
-                        order.ShowDropDownArrow = ops.ShowDropDownArrow = !narrow;
+                        ops.ShowDropDownArrow = !narrow;
+                    order.ShowDropDownArrow = !compact;
                     view.Text = width < 1090 ? "表示" : "表示形式";
-                    order.Text = compact ? "順序" : "並べ替え";
+                    // Keep the path, filter and menu hit targets stationary when changing tabs.
+                    orderStyle = compact ? 0 : width >= 1440 ? 2 : 1;
+                    order.Size = new Size(LogicalToDeviceUnits(compact ? 44 : orderStyle == 2 ? 128 : 72),
+                                          LogicalToDeviceUnits(24));
+                    shownOrder = -1;
+                    UpdateOrder();
                     images.Text = width < 1120 ? "画像" : "プレビュー";
                     drives.ShowDropDownArrow = !narrow;
                     preferences.AutoSize = !HasSymbols || width >= 1200;
@@ -1266,6 +1277,7 @@ namespace TabExplorer
         }
         internal void RefreshSummary()
         {
+            UpdateOrder();
             notice.BackColor = dropPane == null ? ExplorerColors.Surface : ExplorerColors.Drop;
             foreach (var button in new[] { detailsButton, picturesButton })
             {
@@ -1415,6 +1427,29 @@ namespace TabExplorer
             if (filterOwner.Tab == filterTab)
                 filterOwner.Filter(filterTab.Filter);
         }
+        static readonly string[] SortNames = { "名前", "更新日", "種類", "サイズ" };
+        static readonly string[] ShortSortNames = { "名前", "更新", "種類", "容量" };
+        internal void UpdateOrder()
+        {
+            if (order == null) return;
+            var tab = Active == null ? null : Active.Tab;
+            int column = tab == null ? 0 : tab.SortColumn;
+            bool descending = tab != null && tab.Descending;
+            int index = column * 2 + (descending ? 1 : 0);
+            if (shownOrder == index) return;
+            shownOrder = index;
+            string name = orderStyle == 0 ? ShortSortNames[column] : SortNames[column];
+            order.Text = (descending ? "↓" : "↑") + (orderStyle == 2 ? "並べ替え  " : "") + name;
+            order.AccessibleDescription = order.ToolTipText = "並べ替え　" + OrderLabels[index] +
+                "\n右クリックで逆順にする  Ctrl+Shift+R";
+        }
+        void ReverseOrder()
+        {
+            if (!ready || closing || Active == null || !Active.Live || MovingTab != null || dropPane != null) return;
+            FlushFilter();
+            Active.SortRows(Active.Tab.SortColumn, !Active.Tab.Descending);
+            Active.FocusFiles();
+        }
         static readonly string[] OrderLabels = {
             "名前　昇順", "名前　降順", "更新日時　古い順", "更新日時　新しい順",
             "種類　昇順", "種類　降順", "サイズ　小さい順", "サイズ　大きい順"
@@ -1434,7 +1469,7 @@ namespace TabExplorer
                     if (closing || pane == null || !pane.Live) return;
                     pane.SortRows(index / 2, index % 2 != 0);
                     pane.FocusFiles();
-                }, parts[1]);
+                }, (index % 2 == 0 ? "↑  " : "↓  ") + parts[1]);
                 choices[i].AccessibleName = OrderLabels[i];
             }
             menu.DropDownOpening += (s, e) => {
@@ -1979,6 +2014,9 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
     case Keys.Alt | Keys.Down:
         if ((msg.LParam.ToInt64() & 0x40000000L) == 0) ShowParents();
+        break;
+    case Keys.Control | Keys.Shift | Keys.R:
+        if ((msg.LParam.ToInt64() & 0x40000000L) == 0) ReverseOrder();
         break;
     case Keys.Control | Keys.Shift | Keys.D1:
     case Keys.Control | Keys.Shift | Keys.D2:

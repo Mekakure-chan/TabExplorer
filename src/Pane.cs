@@ -401,9 +401,10 @@ namespace TabExplorer
                     new[] { label, r.Date.ToString(dateOnly ? "yyyy/MM/dd" : "yyyy/MM/dd HH:mm"), r.Kind,
                             r.Folder ? "" : DisplaySize(r.Size) },
                     image);
-                if (!Tab.Pictures && (dateOnly || List.Columns[2].Width == 0 || List.Columns[3].Width == 0))
-                    e.Item.ToolTipText = r.Name + "\n" + r.Kind + "　" + r.Date.ToString("yyyy/MM/dd HH:mm") +
-                        (r.Folder ? "" : "　" + DisplaySize(r.Size));
+                if (Tab.Pictures || dateOnly || List.Columns[2].Width == 0 || List.Columns[3].Width == 0)
+                    e.Item.ToolTipText = r.Name + "\n" + r.Kind + "　更新 " +
+                        (dateOnly ? r.Date.ToString("yyyy/MM/dd HH:mm") : e.Item.SubItems[1].Text) +
+                        (r.Folder ? "" : "　" + e.Item.SubItems[3].Text);
                 else if (label != r.Caption) e.Item.ToolTipText = r.Name;
             };
             List.Enter += (s, e) => { host.ActivatePane(this); RevealTab(); };
@@ -1132,6 +1133,7 @@ namespace TabExplorer
             Remember();
             Tab.SortColumn=column;
             Tab.Descending=descending;
+            if (host.Active == this) host.UpdateOrder();
             if(loaded)
             {
                 // A former top item can become the very last item after reversing.

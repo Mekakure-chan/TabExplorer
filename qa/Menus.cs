@@ -349,13 +349,32 @@ namespace TabExplorer
                 p.List.SelectedIndices.Clear();
                 p.List.SelectedIndices.Add(1);
                 string selectedPath = p.Selection().Single();
+                var sortButton = w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>()
+                    .Single(b => b.AccessibleName == "並べ替え");
+                var sortBounds = sortButton.Bounds;
+                var tile = p.List.Items[1];
+                Assert(tile.ToolTipText.Contains(Path.GetFileName(selectedPath)) && tile.ToolTipText.Contains("更新 ") &&
+                    tile.ToolTipText.Contains(tile.SubItems[3].Text) && tile.SubItems[3].Text.Length > 0,
+                    "thumbnail metadata includes full name, timestamp and size");
                 for (int order = 0; order < 8; order++)
                 {
                     WithMenu(w, "並べ替え", choices => choices[order].PerformClick());
                     WithMenu(w, "並べ替え", choices => Assert(choices.Length == 8 && choices.Single(i => i.Checked) == choices[order] &&
                         p.Tab.SortColumn == order / 2 && p.Tab.Descending == (order % 2 == 1) && p.Tab.Pictures &&
                         p.Tab.ThumbnailSize == 2 && p.Selection().Single() == selectedPath, "large thumbnail order keeps file " + order));
+                    Assert(sortButton.Bounds == sortBounds && sortButton.Text.StartsWith(order % 2 == 0 ? "↑" : "↓") &&
+                        sortButton.ToolTipText.Contains(new[]{"名前", "更新日時", "種類", "サイズ"}[order / 2]),
+                        "toolbar shows current sort field and direction " + order);
                 }
+                Command(w, Keys.Control | Keys.Shift | Keys.R);
+                Assert(p.Tab.SortColumn == 3 && !p.Tab.Descending && sortButton.Text.StartsWith("↑") &&
+                    p.Selection().Single() == selectedPath, "reverse sort keeps selection without changing field");
+                Command(w, Keys.Control | Keys.Shift | Keys.R);
+                dest.FocusFiles();
+                Assert(sortButton.Text.StartsWith("↑") && sortButton.Text.EndsWith("名前"), "sort caption follows second pane");
+                p.FocusFiles();
+                Assert(sortButton.Text.StartsWith("↓") && p.Tab.Descending && p.Selection().Single() == selectedPath,
+                    "sort caption and selection after pane return");
                 p.List.SelectedIndices.Clear();
                 p.ContextAt(p.List.PointToScreen(new Point(18, 26)));
                 await Until(() => VisiblePopup(w) != null, 3000, "background sort menu visible");
