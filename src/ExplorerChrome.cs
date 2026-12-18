@@ -226,6 +226,24 @@ namespace TabExplorer
             Color color = !e.Item.Enabled ? ExplorerColors.ToolbarMuted : e.Item.BackColor == ExplorerColors.Badge ?
                 ExplorerColors.BadgeInk : SystemInformation.HighContrast && e.Item.Selected ?
                 SystemColors.HighlightText : ExplorerColors.ToolbarText;
+            if (e.Item.Name == "ImagePreview")
+            {
+                var g = e.Graphics;
+                var state = g.Save();
+                float scale = e.ToolStrip.LogicalToDeviceUnits(20) / 20f;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TranslateTransform(e.Item.Width / 2f, e.Item.Height / 2f);
+                g.ScaleTransform(scale, scale);
+                using (var pen = new Pen(color, 1.5f))
+                using (var pupil = new SolidBrush(color))
+                {
+                    g.DrawBezier(pen, -9, 0, -4, -8, 4, -8, 9, 0);
+                    g.DrawBezier(pen, -9, 0, -4, 8, 4, 8, 9, 0);
+                    g.FillEllipse(pupil, -3, -3, 6, 6);
+                }
+                g.Restore(state);
+                return;
+            }
             if (e.Item.Name == "SortOrder" && e.Text.Length > 0)
             {
                 // Separate the direction indicator from the dropdown marker on the right.
@@ -269,7 +287,7 @@ namespace TabExplorer
                 }
                 else
                 {
-                    string icon = e.Text == "設定" ? "\uE713" : e.Text == "表示形式" ? "\uEA37" : (e.Text == "画像" || e.Text == "プレビュー") ? "\uEB9F" : "\uE721";
+                    const string icon = "\uE721";
                     TextRenderer.DrawText(e.Graphics, icon, symbols, box, color,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                 }

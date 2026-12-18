@@ -586,8 +586,9 @@ namespace TabExplorer
                     item.ToolTipText=p.Tab.Path;
                 }
             };
-            var view = Drop("表示形式");
+            var view = Drop("表示");
             view.AccessibleName = "表示形式";
+            view.ToolTipText = "表示形式・隠し項目・サムネイル";
             view.AccessibleDescription = "操作中のタブの表示形式を変更";
             var detailOption = AddCommand(view, "詳細一覧", () => { Active.SetView(false); Active.FocusFiles(); }, "Ctrl+Shift+4");
             var thumbnails = new ToolStripMenuItem[3];
@@ -605,14 +606,15 @@ namespace TabExplorer
             var square = AddCommand(view, "サムネイル枠を正方形にする", () => Active.ToggleSquareThumbnails());
             square.ToolTipText = "縦長や正方形の写真を大きく表示します。オフにすると行間が詰まります";
             var reset = AddCommand(view, "列幅を自動調整に戻す", () => Active.ResetColumns());
-            view.DropDownItems.Add(new ToolStripSeparator());
-            AddCommand(view, "サムネイルを再作成", () => Active.RefreshFolder(true), "Ctrl+F5");
+            var rebuildDivider = new ToolStripSeparator();
+            view.DropDownItems.Add(rebuildDivider);
+            var rebuild = AddCommand(view, "サムネイルを再作成", () => Active.RefreshFolder(true), "Ctrl+F5");
             view.DropDownDirection = ToolStripDropDownDirection.BelowLeft;
             view.DropDownOpening += (s, e) =>
             {
                 hidden.Checked = Active.Tab.ShowHidden;
                 square.Checked = Active.Tab.SquareThumbnails;
-                square.Available = Active.Tab.Pictures;
+                square.Available = rebuild.Available = rebuildDivider.Available = Active.Tab.Pictures;
                 detailOption.Checked = reset.Available = reset.Enabled = !Active.Tab.Pictures;
                 for (int i = 0; i < thumbnails.Length; i++)
                     thumbnails[i].Checked = Active.Tab.Pictures && i == Active.Tab.ThumbnailSize;
@@ -646,7 +648,30 @@ namespace TabExplorer
             };
             var enhanceHost = InstallSumi();
             var ops = Drop("操作");
+            // Resolve pending filters before the transfer and edit menus look at the selection.
+            ops.DropDownOpening += (s, e) => FlushFilter();
             AddOrganizers(ops);
+            var foldersCommand = AddCommand(ops, "別タブで開く", OpenSelectedFolders, "Ctrl+Enter");
+            foldersCommand.ToolTipText = "選択したフォルダーを右隣のタブに開きます";
+            var transferDivider = new ToolStripSeparator();
+            ops.DropDownItems.Add(transferDivider);
+            AddCommand(ops, "新しいフォルダー", NewFolder, "Ctrl+Shift+N");
+            var edit = new ToolStripMenuItem("編集");
+            ops.DropDownItems.Add(edit);
+            var copyCommand = AddCommand(edit, "コピー", () => Copy(false), "Ctrl+C");
+            var cutCommand = AddCommand(edit, "切り取り", () => Copy(true), "Ctrl+X");
+            var pasteCommand = AddCommand(edit, "貼り付け", Paste, "Ctrl+V");
+            AddCommand(edit, "パスをコピー", CopyPaths, "Ctrl+Shift+C");
+            var editDivider = new ToolStripSeparator();
+            edit.DropDownItems.Add(editDivider);
+            var renameCommand = AddCommand(edit, "名前の変更", RenameSelection, "F2");
+            var deleteCommand = AddCommand(edit, "ごみ箱へ", Delete, "Delete");
+            var selection = new ToolStripMenuItem("選択");
+            ops.DropDownItems.Add(selection);
+            var invertCommand = AddCommand(selection, "選択を反転", () => { Active.InvertSelection(); Active.FocusFiles(); }, "Ctrl+I");
+            var nextSelection = AddCommand(selection, "次の選択項目", () => Active.WalkSelection(1), "F7");
+            var prevSelection = AddCommand(selection, "前の選択項目", () => Active.WalkSelection(-1), "Shift+F7");
+            ops.DropDownItems.Add(new ToolStripSeparator());
             var tabs = new ToolStripMenuItem("タブの操作");
             ops.DropDownItems.Add(tabs);
             AddCommand(tabs, "新しいタブ", () => Active.AddTab(Active.Tab.Path, true), "Ctrl+T");
@@ -656,41 +681,28 @@ namespace TabExplorer
             var reopenCommand = AddCommand(tabs, "閉じたタブを戻す", () => Active.ReopenTab(), "Ctrl+Shift+T");
             tabs.DropDownItems.Add(new ToolStripSeparator());
             AddCommand(tabs, "重複タブの整理…", ShowDuplicates, "Ctrl+Shift+D");
-            var foldersCommand = AddCommand(ops, "選択フォルダーを別タブで開く", OpenSelectedFolders, "Ctrl+Enter");
-            ops.DropDownItems.Add(new ToolStripSeparator());
-            var selection = new ToolStripMenuItem("選択");
-            ops.DropDownItems.Add(selection);
-            var invertCommand = AddCommand(selection, "選択を反転", () => { Active.InvertSelection(); Active.FocusFiles(); }, "Ctrl+I");
-            var nextSelection = AddCommand(selection, "次の選択項目", () => Active.WalkSelection(1), "F7");
-            var prevSelection = AddCommand(selection, "前の選択項目", () => Active.WalkSelection(-1), "Shift+F7");
-            var copyCommand = AddCommand(ops, "コピー", () => Copy(false), "Ctrl+C");
-            var cutCommand = AddCommand(ops, "切り取り", () => Copy(true), "Ctrl+X");
-            var pasteCommand = AddCommand(ops, "貼り付け", Paste, "Ctrl+V");
-            AddCommand(ops, "パスをコピー", CopyPaths, "Ctrl+Shift+C");
+            AddSetMenu(ops);
             AddCommand(ops, "移動履歴", () => ShowMoveHistory(this), "Ctrl+Shift+H");
-            ops.DropDownItems.Add(new ToolStripSeparator());
-            var renameCommand = AddCommand(ops, "名前の変更", RenameSelection, "F2");
-            AddCommand(ops, "新しいフォルダー", NewFolder, "Ctrl+Shift+N");
-            var deleteCommand = AddCommand(ops, "ごみ箱へ", Delete, "Delete");
-            ops.DropDownItems.Add(new ToolStripSeparator());
             ops.DropDownDirection = ToolStripDropDownDirection.BelowLeft;
-            AddCommand(ops, "基本の使い方", ShowGuide, "F1");
+            var guide = AddCommand(ops, "基本の使い方", ShowGuide, "F1");
             ops.DropDownOpening += (s, e) =>
             {
-                FlushFilter();
+                guide.Available = Model.HideHelp;
                 int selected = Active.List.SelectedIndices.Count;
                 var previous = Active.PreviousTab;
                 previousTab.Enabled = previous != null;
                 previousTab.ToolTipText = previous == null ? "この枠でまだ別のタブを開いていません" : previous.Title + "\n" + previous.Path;
-                foldersCommand.Enabled = Active.SelectedFolders().Any();
+                foldersCommand.Available = foldersCommand.Enabled = Active.SelectedFolders().Any();
+                transferDivider.Available = editDivider.Available = selected > 0;
                 pinCommand.Text = Active.Tab.Pinned ? "ピン留めを解除" : "タブをピン留め";
                 closeCommand.Enabled = !Active.Tab.Pinned;
                 reopenCommand.Enabled = Active.CanReopenTab;
-                selection.Enabled = Active.List.VirtualListSize > 0;
+                selection.Available = selection.Enabled = Active.List.VirtualListSize > 0;
                 nextSelection.Enabled = prevSelection.Enabled = selected > 0;
                 invertCommand.Enabled=Active.List.VirtualListSize>0;
                 pasteCommand.Enabled = CanPasteFiles();
-                renameCommand.Enabled = selected == 1;
+                renameCommand.Available = renameCommand.Enabled = selected == 1;
+                copyCommand.Available = cutCommand.Available = deleteCommand.Available = selected > 0;
                 copyCommand.Enabled = cutCommand.Enabled = deleteCommand.Enabled = selected > 0;
             };
             ops.ToolTipText = "タブ、ファイルの操作と移動履歴";
@@ -699,6 +711,15 @@ namespace TabExplorer
             previewMenu = images;
             images.Available = !Model.FolderTools;
             var preferences = Button("設定", "設定", "Ctrl+,", () => ShowSettings());
+            images.Name = "ImagePreview";
+            images.AutoSize = images.ShowDropDownArrow = false;
+            images.Size = new Size(LogicalToDeviceUnits(32), LogicalToDeviceUnits(26));
+            if (HasSymbols)
+            {
+                preferences.AutoSize = false;
+                preferences.Tag = "\uE713";
+                preferences.Size = images.Size;
+            }
             bar.LayoutStyle = ToolStripLayoutStyle.Table;
             var columns = (TableLayoutSettings)bar.LayoutSettings;
             columns.RowCount = 1;
@@ -733,24 +754,16 @@ namespace TabExplorer
                     findTabs.Tag = narrow && HasSymbols ? "\uE721" : null;
                     findTabs.Padding = HasSymbols && width >= 1150 ? icon : Padding.Empty;
                     layout.Padding = width >= 1190 ? icon : Padding.Empty;
-                    view.Padding = images.Padding = HasSymbols && width >= 1440 ? icon : Padding.Empty;
-                    layout.ShowDropDownArrow = view.ShowDropDownArrow = images.ShowDropDownArrow =
+                    view.Padding = images.Padding = Padding.Empty;
+                    drives.ShowDropDownArrow = layout.ShowDropDownArrow = view.ShowDropDownArrow =
                         ops.ShowDropDownArrow = !narrow;
                     order.ShowDropDownArrow = !compact;
-                    view.Text = width < 1090 ? "表示" : "表示形式";
                     // Keep the path, filter and menu hit targets stationary when changing tabs.
                     orderStyle = compact ? 0 : width >= 1440 ? 2 : 1;
                     order.Size = new Size(LogicalToDeviceUnits(compact ? 44 : orderStyle == 2 ? 128 : 72),
                                           LogicalToDeviceUnits(24));
                     shownOrder = -1;
                     UpdateOrder();
-                    images.Text = width < 1120 ? "画像" : "プレビュー";
-                    drives.ShowDropDownArrow = !narrow;
-                    preferences.AutoSize = !HasSymbols || width >= 1200;
-                    if (!preferences.AutoSize)
-                        preferences.Size = new Size(LogicalToDeviceUnits(26), LogicalToDeviceUnits(26));
-                    preferences.Tag = HasSymbols && width < 1200 ? "\uE713" : null;
-                    preferences.Padding = HasSymbols && width >= 1200 ? icon : Padding.Empty;
                 }
                 finally { bar.ResumeLayout(true); }
             };
@@ -1310,8 +1323,7 @@ namespace TabExplorer
             historyButton.ForeColor = ExplorerColors.Accent;
             bool showHelp = !Model.HideHelp && dropPane == null;
             helpButton.Visible = showHelp;
-            helpButton.Text = notice.Width < LogicalToDeviceUnits(1150) ? "?" : "使い方";
-            helpButton.Width = LogicalToDeviceUnits(helpButton.Text == "?" ? 32 : 64);
+            helpButton.Width = LogicalToDeviceUnits(32);
             helpButton.BackColor = ExplorerColors.Surface;
             helpButton.ForeColor = ExplorerColors.Accent;
             int inset = dropPane != null ? 10 : detailsButton.Width + picturesButton.Width +

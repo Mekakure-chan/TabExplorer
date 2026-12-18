@@ -419,7 +419,8 @@ namespace TabExplorer
                 choices[i] = AddCommand(copy, "", () => CopyToPane(index), "Ctrl+Alt+" + (i + 1));
             }
             menu.DropDownOpening += (s,e) => {
-                copy.Enabled = !IsTransferring && Active.List.SelectedIndices.Count > 0 && Panes.Any(p => p != Active && p.Live);
+                copy.Available = Active.List.SelectedIndices.Count > 0 && Panes.Any(p => p != Active && p.Live);
+                copy.Enabled = copy.Available && !IsTransferring;
             };
             copy.DropDownOpening += (s,e) => {
                 var files = Active.Selection();
@@ -526,14 +527,18 @@ namespace TabExplorer
             foreach (string path in Model.Favorites) add("★  " + FolderAddress.Suffixes(path).First(), path, null);
             if (items.Count == 0) items.Add(new ToolStripMenuItem("別の枠を開くか、お気に入りを登録してください") { Enabled = false });
         }
-        void AddOrganizers(ToolStripDropDownButton menu)
+        void AddSetMenu(ToolStripDropDownButton menu)
         {
             var sets = new ToolStripMenuItem("タブセット");
+            menu.DropDownItems.Add(sets);
+            menu.DropDownOpening += (s,e) => FillSets(sets);
+        }
+        void AddOrganizers(ToolStripDropDownButton menu)
+        {
             var move = new ToolStripMenuItem("別の枠・お気に入りへ移動");
             menu.DropDownItems.Add(move);
             AddPaneCopyMenu(menu);
-            menu.DropDownItems.Add(new ToolStripSeparator());
-            menu.DropDownItems.Add(sets);
+
             move.DropDownOpening += (s,e) => FillMoveMenu(move);
             move.DropDownClosed += (s,e) => {
                 if (closing || IsDisposed || !IsHandleCreated) return;
@@ -544,8 +549,8 @@ namespace TabExplorer
                 }));
             };
             menu.DropDownOpening += (s,e) => {
-                FillSets(sets);
-                move.Enabled = !IsTransferring && Active.List.SelectedIndices.Count != 0;
+                move.Available = Active.List.SelectedIndices.Count != 0;
+                move.Enabled = move.Available && !IsTransferring;
                 if (move.DropDownItems.Count == 0) move.DropDownItems.Add("移動先");
             };
         }

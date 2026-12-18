@@ -27,7 +27,7 @@ namespace TabExplorer
         {
             var direct = items.SingleOrDefault(i => i.Text == text);
             if (direct != null) return direct;
-            var group = items.Single(i => (i.Text == "タブの操作" || i.Text == "選択" || i.Text == "枠を切り替える") &&
+            var group = items.Single(i => (i.Text == "タブの操作" || i.Text == "選択" || i.Text == "編集" || i.Text == "枠を切り替える") &&
                 i.DropDownItems.OfType<ToolStripMenuItem>().Any(x => x.Text == text));
             group.ShowDropDown();
             return group.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == text);
@@ -242,8 +242,20 @@ namespace TabExplorer
                 p.Filter("b　*.png");
                 Assert(p.List.VirtualListSize == 1 && p.List.Items[0].Text == "b.png", "combine keyword with extension");
                 p.Filter("");
-                WithMenu(w, "操作", items => Assert(!items.Single(x=>x.Text=="選択フォルダーを別タブで開く").Enabled,
-                    "folder command disabled without selection"));
+                WithMenu(w, "操作", items => {
+                    Assert(!items.Single(x=>x.Text=="別タブで開く").Enabled &&
+                        items.Where(i => i.Available).Select(i => i.Text).SequenceEqual(new[]{
+                            "新しいフォルダー", "編集", "選択", "タブの操作", "タブセット", "移動履歴" }),
+                        "six commands without selection, no unavailable transfer group");
+                    Assert(!items.Single(i=>i.Text=="基本の使い方").Available &&
+                        items.Single(i=>i.Text=="編集").DropDownItems.OfType<ToolStripMenuItem>()
+                            .Where(i=>i.Available).Select(i=>i.Text).SequenceEqual(new[]{"貼り付け","パスをコピー"}),
+                        "no duplicate help or selection-only edits when idle");
+                });
+                w.Model.HideHelp = true;
+                WithMenu(w, "操作", items => Assert(items.Single(i=>i.Text=="基本の使い方").Available,
+                    "help stays accessible when footer shortcut is hidden"));
+                w.Model.HideHelp = false;
                 ChooseMenu(w, "操作", "タブをピン留め");
                 WithMenu(w, "操作", items => Assert(p.Tab.Pinned && !FindCommand(items,"タブを閉じる").Enabled,
                     "pin command disables close"));
@@ -299,7 +311,7 @@ namespace TabExplorer
                 Assert(p.List.SelectedIndices.Cast<int>().SequenceEqual(new[]{0,2}), "invert menu selects complement");
                 op("選択を反転");
                 Assert(p.List.SelectedIndices.Cast<int>().SequenceEqual(new[]{1}), "invert twice restores original selection");
-                WithMenu(w,"操作",items => Assert(items.Length == 15 && !items.Any(i => i.Text == "設定") && !items.Any(i => i.Text == "プロパティ" ||
+                WithMenu(w,"操作",items => Assert(items.Count(i=>i.Available) == 8 && items.Single(i=>i.Text=="編集").Available && !items.Any(i => i.Text == "設定") && !items.Any(i => i.Text == "プロパティ" ||
                     i.Text == "開いているタブを検索") && items.Any(i => i.Text == "タブの操作"), "compact operations menu without duplicate actions"));
                 WithMenu(w,"並べ替え",choices=>{
                     Assert(choices.Length==8 && choices[0].Checked,"eight sort orders and current indicator");
@@ -438,14 +450,16 @@ namespace TabExplorer
                     view(name);
                     WithMenu(w, "表示形式", items => Assert(p.Tab.Pictures && p.Tab.ThumbnailSize == size &&
                         items.Single(x => x.Checked).Text == name && !items.Single(x=>x.Text.StartsWith("列幅")).Available &&
-                        items.Single(x=>x.Text.StartsWith("サムネイル枠")).Available, "menu " + name));
+                        items.Single(x=>x.Text.StartsWith("サムネイル枠")).Available &&
+                        items.Single(x=>x.Text=="サムネイルを再作成").Available, "menu " + name));
                 }
                 view("サムネイル枠を正方形にする");
                 Assert(p.Tab.SquareThumbnails && !original.SquareThumbnails, "square frames affect only current tab");
                 view("サムネイル枠を正方形にする");
                 view("詳細一覧");
                 WithMenu(w, "表示形式", items => Assert(items.Single(i => i.Text.StartsWith("列幅")).Available &&
-                    !items.Single(i => i.Text.StartsWith("サムネイル枠")).Available && items.Count(i => i.Available) == 7,
+                    !items.Single(i => i.Text.StartsWith("サムネイル枠")).Available &&
+                    !items.Single(i=>i.Text=="サムネイルを再作成").Available && items.Count(i => i.Available) == 6,
                     "details view shows relevant options only"));
                 p.List.Columns[0].Width = 45;
                 view("列幅を自動調整に戻す");
@@ -456,6 +470,15 @@ namespace TabExplorer
                     if (count > 0) p.List.SelectedIndices.Add(count - 1);
                     WithMenu(w, "画像プレビュー", items => Assert(items[0].Enabled == (count > 0) &&
                         items[1].Enabled == (count > 1) && items[1].Available == (count > 0), "image menu selection count " + count));
+                    WithMenu(w,"操作",items => {
+                        var edit = items.Single(i => i.Text == "編集");
+                        edit.ShowDropDown();
+                        Assert(edit.DropDown.Visible && edit.DropDownItems.OfType<ToolStripMenuItem>()
+                            .Count(i=>i.Available) == (count == 0 ? 2 : count == 1 ? 6 : 5) &&
+                            !items.Single(i=>i.Text=="別タブで開く").Available &&
+                            items.Single(i=>i.Text=="別の枠・お気に入りへ移動").Available == (count > 0),
+                            "editing submenu and visible commands follow selection count " + count);
+                    });
                     Assert(enabled("コピー") == (count > 0) && enabled("切り取り") == (count > 0) &&
                         enabled("ごみ箱へ") == (count > 0) && enabled("名前の変更") == (count == 1),
                         "file menu selection count " + count);
@@ -472,11 +495,14 @@ namespace TabExplorer
                 Assert(p.Selection().SequenceEqual(both) && p.List.FocusedItem.Index == 1,
                     "clearing repeated zero-hit queries restores selection and focus");
                 search.Text = "missing";
-                WithMenu(w, "操作", items => Assert(!items.Single(i => i.Text == "ごみ箱へ").Enabled &&
-                    !items.Single(i => i.Text == "コピー").Enabled && p.Selection().Length == 0,
+                WithMenu(w, "操作", items => Assert(!FindCommand(items,"ごみ箱へ").Enabled &&
+                    !FindCommand(items,"コピー").Enabled && p.Selection().Length == 0 &&
+                    !items.Single(i=>i.Text=="別の枠へコピー").Available &&
+                    !items.Single(i=>i.Text=="別の枠・お気に入りへ移動").Available &&
+                    !items.Single(i=>i.Text=="選択").Available,
                     "file menu flushes pending filter before enabling commands"));
                 search.Text = "b.png";
-                WithMenu(w, "操作", items => Assert(items.Single(i => i.Text == "名前の変更").Enabled &&
+                WithMenu(w, "操作", items => Assert(FindCommand(items,"名前の変更").Enabled &&
                     p.Selection().SequenceEqual(both.Skip(1)), "correction restores only matching files"));
                 w.ClearPaneFilter(p);
                 Assert(p.Selection().SequenceEqual(both.Skip(1)), "clearing does not reselect a filtered-out file");
