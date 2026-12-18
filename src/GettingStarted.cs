@@ -185,7 +185,7 @@ namespace TabExplorer
                 row("タブのピン留めと解除",
                     "Ctrl+Shift+K で切り替えます。固定した場所からの移動は別タブに開きます。\n閉じるにはピン留めを解除してから Ctrl+W を押します。");
                 row("タブの色と別名",
-                    "Shift+F2 で色と別名を付けます。元のフォルダー名は変わりません。");
+                    "タブを右クリック →「タブの整理 → 色と別名…」または Shift+F2 で設定します。元のフォルダー名は変わりません。");
                 var nothing = new Label { Text = "一致する説明がありません。検索語を減らしてください。",
                     AutoSize = true, Left = pad, Top = pad, Visible = false };
                 body.Controls.Add(nothing);

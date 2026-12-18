@@ -1509,8 +1509,12 @@ namespace TabExplorer
             if (!SystemInformation.HighContrast)
                 menu.Renderer = new ToolStripProfessionalRenderer(new LightMenuColors()) { RoundedEdges = false };
             menu.Opening += (s,e) => {
-                foreach (ToolStripMenuItem item in menu.Items.OfType<ToolStripMenuItem>())
-                    item.Padding = new Padding(0, 3, 0, 3);
+                foreach (var item in menu.Items.OfType<ToolStripMenuItem>())
+                {
+                    item.ShowShortcutKeys = false;
+                    item.AccessibleDescription = item.ShortcutKeyDisplayString;
+                    item.Padding = new Padding(3, 3, 3, 3);
+                }
             };
         }
         void ShowProperties()

@@ -138,11 +138,21 @@ namespace TabExplorer
             var popup=VisiblePopup(w);
             var commands=popup.Items.OfType<ToolStripMenuItem>().ToArray();
             Assert(commands[0].Text.Contains("見比べる") && !commands.Any(i=>i.Text=="名前の変更") &&
-                   commands.Any(i=>i.Text=="プロパティ") && commands.Last().Text.Contains("Windows"),
+                   commands.Any(i=>i.Text=="プロパティ") && commands.Last().Text=="その他" &&
+                   commands.Last().DropDownItems.OfType<ToolStripMenuItem>().Select(i=>i.Text)
+                       .SequenceEqual(new[]{"パスをコピー","Windows のメニュー…"}),
                    "multiple images offer comparison and omit single-item actions");
             Assert(commands.Single(i=>i.Text=="別の枠へ移動").DropDownItems.Count==3 &&
                    commands.Single(i=>i.Text=="別の枠へコピー").DropDownItems.Count==3,
                    "context targets exclude current pane");
+            var aliases = w.Panes.Select(pane=>pane.Tab.Alias).ToArray();
+            try
+            {
+                foreach (var pane in w.Panes) pane.Tab.Alias = "A&B";
+                Assert(Enumerable.Range(1,3).All(i => w.ContextDestination(i).Contains("A&&B") &&
+                    w.ContextDestination(i).EndsWith(w.Panes[i].Tab.FolderName)), "duplicate aliases distinguish target paths and escape ampersands");
+            }
+            finally { for (int i=0; i<w.Panes.Length; i++) w.Panes[i].Tab.Alias = aliases[i]; }
             p.List.SelectedIndices.Clear();
             p.List.SelectedIndices.Add(2);
             commands.Single(i=>i.Text=="別の枠へ移動").DropDownItems[0].PerformClick();
@@ -391,7 +401,10 @@ namespace TabExplorer
                 p.ContextAt(p.List.PointToScreen(new Point(18, 26)));
                 await Until(() => VisiblePopup(w) != null, 3000, "background sort menu visible");
                 var background = VisiblePopup(w);
-                Assert(background.Items.Cast<ToolStripItem>().Any(i => i.Text == "このフォルダーのプロパティ"), "folder properties remains available");
+                var actions = background.Items.OfType<ToolStripMenuItem>().ToArray();
+                Assert(actions.First().Text == "新しいフォルダー" && actions.Last().Text == "プロパティ" &&
+                    actions.All(i=>!i.ShowShortcutKeys) && actions.Any(i=>i.Text=="パスをコピー") &&
+                    actions.Where(i=>i.Text=="貼り付け").All(i=>i.Enabled), "compact background menu keeps folder properties and hides unavailable paste");
                 var orders = background.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "並べ替え");
                 orders.ShowDropDown();
                 var options = orders.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
@@ -526,10 +539,16 @@ namespace TabExplorer
                 openTabMenu();
                 await Until(() => VisiblePopup(w) != null, 3000, "tab menu");
                 var popup = VisiblePopup(w);
-                var transfer = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "タブを別の枠へ移動");
+                var organize = popup.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text=="タブの整理");
+                organize.ShowDropDown();
+                Assert(organize.DropDown.Visible && organize.DropDownItems.OfType<ToolStripMenuItem>()
+                    .Select(i=>i.Text).SequenceEqual(new[]{"色と別名…","パスをコピー","1つ前へ","1つ後ろへ","先頭へ","末尾へ"}),
+                    "tab organization keeps appearance, path and all four position commands");
+                organize.HideDropDown();
+                var transfer = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "別の枠へ移動");
                 Assert(transfer.DropDownItems.Count == 3 && transfer.DropDownItems[2].Text.StartsWith("枠 4（右下）"),
                     "move tab menu shows numbered positions");
-                var other = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "別の枠にタブを複製");
+                var other = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "別の枠へ複製");
                 other.ShowDropDown();
                 Assert(other.DropDownItems.Count == 3, "open in pane lists the three other visible panes");
                 other.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text.StartsWith("枠 4")).PerformClick();
@@ -544,7 +563,13 @@ namespace TabExplorer
                     try
                     {
                         openTabMenu();
-                        await ClickPopupCommand(w, "フォルダーのパスをコピー");
+                        await Until(() => VisiblePopup(w) != null, 3000, "tab menu for path");
+                        var pathMenu = VisiblePopup(w);
+                        var group = pathMenu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "タブの整理");
+                        group.ShowDropDown();
+                        group.DropDownItems.OfType<ToolStripMenuItem>().Single(i=>i.Text=="パスをコピー").PerformClick();
+                        if (!pathMenu.IsDisposed) pathMenu.Close();
+                        await Until(() => pathMenu.IsDisposed, 3000, "dismiss tab path menu");
                         Assert(Clipboard.GetText() == source, "tab context copies folder path");
                         p.List.SelectedIndices.Add(0);
                         var path = p.Selection().Single();
@@ -553,8 +578,8 @@ namespace TabExplorer
                         dest.FocusFiles();
                         dest.ContextAt(dest.List.PointToScreen(new Point(20, 30)));
                         var blank = VisiblePopup(w);
-                        Assert(!blank.Items.Cast<ToolStripItem>().Single(i => i.Text == "貼り付け").Enabled,
-                            "background paste disabled for path text");
+                        Assert(!blank.Items.Cast<ToolStripItem>().Any(i => i.Text == "貼り付け"),
+                            "background paste hidden for path text");
                         blank.Close();
                         await Until(() => blank.IsDisposed, 3000, "dismiss background menu");
                         p.FocusFiles();

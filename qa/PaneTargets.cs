@@ -154,6 +154,10 @@ namespace TabExplorer
             Assert(pane.State.Tabs.Contains(source) && source.Pinned && !pane.State.Tabs.Contains(copy),
                 "close command removes only the duplicate");
             rightClick(source);
+            await Until(() => VisiblePopup(window) != null, 3000, "pinned background tab menu");
+            var pinnedMenu = VisiblePopup(window).Items.OfType<ToolStripMenuItem>().ToArray();
+            Assert(!pinnedMenu.Any(i=>i.Text=="タブを閉じる") && pinnedMenu.Any(i=>i.Text=="閉じたタブを戻す"),
+                "pinned context retains history without offering close");
             await ClickPopupCommand(window, "ピン留めを解除");
             pane.CloseTab(source);
             pane.SelectTab(initial);

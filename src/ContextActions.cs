@@ -13,6 +13,25 @@ namespace TabExplorer
             menu.Items.Add(item);
             return item;
         }
+        // A tab alias can hide the entire location. Compare only the four visible tabs.
+        internal string ContextDestination(int index)
+        {
+            var tab = Panes[index].Tab;
+            string name = Entry.FitName(tab.Title, Font, LogicalToDeviceUnits(185));
+            var same = Panes.Where(p => p.Live && String.Equals(p.Tab.Title, tab.Title,
+                StringComparison.OrdinalIgnoreCase)).Select(p => p.Tab.Path).ToArray();
+            if (same.Length > 1)
+            {
+                var entry = FavoriteEntry.Describe(same).First(e => e.Location == tab.Path);
+                string hint = entry.Branch;
+                if (!String.Equals(entry.Name, tab.Title, StringComparison.OrdinalIgnoreCase))
+                    hint = String.IsNullOrEmpty(hint) ? entry.Name : hint + "  ›  " + entry.Name;
+                if (!String.IsNullOrEmpty(hint))
+                    name += "　｜　" + Entry.FitName(hint, Font, LogicalToDeviceUnits(200));
+            }
+            return MenuText(PanePosition(index) + "　" + name);
+        }
+
         // Use the same selection for the caption, the operation and any modal confirmation.
         internal void SelectionMenu(Pane pane, Point point)
         {
@@ -34,18 +53,11 @@ namespace TabExplorer
                 }
                 command();
             };
-            if (single) PopupAction(menu, "開く", guarded(pane.OpenSelection), "Enter");
-            if (folders)
-                PopupAction(menu, single ? "新しいタブで開く" : items.Length + " 個を別々のタブで開く",
-                            guarded(OpenSelectedFolders), "Ctrl+Enter").Enabled = items.Length <= 32;
+            if (single && !folders) PopupAction(menu, "開く", guarded(pane.OpenSelection), "Enter");
             if (images)
-                PopupAction(menu, single ? "画像をプレビュー" : items.Length + " 枚を見比べる",
+                PopupAction(menu, single ? "プレビュー" : items.Length + " 枚を見比べる",
                             guarded(() => pane.PreviewSelection(!single)), single ? "Space" : "Ctrl+Shift+P");
             if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
-            PopupAction(menu, "コピー", guarded(() => Copy(false)), "Ctrl+C");
-            PopupAction(menu, "切り取り", guarded(() => Copy(true)), "Ctrl+X");
-            if (folders && single && CanPasteFiles())
-                PopupAction(menu, "この中に貼り付け", guarded(() => PasteInto(paths[0])));
             if (Panes.Any(p => p.Live && p != pane))
             {
                 foreach (bool copy in new[]{false, true})
@@ -57,15 +69,7 @@ namespace TabExplorer
                         var target = Panes[i];
                         if (target == pane || !target.Live) continue;
                         var destination = target.Tab.Path;
-                        var label = PanePosition(i) + "　" + Pane.ShortLabel(target.Tab.Title, 23);
-                        if (Panes.Any(other => other != target && other.Live && other.Tab.Title == target.Tab.Title))
-                        {
-                            string parent = FolderAddress.TrimEndSeparators(destination);
-                            if (String.IsNullOrEmpty(target.Tab.Alias)) parent = System.IO.Path.GetDirectoryName(parent) ?? parent;
-                            string hint = FolderAddress.Suffixes(parent).Skip(1).FirstOrDefault() ?? parent;
-                            label += "　｜　" + Pane.ShortLabel(hint, 24);
-                        }
-                        var option = AddCommand(group, MenuText(label), guarded(() => {
+                        var option = AddCommand(group, ContextDestination(i), guarded(() => {
                             BeginInvoke((Action)(() => {
                                 if (!closing && !IsDisposed && pane.StillSelected(items))
                                     ConfirmTransfer(pane, tab, paths, destination, target, !copy);
@@ -77,14 +81,25 @@ namespace TabExplorer
                     group.Enabled = group.DropDownItems.Cast<ToolStripItem>().Any(i => i.Enabled);
                 }
             }
-            PopupAction(menu, "パスをコピー", guarded(CopyPaths), "Ctrl+Shift+C");
-            menu.Items.Add(new ToolStripSeparator());
+            if (folders)
+                PopupAction(menu, single ? "別タブで開く" : items.Length + " 個を別タブで開く",
+                            guarded(OpenSelectedFolders), "Ctrl+Enter").Enabled = items.Length <= 32;
+            if (menu.Items.Count > 0 && !(menu.Items[menu.Items.Count - 1] is ToolStripSeparator))
+                menu.Items.Add(new ToolStripSeparator());
+            PopupAction(menu, "コピー", guarded(() => Copy(false)), "Ctrl+C");
+            PopupAction(menu, "切り取り", guarded(() => Copy(true)), "Ctrl+X");
+            if (folders && single && CanPasteFiles())
+                PopupAction(menu, "この中に貼り付け", guarded(() => PasteInto(paths[0])));
             if (single) PopupAction(menu, "名前の変更", guarded(RenameSelection), "F2");
             PopupAction(menu, "ごみ箱へ…", guarded(Delete), "Delete");
             menu.Items.Add(new ToolStripSeparator());
             PopupAction(menu, "プロパティ", guarded(() => Shell(pane, paths, point, true)), "Alt+Enter");
-            PopupAction(menu, "Windows のメニュー…", guarded(() => Shell(pane, paths, point)))
-                .ToolTipText = "送る、プログラムから開く、圧縮など。Shift＋右クリックで拡張メニューを直接開けます";
+            var more = new ToolStripMenuItem("その他");
+            menu.Items.Add(more);
+            if (folders && single) AddCommand(more, "開く", guarded(pane.OpenSelection), "Enter");
+            AddCommand(more, "パスをコピー", guarded(CopyPaths), "Ctrl+Shift+C");
+            AddCommand(more, "Windows のメニュー…", guarded(() => Shell(pane, paths, point)))
+                .ToolTipText = "送る、プログラムから開く、圧縮など。Shift＋右クリックでも開けます";
             menu.Show(point);
         }
 
@@ -93,8 +108,7 @@ namespace TabExplorer
             var menu = CreatePopupMenu(true);
             var folder = pane.Tab.Path;
             PopupAction(menu, "新しいフォルダー", NewFolder, "Ctrl+Shift+N");
-            PopupAction(menu, "貼り付け", Paste, "Ctrl+V").Enabled = CanPasteFiles();
-            PopupAction(menu, "フォルダーのパスをコピー", () => CopyText(folder), "Ctrl+Shift+C");
+            if (CanPasteFiles()) PopupAction(menu, "貼り付け", Paste, "Ctrl+V");
             menu.Items.Add(new ToolStripSeparator());
             PopupAction(menu, pane.Tab.Pictures ? "詳細一覧" : "画像サムネイル",
                 () => pane.SetView(!pane.Tab.Pictures), pane.Tab.Pictures ? "Ctrl+Shift+4" : null);
@@ -103,7 +117,8 @@ namespace TabExplorer
             menu.Items.Add(sort);
             PopupAction(menu, "更新", () => pane.RefreshFolder(), "F5");
             menu.Items.Add(new ToolStripSeparator());
-            PopupAction(menu, "このフォルダーのプロパティ", () => Shell(pane, new[] { folder }, at, true), "Alt+Enter");
+            PopupAction(menu, "パスをコピー", () => CopyText(folder), "Ctrl+Shift+C");
+            PopupAction(menu, "プロパティ", () => Shell(pane, new[] { folder }, at, true), "Alt+Enter");
             menu.Show(at);
         }
     }

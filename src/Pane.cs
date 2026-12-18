@@ -863,19 +863,25 @@ namespace TabExplorer
         {
             var m = host.CreatePopupMenu(true);
             m.Items.Add("タブを複製", null, (s, e) => InsertCopy(t));
-            m.Items.Add("フォルダーのパスをコピー", null, (s, e) => host.CopyText(t.Path));
             m.Items.Add(new ToolStripMenuItem(t.Pinned ? "ピン留めを解除" : "ピン留め", null, (s,e) => TogglePin(t))
                 { ShortcutKeyDisplayString = t == Tab ? "Ctrl+Shift+K" : "" });
-            m.Items.Add(new ToolStripMenuItem("タブの色と別名…", null, (s, e) => EditTab(t))
+            var organize = new ToolStripMenuItem("タブの整理");
+            organize.DropDownItems.Add(new ToolStripMenuItem("色と別名…", null, (s, e) => EditTab(t))
                 { ShortcutKeyDisplayString = t == Tab ? "Shift+F2" : "" });
-            if (State.Tabs.Count > 1 || host.Panes.Any(p => p != this && p.Live)) m.Items.Add(new ToolStripSeparator());
-            var move = new ToolStripMenuItem("タブを別の枠へ移動");
-            var copy = new ToolStripMenuItem("別の枠にタブを複製");
+            organize.DropDownItems.Add("パスをコピー", null, (s, e) => host.CopyText(t.Path));
+            if (State.Tabs.Count > 1)
+            {
+                organize.DropDownItems.Add(new ToolStripSeparator());
+                AddReorderCommands(organize, t);
+            }
+            m.Items.Add(organize);
+            var move = new ToolStripMenuItem("別の枠へ移動");
+            var copy = new ToolStripMenuItem("別の枠へ複製");
             for (int i = 0; i < host.Panes.Length; i++)
             {
                 var destination = host.Panes[i];
                 if (destination == this || !destination.Live) continue;
-                string label = host.PanePosition(i) + "　" + ShortLabel(destination.Tab.Title, 26).Replace("&", "&&");
+                string label = host.ContextDestination(i);
                 var target = move.DropDownItems.Add(label, null, (s, e) => {
                     if (host.MovingTab == null) destination.MoveTabHere(this, t, destination.State.Index + 1);
                 });
@@ -886,13 +892,12 @@ namespace TabExplorer
                 });
                 target.ToolTipText = duplicate.ToolTipText = destination.Tab.Path;
             }
-            if (move.DropDownItems.Count > 0) m.Items.AddRange(new ToolStripItem[] { move, copy });
+            if (move.DropDownItems.Count > 0) m.Items.AddRange(new ToolStripItem[] { new ToolStripSeparator(), move, copy });
             else { copy.Dispose(); move.Dispose(); }
-            if (State.Tabs.Count > 1) m.Items.Add(ReorderMenu(t));
             if (CanReopenTab || !t.Pinned) m.Items.Add(new ToolStripSeparator());
             if(CanReopenTab)
             {
-                var history=new ToolStripMenuItem("閉じたタブを選んで戻す");
+                var history=new ToolStripMenuItem("閉じたタブを戻す");
                 for(int i=recentlyClosed.Count-1;i>=0;i--)
                 {
                     var tab=recentlyClosed[i].Value;

@@ -168,9 +168,8 @@ namespace TabExplorer
             if(to!=from)MoveTabHere(this,tab,to>from?to+1:to);
         }
 
-        ToolStripMenuItem ReorderMenu(FolderTab tab)
+        void AddReorderCommands(ToolStripMenuItem menu, FolderTab tab)
         {
-            var menu=new ToolStripMenuItem("この枠で並べ替え");
             int index=State.Tabs.IndexOf(tab), count=State.Tabs.Count;
             Action<string,int,string> add=(label,offset,keys)=>{
                 var option=new ToolStripMenuItem(label,null,(s,e)=>ShiftTab(tab,offset));
@@ -182,8 +181,6 @@ namespace TabExplorer
             add("1つ後ろへ",1,"Ctrl+Shift+Page Down");
             add("先頭へ",-count,"");
             add("末尾へ",count,"");
-            menu.Enabled=count>1;
-            return menu;
         }
 
         internal void MoveTabHere(Pane source, FolderTab tab, int slot)
