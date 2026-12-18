@@ -41,16 +41,16 @@ namespace TabExplorer
 
     sealed partial class Pane
     {
-        internal HashSet<string> SelectedFolderNames()
+        internal Entry[] TransferListing
         {
-            return new HashSet<string>(List.SelectedIndices.Cast<int>()
-                .Where(i => i >= 0 && i < rows.Length && rows[i].Folder)
-                .Select(i => rows[i].Name), StringComparer.OrdinalIgnoreCase);
+            get { return live && loaded ? all : null; }
         }
-        internal bool ContainsFolderNames(HashSet<string> names)
+
+        internal bool ListingChanging
         {
-            return live && loaded && all.Any(r => r.Folder && names.Contains(r.Name));
+            get { return cancel != null || refreshAgain || (watcher != null && watcher.Pending); }
         }
+
         internal void ReplaceTabs(PaneState saved)
         {
             State.Tabs = TabSet.Copy(saved);
@@ -455,7 +455,7 @@ namespace TabExplorer
                     var item = choices[i];
                     item.Available = target.Live && target != Active;
                     if (!item.Available) continue;
-                    item.Text = MenuText("枠 " + (i + 1) + "　" + target.Tab.Title);
+                    item.Text = MenuText(PanePosition(i) + "　" + target.Tab.Title);
                     item.ToolTipText = target.Tab.Path;
                     item.Enabled = CanCopyToPane(Active, target, files);
                 }
@@ -469,58 +469,32 @@ namespace TabExplorer
             if (copyTarget != null && (!copyTarget.Live || copyTarget.Tab.Path != path)) return;
             var snapshot = source.RecycleSelection();
             string action = copy ? "コピー" : "移動";
-            // Use the destination pane's complete listing, even when its display is filtered.
-            // Don't synchronously scan unopened favorites or removable media to prepare this dialog.
-            var folders = source.SelectedFolderNames();
-            bool knownMerge = folders.Count > 0 && Panes.Any(p => SamePlace(p.Tab.Path, path) && p.ContainsFolderNames(folders));
-            int extra = folders.Count > 0 ? 53 : 0;
-            using (var dialog = new Form { Font = Font, Text = action + "先の確認", ClientSize = new Size(552,303 + extra),
-                FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false,
-                StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, BackColor = ExplorerColors.Surface,
-                AutoScaleDimensions = new SizeF(96,96), AutoScaleMode = AutoScaleMode.Dpi })
+            if (snapshot.Length != files.Length || snapshot.Length == 0) return;
+            // A modal review pumps watcher events. Only compare names again if a listing was replaced.
+            var targets = Panes.Where(p => p.Live && SamePlace(p.Tab.Path, path)).ToArray();
+            var listings = targets.Select(p => p.TransferListing).ToArray();
+            var entries = new TransferItems(snapshot, listings);
+            string from = PanePosition(Array.IndexOf(Panes, source)) + "　" + tab.Title;
+            string to = copyTarget == null ? "お気に入り" :
+                PanePosition(Array.IndexOf(Panes, copyTarget)) + "　" + copyTarget.Tab.Title;
+            using (var dialog = new TransferReview(Font, Emphasis, entries, copy, from, tab.Path, to, path))
             {
-                var cancel = new Button { Text = "キャンセル", DialogResult = DialogResult.Cancel,
-                    Left = 425, Top = 253 + extra, Width = 107, Height = 34, TabIndex = 0 };
-                var move = new Button { Text = (knownMerge ? "結合して" : "ここに") + action, DialogResult = DialogResult.OK,
-                    Left = 290, Top = 253 + extra, Width = 126, Height = 34, TabIndex = 1,
-                    BackColor = ExplorerColors.Accent, ForeColor = ExplorerColors.OnAccent, FlatStyle = FlatStyle.Flat };
-                move.FlatAppearance.BorderSize = 0;
-                var title = new Label { Text = files.Length.ToString("N0") + " 件を" + action + "しますか？", Font = Emphasis,
-                    AutoSize = true, Left = 18, Top = 14 };
-                var names = new ListBox { Left = 20, Top = 42, Width = 512, Height = 78, BorderStyle = BorderStyle.None,
-                    BackColor = ExplorerColors.Toolbar, HorizontalScrollbar = true, IntegralHeight = false,
-                    AccessibleName = action + "する項目", TabIndex = 2 };
-                names.Items.AddRange(files.Select(Path.GetFileName).ToArray());
-                dialog.Controls.AddRange(new Control[] { cancel, move, title, names });
-                if (folders.Count > 0)
-                {
-                    dialog.Controls.Add(new Label { Left = 20, Top = 244, Width = 512, Height = 52,
-                        Padding = new Padding(8, 0, 4, 0), TextAlign = ContentAlignment.MiddleLeft,
-                        BackColor = knownMerge ? ExplorerColors.Selected : ExplorerColors.Toolbar,
-                        ForeColor = ExplorerColors.Ink,
-                        Text = action + (knownMerge ? "先に同名フォルダーがあります。中身を結合します。" :
-                            "先に同名フォルダーがある場合は中身を結合します。") +
-                            (copy ? "\n元の項目は残ります。同名ファイルは Windows の確認に従ってください。" :
-                             "\n途中で中断しても、移動済みの項目は元に戻りません。") });
-                }
-                for (int i = 0; i < 2; i++)
-                {
-                    string label = action + (i == 0 ? "元" : "先");
-                    var caption = new Label { Left = 17, Top = 132 + i*56, Text = label, AutoSize = true,
-                        ForeColor = i == 0 ? ExplorerColors.SecondaryInk : ExplorerColors.Accent };
-                    var field = new TextBox { Left = 20, Top = 155 + i*56, Width = 512, ReadOnly = true,
-                        AccessibleName = label, Text = i == 0 ? tab.Path : path, TabIndex = 3+i };
-                    dialog.Controls.AddRange(new Control[] { caption, field });
-                    field.Select(field.TextLength, 0);
-                    field.ScrollToCaret();
-                }
-                dialog.CancelButton = cancel;
-                dialog.ActiveControl = cancel;
                 if (dialog.ShowDialog(this) != DialogResult.OK || closing || IsDisposed) return;
                 if (Active != source || tab != source.Tab || !source.StillSelected(snapshot) ||
                     (copyTarget != null && (!copyTarget.Live || copyTarget.Tab.Path != path)))
                 {
                     TabHint("項目か" + action + "先が変わったため中止しました。確認してもう一度お試しください");
+                    return;
+                }
+                if (targets.Any(p => p.ListingChanging))
+                {
+                    TabHint(action + "先を更新中のため中止しました。更新後にもう一度お試しください");
+                    return;
+                }
+                var current = targets.Select(p => p.TransferListing).ToArray();
+                if (!listings.SequenceEqual(current) && !entries.SameConflicts(new TransferItems(snapshot, current)))
+                {
+                    TabHint(action + "先の同名項目が変わったため中止しました。もう一度確認してください");
                     return;
                 }
                 Transfer(files, path, !copy, false);
@@ -546,12 +520,12 @@ namespace TabExplorer
                     counts.TryGetValue(suffix,out n);
                     counts[suffix]=n+1;
                 }
-            Action<string,string> add = (label,path) => {
+            Action<string,string,Pane> add = (label,path,targetPane) => {
                 if (!seen.Add(PathKey(path))) return;
                 var item = AddCommand(menu, MenuText(label), () => {
                     if (WorkspaceBusy() || files.Length == 0) return;
                     // Let WinForms leave its nested menu loop before the dialog consumes Esc.
-                    BeginInvoke((Action)(() => ConfirmTransfer(source, tab, files, path)));
+                    BeginInvoke((Action)(() => ConfirmTransfer(source, tab, files, path, targetPane, true)));
                 });
                 string full=FolderAddress.TrimEndSeparators(path);
                 string leaf=FolderAddress.Suffixes(full).First();
@@ -574,8 +548,8 @@ namespace TabExplorer
                 item.Enabled = files.Length > 0 && !Actions.AlreadyHere(files, path) && !Actions.ContainsDestination(files, path);
             };
             for (int i=0;i<4;i++)
-                if (Panes[i] != source && Panes[i].Live) add("枠 " + (i+1) + "　" + Panes[i].Tab.Title, Panes[i].Tab.Path);
-            foreach (string path in Model.Favorites) add("★  " + FolderAddress.Suffixes(path).First(), path);
+                if (Panes[i] != source && Panes[i].Live) add(PanePosition(i) + "　" + Panes[i].Tab.Title, Panes[i].Tab.Path, Panes[i]);
+            foreach (string path in Model.Favorites) add("★  " + FolderAddress.Suffixes(path).First(), path, null);
             if (items.Count == 0) items.Add(new ToolStripMenuItem("別の枠を開くか、お気に入りを登録してください") { Enabled = false });
         }
         Action openSets;

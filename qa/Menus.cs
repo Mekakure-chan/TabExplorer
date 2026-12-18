@@ -153,6 +153,45 @@ namespace TabExplorer
             p.List.SelectedIndices.Clear();
         }
 
+        static void CheckTransferPreview(MainWindow owner)
+        {
+            var plain = new Entry { Name = "new", Folder = true };
+            var merge = new Entry { Name = "Travel", Folder = true };
+            var file = new Entry { Name = "notes.txt" };
+            var mismatch = new Entry { Name = "album", Folder = true };
+            var selected = new[] { plain, merge, file, mismatch };
+            var listing = new[] { new Entry { Name = "TRAVEL", Folder = true }, file, new Entry { Name = "album" } };
+            var review = new TransferItems(selected, new[] { listing, listing });
+            Assert(review.Folders == 3 && review.Merges == 1 && review.Files == 1 && review.Different == 1,
+                "transfer review separates merges, files and type conflicts without double counting panes");
+            Assert(review.Rows.SequenceEqual(new[] { merge, file, mismatch, plain }) && selected[0] == plain,
+                "name matches appear first without changing shell order");
+            var unknown = new TransferItems(selected, new Entry[0][]);
+            Assert(!unknown.HasListing && unknown.Summary().Contains("未確認") && !unknown.SameConflicts(review),
+                "unopened destination is not presented as checked");
+            var revised = new TransferItems(selected, new[] { listing.Concat(new[]{new Entry { Name = "extra" }}).ToArray() });
+            Assert(review.SameConflicts(revised), "unrelated updates preserve the approval");
+            var changed = new TransferItems(selected, new[] { new[] { merge, file, mismatch } });
+            Assert(!review.SameConflicts(changed), "changed file type invalidates the approval");
+            var replaced = new TransferItems(selected, new[] { new[] { plain, file, listing[2] } });
+            Assert(!review.SameConflicts(replaced), "same count with a different conflict invalidates the approval");
+            using (var dialog = new TransferReview(owner.Font, owner.Emphasis, review, false, "A&B", @"C:\A", "C&D", @"C:\D"))
+            {
+                dialog.Shown += (s,e) => dialog.BeginInvoke((Action)(() => {
+                    var list = dialog.Controls.OfType<ListView>().Single();
+                    Assert(((Button)dialog.CancelButton).Focused && dialog.AcceptButton == null, "review defaults to cancel");
+                    Assert(list.VirtualListSize == 4 && list.Items[0].SubItems[2].Text.Contains("結合") &&
+                        list.Items[1].SubItems[2].Text.Contains("同名ファイル") && list.Items[2].SubItems[2].Text.Contains("種類"),
+                        "transfer list marks each conflict by type");
+                    Assert(dialog.Controls.OfType<TextBox>().Count(t => t.ReadOnly) == 2 &&
+                        dialog.Controls.OfType<Label>().Any(l => l.Text.Contains("A&B") && !l.UseMnemonic),
+                        "confirmation preserves paths and ampersands");
+                    ((Button)dialog.CancelButton).PerformClick();
+                }));
+                Assert(dialog.ShowDialog(owner) == DialogResult.Cancel, "cancel transfer approval without file operations");
+            }
+        }
+
         static async Task CheckMenus()
         {
             var dir = Directory.CreateDirectory(Path.Combine(root, "commands")).FullName;
@@ -180,6 +219,7 @@ namespace TabExplorer
                 await Until(() => p.List.VirtualListSize == 3, 5000, "menu fixture");
                 p.FocusFiles();
                 await CheckDriveAndContext(w,p);
+                CheckTransferPreview(w);
                 Assert(SearchTerms.NameFilter("春\t*.jpg ； *.png ; *.webp")("春.webp") &&
                        !SearchTerms.NameFilter("春\t*.jpg ； *.png ; *.webp")("夏.webp"),
                        "spaces on either side of extension separators and tab-delimited terms");
