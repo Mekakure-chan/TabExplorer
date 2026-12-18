@@ -61,9 +61,9 @@ namespace TabExplorer
             dirty = false;
             parts.Clear();
             if (String.IsNullOrEmpty(folder) || Width < 1) return;
-            bool compact = Width < LogicalToDeviceUnits(115);
+            bool compact = Width < LogicalToDeviceUnits(150);
             gap = LogicalToDeviceUnits(compact ? 6 : 12);
-            editWidth = Width >= LogicalToDeviceUnits(95) ? LogicalToDeviceUnits(21) : 0;
+            editWidth = Width >= LogicalToDeviceUnits(95) ? LogicalToDeviceUnits(compact ? 18 : 21) : 0;
             int available = Width - editWidth;
             int pad = LogicalToDeviceUnits(compact ? 4 : 8);
             int moreWidth = LogicalToDeviceUnits(compact ? 20 : 24);
@@ -76,7 +76,8 @@ namespace TabExplorer
             {
                 bool atRoot = path.Length <= root.Length;
                 string label = atRoot ? root : Path.GetFileName(path);
-                int width = TextRenderer.MeasureText(label, Font, Size.Empty, Format).Width + pad;
+                int natural = TextRenderer.MeasureText(label, Font, Size.Empty, Format).Width + pad;
+                int width = natural;
                 if (parts.Count == 0 && !atRoot && available >= moreWidth + gap * 2)
                     width = Math.Min(width, available - moreWidth - gap);
                 int need = width + (parts.Count == 0 ? 0 : gap);
@@ -86,8 +87,11 @@ namespace TabExplorer
                         parts.Insert(0, new Part { Label = "…", Box = new Rectangle(0, 0, moreWidth, Height) });
                     break;
                 }
+                int boxWidth = Math.Min(available, width);
+                if (boxWidth < natural)
+                    label = Entry.FitName(label, Font, Math.Max(1, boxWidth - 2), true);
                 var part = new Part { Label = label, Path = path, Child = child,
-                    Box = new Rectangle(0, 0, Math.Min(available, width), Height) };
+                    Box = new Rectangle(0, 0, boxWidth, Height) };
                 parts.Insert(0, part);
                 used += need;
                 if (atRoot || used >= available) break;

@@ -22,9 +22,10 @@ namespace TabExplorer
             labelFont = list.Font;
             return label = FitName(Caption, labelFont, width);
         }
-        internal static string FitName(string text, Font font, int width)
+        internal static string FitName(string text, Font font, int width, bool noPadding = false)
         {
-            const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            var flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            if (noPadding) flags |= TextFormatFlags.NoPadding;
             if (TextRenderer.MeasureText(text, font, System.Drawing.Size.Empty, flags).Width <= width) return text;
             // Keep the sequence number next to the extension. Avoid breaking a
             // surrogate pair or detaching a combining mark at either cut.

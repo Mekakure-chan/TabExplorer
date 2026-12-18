@@ -142,24 +142,21 @@ namespace TabExplorer
                 string select = child;
                 string name = Path.GetFileName(parent);
                 string label = String.IsNullOrEmpty(name) ? parent : name;
-                if (label.Length > 30)
-                    label = label.Substring(0, Char.IsHighSurrogate(label[18]) ? 18 : 19) + "…" +
-                        label.Substring(label.Length - (Char.IsLowSurrogate(label[label.Length - 9]) ? 8 : 9));
+                label = Entry.FitName(label, Font, LogicalToDeviceUnits(320));
                 var item = new ToolStripMenuItem(MenuText(label), null, (s,e) => {
                     if (Active == pane && pane.Tab == tab && tab.Path == origin)
-                        pane.OpenAncestor(parent, select);
+                        pane.OpenAncestor(parent, select, (ModifierKeys & Keys.Control) != 0);
                 });
-                var container = Path.GetDirectoryName(parent);
-                if (!String.IsNullOrEmpty(container))
-                    item.ShortcutKeyDisplayString = MenuText(container.Length <= 38 ? container : "…" +
-                        container.Substring(container.Length - (Char.IsLowSurrogate(container[container.Length - 36]) ? 35 : 36)));
-                item.ToolTipText = parent;
+                int levels = menu.Items.Count + 1;
+                item.ShortcutKeyDisplayString = levels == 1 ? "1 つ上" : levels + " 階層上";
+                item.ToolTipText = parent + "\nCtrl+クリックで隣のタブに開く";
                 menu.Items.Add(item);
                 child = parent;
             }
             if (menu.Items.Count == 0) { menu.Dispose(); return; }
             viewTips.Hide(trail);
             menu.Show(trail, new Point(0, trail.Height));
+            menu.Items[0].Select();
         }
         void ShowVisits(bool ahead)
         {
@@ -172,19 +169,22 @@ namespace TabExplorer
             var menu = CreatePopupMenu();
             menu.ShowImageMargin = false;
             menu.Font = Font;
-            for (int i = 1; i <= Math.Min(15, visits.Count); i++)
+            int count = Math.Min(15, visits.Count);
+            var labels = FolderAddress.HistoryLabels(visits.Skip(visits.Count - count)
+                .Select(v => v.Path).Concat(new[]{tab.Path}),
+                name => Entry.FitName(name, Font, LogicalToDeviceUnits(160)),
+                name => Entry.FitName(name, Font, LogicalToDeviceUnits(280)));
+            for (int i = 1; i <= count; i++)
             {
                 int steps = i;
                 var visit = visits[visits.Count - steps];
                 string path = visit.Path;
-                string label = path.Length <= 52 ? path :
-                    "…" + path.Substring(path.Length - (Char.IsLowSurrogate(path[path.Length - 50]) ? 49 : 50));
-                var item = new ToolStripMenuItem(MenuText(label), null, (s, e) => {
+                var item = new ToolStripMenuItem(MenuText(labels[path]), null, (s, e) => {
                     if (Active != pane || pane.Tab != tab || visits.Count < steps ||
                         visits[visits.Count - steps] != visit) return;
-                    pane.History(ahead, steps);
+                    pane.History(ahead, steps, (ModifierKeys & Keys.Control) != 0);
                 });
-                item.ToolTipText = path;
+                item.ToolTipText = path + "\nCtrl+クリックで隣のタブに開く";
                 item.ShortcutKeyDisplayString = steps + (ahead ? " つ進む" : " つ戻る");
                 menu.Items.Add(item);
             }
@@ -441,11 +441,10 @@ namespace TabExplorer
             trail = new FolderTrail((parent, child) => {
                 if (Active == null || Active.Tab.Path != trail.CurrentPath) return;
                 FlushFilter();
-                Active.OpenAncestor(parent, child);
+                Active.OpenAncestor(parent, child, (ModifierKeys & Keys.Control) != 0);
             }, () => { address.Focus(); address.SelectAll(); });
             trail.ShowParents = ShowParents;
             address.Controls.Add(trail);
-            viewTips.SetToolTip(trail, "「…」で上位階層の一覧  Alt+↓　現在の名前か余白でパスを編集  Ctrl+L");
             address.GotFocus += (s, e) => trail.Visible = false;
             address.LostFocus += (s, e) => trail.Visible = address.Text == trail.CurrentPath;
             var addressHost = new ToolStripControlHost(address) { AutoSize = false, Margin = new Padding(5, 4, 5, 4) };
@@ -1378,9 +1377,15 @@ namespace TabExplorer
                 notice.Text = line;
             }
         }
+        void UpdateTrail(string path)
+        {
+            if (path == trail.CurrentPath) return;
+            trail.ShowPath(path);
+            viewTips.SetToolTip(trail, path + "\n上位階層の一覧  Alt+↓　パスを編集  Ctrl+L\n上位フォルダーを Ctrl+クリックで隣のタブに開く");
+        }
         void ShowAddress(string path)
         {
-            trail.ShowPath(path);
+            UpdateTrail(path);
             address.Text = path;
             trail.Visible = !address.Focused;
             address.Select(address.TextLength, 0);
@@ -1760,7 +1765,7 @@ void Delete()
             if (displayed != Active.Tab.Path)
             {
                 if (address.Text == displayed) ShowAddress(Active.Tab.Path);
-                else trail.ShowPath(Active.Tab.Path);
+                else UpdateTrail(Active.Tab.Path);
             }
             if (!change.IsMove || change.Relocated) Dirty();
         }

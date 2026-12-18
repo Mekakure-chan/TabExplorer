@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Collections.Generic;
 
 namespace TabExplorer
@@ -24,6 +25,51 @@ namespace TabExplorer
                 yield return path.Substring(start + 1);
             }
             yield return path;
+        }
+
+        // Compare only the visible history and current location. Keep the drive or UNC share intact.
+        internal static Dictionary<string, string> HistoryLabels(IEnumerable<string> paths,
+            Func<string, string> fitBranch, Func<string, string> fitLeaf)
+        {
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            var components = paths.Distinct(comparer).ToDictionary(p => p, p => {
+                string root = Path.GetPathRoot(p);
+                return new[] { root }.Concat(p.Substring(root.Length)
+                    .Split(new[]{'\\'}, StringSplitOptions.RemoveEmptyEntries)).ToArray();
+            }, comparer);
+            var result = new Dictionary<string, string>(comparer);
+            foreach (var entry in components)
+            {
+                var parts = entry.Value;
+                // Multiple differences can matter, e.g. both drives have both A and B.
+                var show = new SortedSet<int>();
+                foreach (var other in components.Values)
+                {
+                    if (other == parts) continue;
+                    int n = 0;
+                    while (n < parts.Length && n < other.Length &&
+                        comparer.Equals(parts[parts.Length - 1 - n], other[other.Length - 1 - n])) n++;
+                    if (n > 0 && n < parts.Length) show.Add(parts.Length - 1 - n);
+                }
+                string leaf = fitLeaf(parts[parts.Length - 1]);
+                if (parts.Length == 1) { result[entry.Key] = leaf; continue; }
+                if (show.Count == 0) show.Add(parts.Length - 2);
+                string branch = "";
+                int previous = -1;
+                foreach (int index in show)
+                {
+                    if (previous >= 0) branch += Separator(previous, index);
+                    branch += parts[index];
+                    previous = index;
+                }
+                result[entry.Key] = fitBranch(branch) + Separator(previous, parts.Length - 1) + leaf;
+            }
+            return result;
+        }
+
+        static string Separator(int left, int right)
+        {
+            return left + 1 == right ? "  ›  " : "  ›  …  ›  ";
         }
 
         public static string Resolve(string input, string current)

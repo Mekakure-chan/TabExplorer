@@ -1067,9 +1067,9 @@ namespace TabExplorer
             Remember();
             Tab.RecordHistory(history);
         }
-        void OpenLocation(FolderVisit visit)
+        void OpenLocation(FolderVisit visit, bool newTab = false)
         {
-            if (Tab.Pinned)
+            if (Tab.Pinned || newTab)
             {
                 AddTab(visit.Path, true, visit);
                 return;
@@ -1079,12 +1079,12 @@ namespace TabExplorer
             visit.Restore(Tab);
             Switched();
         }
-        public void History(bool forward, int steps = 1)
+        public void History(bool forward, int steps = 1, bool newTab = false)
         {
             var from = forward ? Tab.Forward : Tab.Back;
             var to = forward ? Tab.Back : Tab.Forward;
             if (steps < 1 || steps > from.Count) return;
-            if (Tab.Pinned)
+            if (Tab.Pinned || newTab)
             {
                 var target = from[from.Count - steps];
                 AddTab(target.Path, true, target);
@@ -1109,9 +1109,9 @@ namespace TabExplorer
                 OpenAncestor(parent, child);
             }
         }
-        internal void OpenAncestor(string parent, string child)
+        internal void OpenAncestor(string parent, string child, bool newTab = false)
         {
-            OpenLocation(new FolderVisit(parent) { Anchor = child, FocusedPath = child, Selected = new[]{child} });
+            OpenLocation(new FolderVisit(parent) { Anchor = child, FocusedPath = child, Selected = new[]{child} }, newTab);
         }
         void SetListView(bool pictures)
         {

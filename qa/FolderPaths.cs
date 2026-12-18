@@ -213,6 +213,16 @@ namespace TabExplorer
         static void CheckTrail()
         {
             // Only record navigation requests. No file or network access for these synthetic paths.
+            string a = @"C:\東京\A&B\保存用\第012回", b = @"C:\大阪\A&B\保存用\第012回";
+            var labels = FolderAddress.HistoryLabels(new[]{ a, b, a.ToLowerInvariant(),
+                @"D:\", @"\\host\share\画像", @"C:\資料\画像", @"C:\A\B" }, x => x, x => x);
+            Assert(labels.Count == 6 && labels[a] == "東京  ›  …  ›  第012回" &&
+                labels[b] == "大阪  ›  …  ›  第012回", "history labels distinguish distant branches and ignore repeat visits");
+            Assert(labels[@"D:\"] == @"D:\" && labels[@"\\host\share\画像"] == @"\\host\share  ›  画像" &&
+                labels[@"C:\A\B"] == "A  ›  B", "history labels preserve roots and adjacent parents");
+            labels = FolderAddress.HistoryLabels(new[]{ @"C:\A\data", @"C:\B\data", @"D:\A\data", @"D:\B\data" },
+                x => x, x => x);
+            Assert(labels.Values.Distinct().Count() == 4, "history labels distinguish repeated branches across drives");
             var links = new Dictionary<string, string>();
             int edits = 0;
             using (var trail = new FolderTrail((parent, child) => links[parent] = child, () => edits++))
@@ -233,6 +243,10 @@ namespace TabExplorer
                         up.Invoke(trail, args);
                     }
                 };
+                string longName = new string('あ', 30) + "_第013回";
+                string fitted = Entry.FitName(longName, trail.Font, trail.LogicalToDeviceUnits(132), true);
+                Assert(fitted.StartsWith("あ") && fitted.EndsWith("第013回") && fitted.Contains("…"),
+                    "narrow breadcrumb preserves folder number");
                 scan(@"C:\A&B\納品\画像", 700);
                 Assert(edits > 0 && links.Count == 3 && links[@"C:\"] == @"C:\A&B" &&
                     links[@"C:\A&B"] == @"C:\A&B\納品" && links[@"C:\A&B\納品"] == @"C:\A&B\納品\画像",
