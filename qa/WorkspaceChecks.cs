@@ -11,6 +11,52 @@ namespace TabExplorer
 {
     static partial class Check
     {
+        static void CheckSetPicker(MainWindow w)
+        {
+            var variants = Enumerable.Range(1, 24).Select(n => {
+                var set = TabSet.Capture(w.Model, "確認 & 資料 " + n.ToString("000"));
+                set.Layout = 1 + (n - 1) % 6;
+                set.Active = PaneLayout.VisibleCount(set.Layout) - 1;
+                return set;
+            }).ToList();
+            var original = w.Active.Tab;
+            using (var picker = new SetPicker(w.Font, w.Emphasis, variants, null, w.Dirty))
+            {
+                picker.Show(w);
+                var input = picker.Controls.OfType<SearchField>().Single();
+                var list = picker.Controls.OfType<ListBox>().Single();
+                var buttons = picker.Controls.OfType<Button>().ToArray();
+                var open = buttons.Single(b => b.Text == "切り替える");
+                var remove = buttons.Single(b => b.Text == "削除…");
+                Assert(list.Items.Count == 24 && open.Enabled && !buttons.Single(b => b.Text == "切り替え前に戻す").Enabled,
+                    "set picker populated without a previous layout");
+                picker.Size = picker.MinimumSize;
+                Assert(buttons.All(b => picker.ClientRectangle.Contains(b.Bounds) &&
+                    buttons.All(other => other == b || !other.Bounds.IntersectsWith(b.Bounds))),
+                    "set picker buttons fit minimum window");
+                for (int i = 0; i < 6; ++i)
+                {
+                    list.SelectedIndex = i;
+                    var item = variants[i];
+                    Assert(picker.Controls.OfType<Label>().Any(l => l.Text.StartsWith(SetPicker.Summary(item))) &&
+                        picker.Controls.OfType<Label>().Any(l => l.Text == item.Panes[item.Active].Current.Path),
+                        "preview matches saved layout and active path " + item.Layout);
+                }
+                input.Text = "資料　023";
+                Assert(list.Items.Count == 1 && list.SelectedItem == variants[22] &&
+                    picker.Controls.OfType<Label>().Any(l => l.Text.Contains("非表示 16 タブ")),
+                    "set filter finds matching layout and hidden tabs");
+                input.Text = "missing";
+                Assert(list.Items.Count == 0 && !open.Enabled && !remove.Enabled && picker.Choice == null,
+                    "empty result disables switching and deleting");
+                input.Text = "&";
+                Assert(list.Items.Count == 24 && w.Active.Tab == original && w.Model.PreviousSet == null,
+                    "preview leaves workspace unchanged and matches literal ampersand");
+                picker.Close();
+            }
+            w.Active.FocusFiles();
+        }
+
         static async Task CheckWorkspaces()
         {
             var dir = Directory.CreateDirectory(Path.Combine(root,"workspace")).FullName;
@@ -64,6 +110,7 @@ namespace TabExplorer
                         "favorite shortcuts bounded, same leaf names show distinct parent folders");
                 });
                 w.Model.Favorites.RemoveRange(1,30);
+                CheckSetPicker(w);
                 w.StoreSet("64枠");
                 var set = w.Model.TabSets.Single();
                 Assert(w.DuplicateGroups().Count == 4 && !w.CanRemoveTabs(new HashSet<FolderTab>{tabs[0]}),"group same paths and protect pinned tabs");

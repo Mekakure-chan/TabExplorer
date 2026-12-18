@@ -1897,7 +1897,7 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     if (key == (Keys.Control | Keys.Shift | Keys.B)) { BrowseFavorites(); return true; }
     if (key == (Keys.Control | Keys.D)) { ToggleFavorite(); return true; }
     if (key == (Keys.Control | Keys.Shift | Keys.S)) { SaveSetDialog(); return true; }
-    if (key == (Keys.Control | Keys.Shift | Keys.O)) { openSets(); return true; }
+    if (key == (Keys.Control | Keys.Shift | Keys.O)) { BrowseSets(); return true; }
     if (key == (Keys.Control | Keys.Shift | Keys.D)) { ShowDuplicates(); return true; }
     if (key == (Keys.Control | Keys.Shift | Keys.H)) { ShowMoveHistory(this); return true; }
     if (key == Keys.F11)

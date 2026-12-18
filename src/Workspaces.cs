@@ -184,7 +184,8 @@ namespace TabExplorer
                 StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, BackColor = ExplorerColors.Surface,
                 AutoScaleDimensions = new SizeF(96,96), AutoScaleMode = AutoScaleMode.Dpi })
             {
-                var label = new Label { Text = "セット名　（全 " + Panes.Sum(p => p.State.Tabs.Count) + " タブと分割位置を保存）", AutoSize = true, Left = 17, Top = 17 };
+                string layout = SetPicker.Summary(Model.Layout, Panes.Sum(p => p.State.Tabs.Count));
+                var label = new Label { Text = "セット名　（保存する配置　" + layout + "）", AutoSize = true, Left = 17, Top = 17 };
                 var input = new TextBox { AccessibleName = "セット名", MaxLength = 48, Width = 384, Left = 20, Top = 46 };
                 var saveSet = new Button { Text = "保存", Left = 208, Top = 120, Width = 92, Height = 32, Enabled = false };
                 var cancel = new Button { Text = "キャンセル", Left = 308, Top = 120, Width = 96, Height = 32, DialogResult = DialogResult.Cancel };
@@ -196,13 +197,15 @@ namespace TabExplorer
                     saveSet.Enabled=entered().Length>0;
                     saveSet.Text=found==null?"保存":"上書き…";
                     hint.ForeColor=found==null?ExplorerColors.SecondaryInk:ExplorerColors.ErrorInk;
-                    hint.Text=found!=null?"同名のセットがあります（"+found.Panes.Sum(p=>p.Tabs.Count)+" タブ）。上書き前に確認します。":
+                    hint.Text=found!=null?"同名の登録あり　"+SetPicker.Summary(found):
                         saveSet.Enabled?"新しいタブセットとして保存します。":"あとで見分けやすい名前を入力してください。";
                 };
                 input.TextChanged+=(s,e)=>refresh();
                 refresh();
                 saveSet.Click+=(s,e)=>{
-                    if(existing()!=null && MessageBox.Show(dialog,"同じ名前のタブセット「"+entered()+"」を上書きしますか？",
+                    var found = existing();
+                    if(found!=null && MessageBox.Show(dialog,"同じ名前のタブセット「"+entered()+"」を上書きしますか？" +
+                        "\n\n登録済み　" + SetPicker.Summary(found) + "\n保存後　　" + layout,
                         "タブセット",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
                     {
                         input.Focus();
@@ -221,33 +224,21 @@ namespace TabExplorer
                 SetResult("タブセットに登録　" + name, "タブセットに登録　" + name);
             }
         }
-        bool ConfirmSet(string question)
-        {
-            return MessageBox.Show(this, question, "タブセット", MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-        }
         void FillSets(ToolStripMenuItem menu)
         {
             var items = menu.DropDownItems;
             while (items.Count > 0) items[items.Count - 1].Dispose();
+            AddCommand(menu, "セット一覧・管理…", BrowseSets, "Ctrl+Shift+O");
             AddCommand(menu, "現在の配置を保存…", SaveSetDialog, "Ctrl+Shift+S");
             AddCommand(menu, "切り替え前の配置に戻す", () => ApplySet(Model.PreviousSet)).Enabled = Model.PreviousSet != null;
             if (Model.TabSets.Count == 0) return;
             items.Add(new ToolStripSeparator());
-            var remove = new ToolStripMenuItem("セットを削除");
-            foreach (var set in Model.TabSets)
+            foreach (var set in Model.TabSets.Take(5))
             {
-                string label = MenuText(set.Name);
-                AddCommand(menu, label, () => ApplySet(set), set.Panes.Sum(p => p.Tabs.Count) + " タブ").ToolTipText =
-                    "全枠を切り替えます。元のタブ配置は「切り替え前の配置に戻す」で復元できます。";
-                AddCommand(remove, label, () => {
-                    if (!ConfirmSet("保存したセット「" + set.Name + "」を削除しますか？\n開いているタブやファイルは残ります。")) return;
-                    Model.TabSets.Remove(set);
-                    Dirty();
-                });
+                string label = MenuText(Entry.FitName(set.Name, Font, LogicalToDeviceUnits(270)));
+                AddCommand(menu, label, () => ApplySet(set), SetPicker.Summary(set)).ToolTipText =
+                    set.Name + "\n全枠を切り替えます。開始位置　" + set.Panes[set.Active].Current.Title;
             }
-            items.Add(new ToolStripSeparator());
-            items.Add(remove);
         }
 
         internal void UpdateSavedPaths(PathRename rename)
@@ -552,18 +543,9 @@ namespace TabExplorer
             foreach (string path in Model.Favorites) add("★  " + FolderAddress.Suffixes(path).First(), path, null);
             if (items.Count == 0) items.Add(new ToolStripMenuItem("別の枠を開くか、お気に入りを登録してください") { Enabled = false });
         }
-        Action openSets;
         void AddOrganizers(ToolStripDropDownButton menu)
         {
-            var sets = new ToolStripMenuItem("タブセット") { ShortcutKeyDisplayString = "Ctrl+Shift+O" };
-            openSets = () => {
-                menu.ShowDropDown();
-                sets.Select();
-                sets.ShowDropDown();
-                var items = sets.DropDownItems.OfType<ToolStripMenuItem>();
-                var choice = items.Skip(2).FirstOrDefault() ?? items.FirstOrDefault();
-                if (choice != null) choice.Select();
-            };
+            var sets = new ToolStripMenuItem("タブセット");
             var move = new ToolStripMenuItem("別の枠・お気に入りへ移動");
             menu.DropDownItems.Add(move);
             AddPaneCopyMenu(menu);
