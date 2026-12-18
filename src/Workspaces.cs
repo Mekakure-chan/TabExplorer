@@ -109,29 +109,12 @@ namespace TabExplorer
             if (Model.Favorites.Count == 0) return;
             var show = AddCommand(drives, "お気に入り一覧・検索…（" + Model.Favorites.Count + "件）", BrowseFavorites, "Ctrl+Shift+B");
             show.Tag = this;
-            show.ToolTipText = "全件から検索、先頭への移動、登録の解除";
-            // Keep this menu bounded even when hundreds of paths are registered.
-            var front = Model.Favorites.Take(5).ToArray();
-            foreach (var path in front)
+            show.ToolTipText = "全件から検索、表示順の変更、登録の解除";
+            foreach (var entry in FavoriteEntry.Describe(Model.Favorites.Take(5)))
             {
-                string leaf = new FolderTab(path).FolderName;
-                string parent = Path.GetDirectoryName(FolderAddress.TrimEndSeparators(path));
-                string where = "";
-                if (!String.IsNullOrEmpty(parent))
-                {
-                    var others = front.Where(p => p != path && String.Equals(new FolderTab(p).FolderName, leaf,
-                        StringComparison.OrdinalIgnoreCase)).Select(p => Path.GetDirectoryName(FolderAddress.TrimEndSeparators(p)))
-                        .Where(p => !String.IsNullOrEmpty(p)).SelectMany(p => FolderAddress.Suffixes(p));
-                    var used = new HashSet<string>(others, StringComparer.OrdinalIgnoreCase);
-                    where = FolderAddress.Suffixes(parent).FirstOrDefault(s => !used.Contains(s)) ?? parent;
-                    if (where.Length > 26)
-                    {
-                        int at = where.Length - 25;
-                        if (Char.IsLowSurrogate(where[at])) at++;
-                        where = "…" + where.Substring(at);
-                    }
-                }
-                var go = AddCommand(drives, "★  " + MenuText(Pane.ShortLabel(leaf, 24)), () => {
+                string path = entry.Location;
+                string where = Entry.FitName(entry.Branch, Font, LogicalToDeviceUnits(245));
+                var go = AddCommand(drives, "★  " + MenuText(Entry.FitName(entry.Name, Font, LogicalToDeviceUnits(208))), () => {
                     FlushFilter();
                     pane.Navigate(path);
                     pane.FocusFiles();

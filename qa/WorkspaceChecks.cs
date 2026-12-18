@@ -11,6 +11,56 @@ namespace TabExplorer
 {
     static partial class Check
     {
+        static void CheckFavoritePicker(MainWindow w)
+        {
+            var places = Enumerable.Range(1, 12).SelectMany(n => new[]{ "東京", "大阪", "福岡" }
+                .Select(city => Path.Combine(@"C:\制作", city, "冬季", n.ToString("000"), "完成データ", "入稿用"))).ToList();
+            var entries = FavoriteEntry.Describe(places);
+            Assert(entries.Select(p => p.Branch).Distinct().Count() == 36 && entries[16].Branch.Contains("大阪") &&
+                entries[16].Branch.Contains("006") && !entries[16].Branch.Contains("完成データ"),
+                "favorite rows show distinguishing ancestors across repeated names");
+            var roots = FavoriteEntry.Describe(new[]{ @"C:\", @"\\server\share", @"C:\test", @"D:\test" });
+            Assert(roots[0].Name == @"C:\" && roots[1].Name == @"\\server\share" &&
+                roots[2].Branch == @"C:\" && roots[3].Branch == @"D:\", "favorite labels retain drive and share roots");
+            int changes = 0;
+            using (var picker = new FavoritePicker(w.Font, w.Emphasis, places, () => changes++))
+            {
+                picker.Show(w);
+                var input = picker.Controls.OfType<SearchField>().Single();
+                var list = picker.Controls.OfType<ListBox>().Single();
+                var path = picker.Controls.OfType<TextBox>().Single(t => t.ReadOnly);
+                var buttons = picker.Controls.OfType<Button>().ToArray();
+                var first = buttons.Single(b => b.Text == "先頭に表示");
+                var up = buttons.Single(b => b.Text == "↑ 上へ");
+                var down = buttons.Single(b => b.Text == "↓ 下へ");
+                input.Text = "大阪　入稿用";
+                list.SelectedIndex = 5;
+                picker.Size = picker.MinimumSize;
+                Assert(list.ClientRectangle.Contains(list.GetItemRectangle(5)), "favorite selection remains visible on resize");
+                Assert(!list.HorizontalScrollbar && list.ClientSize.Height >= list.ItemHeight &&
+                    list.Bottom <= path.Top && buttons.All(b => picker.ClientRectangle.Contains(b.Bounds) &&
+                    b.Top >= path.Bottom && buttons.All(other => other == b || !other.Bounds.IntersectsWith(b.Bounds))),
+                    "favorite controls fit minimum window without horizontal scrolling");
+                string expected = places[16];
+                Assert(list.Items.Count == 12 && path.Text == expected && first.Enabled && !up.Enabled && !down.Enabled,
+                    "filtered favorites retain full path and disable ambiguous moves");
+                first.PerformClick();
+                Assert(picker.Visible && places[0] == expected && path.Text == expected && input.Text == "大阪　入稿用" &&
+                    !first.Enabled && changes == 1, "favorite promotion retains selection and query");
+                input.Clear();
+                down.PerformClick();
+                Assert(list.SelectedIndex == 1 && path.Text == expected && places[1] == expected && changes == 2,
+                    "favorite moves keep the same registration selected");
+                list.SelectedIndex = list.Items.Count - 1;
+                Assert(!down.Enabled && up.Enabled, "favorite last row cannot move beyond end");
+                input.Text = "missing";
+                Assert(list.Items.Count == 0 && path.Text == "" && buttons.All(b => !b.Enabled || b.Text == "閉じる"),
+                    "empty favorite search disables all actions except close");
+                picker.Close();
+            }
+            w.Active.FocusFiles();
+        }
+
         static void CheckSetPicker(MainWindow w)
         {
             var variants = Enumerable.Range(1, 24).Select(n => {
@@ -110,6 +160,7 @@ namespace TabExplorer
                         "favorite shortcuts bounded, same leaf names show distinct parent folders");
                 });
                 w.Model.Favorites.RemoveRange(1,30);
+                CheckFavoritePicker(w);
                 CheckSetPicker(w);
                 w.StoreSet("64枠");
                 var set = w.Model.TabSets.Single();
