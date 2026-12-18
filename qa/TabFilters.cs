@@ -54,6 +54,21 @@ namespace TabExplorer
                 Assert(first.Filter == "*.txt" && button(first).FilterWidth > 0 && second.Filter == "" &&
                        button(second).FilterWidth == 0 && editor.Text == "" && pane.List.VirtualListSize == 3,
                        "clearing the second filter leaves the first untouched");
+                editor.Text = "*.zip";
+                await Until(() => pane.List.VirtualListSize == 1, 5000, "restore zip filter");
+                var caption = button(first);
+                PostMessage(caption.Handle, 0x204, (IntPtr)2, (IntPtr)0x50005);
+                PostMessage(caption.Handle, 0x205, IntPtr.Zero, (IntPtr)0x50005);
+                await Until(() => VisiblePopup(w) != null, 3000, "filtered tab menu");
+                var menu = VisiblePopup(w);
+                var organize = menu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "タブの整理");
+                organize.ShowDropDown();
+                organize.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "絞り込みを解除").PerformClick();
+                if (!menu.IsDisposed) menu.Close();
+                await Until(() => menu.IsDisposed, 3000, "filtered tab menu disposed");
+                Assert(first.Filter == "" && button(first).FilterWidth == 0 && pane.Tab == second &&
+                       second.Filter == "*.zip" && editor.Text == "*.zip" && pane.List.VirtualListSize == 1,
+                       "context reset on a background tab leaves the active filter and list untouched");
             }
             finally
             {

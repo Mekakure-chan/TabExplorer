@@ -217,7 +217,6 @@ namespace TabExplorer
                         b.CompactFilter = compactFilters;
                         int w = Math.Min(widths[i], limit);
                         if (b.Width != w) b.Width = w;
-                        b.PlaceFilterReset();
                         used += w + b.Margin.Horizontal;
                         int next = i + 1 < buttons.Length ? Math.Min(widths[i+1], limit)
                             + buttons[i+1].Margin.Horizontal : (fixedTools ? 0 : addTab.Width);

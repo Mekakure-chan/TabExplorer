@@ -335,12 +335,13 @@ namespace TabExplorer
         }
 
 
-        internal Rectangle CloseBox
+        internal Rectangle CloseBox { get { return Operating ? CloseSlot : Rectangle.Empty; } }
+        Rectangle CloseSlot
         {
             get
             {
                 var tab = Tag as FolderTab;
-                if (!Operating || tab == null || tab.Pinned || BackColor == ExplorerColors.Drop)
+                if (tab == null || tab.Pinned || BackColor == ExplorerColors.Drop)
                     return Rectangle.Empty;
                 int side = LogicalToDeviceUnits(18);
                 int left = Width - side - LogicalToDeviceUnits(2);
@@ -349,9 +350,27 @@ namespace TabExplorer
             }
         }
 
+        int? selectionDown;
+        Point selectionPoint;
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Left && CloseBox.Contains(e.Location))
+            // The second half of a double-click must not hit a newly revealed ×.
+            bool repeat = false;
+            if (e.Button == MouseButtons.Left)
+            {
+                int now = Environment.TickCount;
+                if (Operating && selectionDown.HasValue && CloseBox.Contains(e.Location))
+                {
+                    var tolerance = SystemInformation.DoubleClickSize;
+                    repeat = unchecked((uint)(now - selectionDown.Value)) <= SystemInformation.DoubleClickTime &&
+                        Math.Abs(e.X - selectionPoint.X) <= tolerance.Width / 2 &&
+                        Math.Abs(e.Y - selectionPoint.Y) <= tolerance.Height / 2;
+                }
+                selectionDown = !Operating || repeat ? (int?)now : null;
+                selectionPoint = e.Location;
+            }
+            if (e.Button == MouseButtons.Left && !repeat && CloseBox.Contains(e.Location))
             {
                 pressingClose = true;
                 Capture = true;
@@ -415,7 +434,8 @@ namespace TabExplorer
                         d + halo * 2, d + halo * 2);
             }
             DrawFilter(g);
-            var text = Rectangle.FromLTRB(Padding.Left, 0, Width - FilterWidth - Padding.Right, Height);
+            int end = FilterWidth > 0 ? FilterRight - FilterWidth : Width - Padding.Right;
+            var text = Rectangle.FromLTRB(Padding.Left, 0, end, Height);
             var close = CloseBox;
             if (!close.IsEmpty)
             {

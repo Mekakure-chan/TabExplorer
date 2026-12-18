@@ -263,13 +263,18 @@ namespace TabExplorer
             Assert(!pane.PreviewSelection(), "empty result cannot preview previous selection");
             window.Panes[0].FocusFiles();
             var chip = pane.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<FolderButton>()
-                .Single(b => b.Tag == pane.Tab).Controls.OfType<Button>()
-                .Single(b => b.AccessibleName == "絞り込み解除");
-            Assert(chip.Visible && chip.AccessibleDescription == "no-such-image" && !pane.Status.Visible,
-                   "inactive filtered pane shows its filter beside the tab without a footer");
+                .Single(b => b.Tag == pane.Tab);
+            Assert(chip.Visible && !chip.HasChildren && chip.FilterText == "no-such-image" &&
+                   chip.AccessibleDescription.Contains("no-such-image") && !pane.Status.Visible,
+                   "inactive filtered pane shows a passive filter beside the tab without a footer");
+            int badgeEdge = chip.FilterRight;
             chip.PerformClick();
+            Assert(pane.List.Focused && pane.List.VirtualListSize == 0 && filter.Text == "no-such-image" &&
+                   pane.Tab.Filter == filter.Text && chip.FilterRight == badgeEdge,
+                   "selecting a filtered tab in another pane keeps the query and badge position");
+            await new KeyBarrier().Press(pane.List, Keys.Escape);
             Assert(pane.List.Focused && pane.List.VirtualListSize == 11 && filter.Text == "",
-                   "clear empty filtered pane directly while another pane is active");
+                   "explicit Escape restores the empty filtered pane after switching");
             submit("photo");
             await Until(() => pane.List.Focused && pane.List.VirtualListSize == 10, 5000, "restore photo list");
             pane.List.SelectedIndices.Clear();

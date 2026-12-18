@@ -553,7 +553,6 @@ namespace TabExplorer
             tab.Current = selected;
             b.Font = selected ? host.Emphasis : Font;
             tab.Operating = selected && activePane;
-            tab.PlaceFilterReset();
             b.BackColor = t == dropTarget ? ExplorerColors.Drop : selected ? (activePane ? ExplorerColors.Accent : ExplorerColors.Surface) : TabPalette.Fill(t.TabColor, strip.BackColor);
             b.ForeColor = t == dropTarget ? ExplorerColors.OnDrop : selected && activePane ? ExplorerColors.OnAccent : ExplorerColors.Ink;
             b.FlatAppearance.MouseOverBackColor = selected || t == dropTarget ? b.BackColor : ExplorerColors.Selected;
@@ -616,7 +615,6 @@ namespace TabExplorer
             folder.PreferredTabWidth = folder.PreferredFilterWidth + Math.Max(LogicalToDeviceUnits(60), Math.Min(LogicalToDeviceUnits(168),
                 Math.Max(TextRenderer.MeasureText(button.Text, Font).Width, TextRenderer.MeasureText(button.Text, host.Emphasis).Width) + LogicalToDeviceUnits(21) + extra));
             button.Width = folder.PreferredTabWidth;
-            folder.PlaceFilterReset();
             folder.Invalidate();
             button.AccessibleName = tab.Path;
             paths.SetToolTip(button, (String.IsNullOrEmpty(button.AccessibleDescription) ? "" : button.AccessibleDescription + "\n") + tab.Path);
@@ -827,7 +825,6 @@ namespace TabExplorer
                 AllowDrop = true
             };
             b.CloseTab = () => CloseTab(t);
-            b.ClearFilter = () => { if (t == Tab) host.ClearPaneFilter(this); };
             b.Tag = t;
             b.UseMnemonic = false;
             b.Click += (s, e) => SelectTab(t);
@@ -869,6 +866,19 @@ namespace TabExplorer
             organize.DropDownItems.Add(new ToolStripMenuItem("色と別名…", null, (s, e) => EditTab(t))
                 { ShortcutKeyDisplayString = t == Tab ? "Shift+F2" : "" });
             organize.DropDownItems.Add("パスをコピー", null, (s, e) => host.CopyText(t.Path));
+            if (!String.IsNullOrEmpty(t.Filter))
+            {
+                organize.DropDownItems.Add("絞り込みを解除", null, (s, e) => {
+                    if (!State.Tabs.Contains(t)) return;
+                    if (t == Tab) host.ClearPaneFilter(this);
+                    else
+                    {
+                        t.Filter = "";
+                        RenderTabs();
+                        host.Dirty();
+                    }
+                });
+            }
             if (State.Tabs.Count > 1)
             {
                 organize.DropDownItems.Add(new ToolStripSeparator());

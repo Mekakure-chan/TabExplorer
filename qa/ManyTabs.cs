@@ -176,17 +176,17 @@ namespace TabExplorer
                 current.Filter = "長い絞り込み条件のテスト";
                 pane.RenderTabs();
                 var compact = (FolderButton)selected();
-                var resetButton = compact.Controls.OfType<Button>().Single();
+                Assert(!compact.HasChildren, "filtered tab has no independent reset target");
                 w.Model.Across = .85;
                 w.Size = w.MinimumSize;
                 w.LayoutMode(4);
                 await Task.Delay(150);
-                Console.WriteLine("Compact strip {0} tab {1} horizontal {2} filter {3}/{4} close {5} reset {6} pane {7}",
+                Console.WriteLine("Compact strip {0} tab {1} horizontal {2} filter {3}/{4} close {5} children {6} pane {7}",
                     strip.ClientRectangle, compact.Bounds, strip.HorizontalScroll.Visible, compact.FilterWidth,
-                    compact.PreferredFilterWidth, compact.CloseBox, resetButton.Visible, pane.Bounds);
+                    compact.PreferredFilterWidth, compact.CloseBox, compact.HasChildren, pane.Bounds);
                 Assert(!strip.HorizontalScroll.Visible && strip.ClientRectangle.Contains(compact.Bounds) &&
                     compact.FilterWidth > 0 && compact.FilterWidth < compact.PreferredFilterWidth &&
-                    compact.CloseBox.IsEmpty && !resetButton.Visible,
+                    compact.CloseBox.IsEmpty && !compact.HasChildren,
                     "minimum pane keeps title and funnel visible without a close target over the colour dot");
                 var neighbour = pane.State.Tabs[30];
                 string original = neighbour.Path;
@@ -208,16 +208,18 @@ namespace TabExplorer
                     if (strip.HorizontalScroll.Visible || !strip.ClientRectangle.Contains(compact.Bounds) ||
                         (!closeBox.IsEmpty && (closeBox.Left - compact.FilterWidth < compact.Padding.Left + compact.LogicalToDeviceUnits(34) ||
                         closeBox.Right > compact.Width)) ||
-                        (resetButton.Visible && (resetButton.Left < compact.FilterRight - compact.FilterWidth || resetButton.Right > compact.FilterRight ||
-                        resetButton.Bounds.IntersectsWith(closeBox) || resetButton.Text != "解除" ||
-                        !compact.ClientRectangle.Contains(resetButton.Bounds))))
+                        compact.HasChildren || compact.FilterRight > compact.Width ||
+                        compact.FilterRight - compact.FilterWidth < compact.Padding.Left)
                         throw new Exception("overlap or clipping at split " + ratio + " tab " + compact.Bounds + " strip " + strip.ClientRectangle);
                 }
-                Assert(compact.FilterWidth == compact.PreferredFilterWidth && resetButton.Visible &&
+                Assert(compact.FilterWidth == compact.PreferredFilterWidth && !compact.HasChildren &&
                     !compact.CloseBox.IsEmpty && current.Filter == compact.FilterText,
-                    "widening the pane restores the full badge and separate reset and close buttons");
-                resetButton.PerformClick();
-                Assert(pane.Tab == current && current.Filter == "" && !resetButton.Visible,
+                    "widening the pane restores the full badge and separate close target");
+                compact.PerformClick();
+                Assert(pane.Tab == current && current.Filter == "長い絞り込み条件のテスト",
+                    "selecting a resized filtered tab retains its query");
+                w.ClearPaneFilter(pane);
+                Assert(pane.Tab == current && current.Filter == "" && compact.FilterWidth == 0 && !compact.HasChildren,
                     "reset after resizing clears the filter without closing the tab");
                 current.TabColor = 0;
                 pane.RenderTabs();
