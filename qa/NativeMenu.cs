@@ -50,10 +50,10 @@ namespace TabExplorer
             }, IntPtr.Zero);
             return list;
         }
-        static async Task Popup(string app, string[] paths, bool properties = false)
+        static async Task Popup(string app, string[] paths, bool properties = false, bool archive = false)
         {
             using (var proc = Process.Start(new ProcessStartInfo(
-                       app, "--shell 100 100" + (properties ? " properties" : "")) { UseShellExecute = false, RedirectStandardInput = true,
+                       app, "--shell 100 100" + (properties ? " properties" : archive ? " archive" : "")) { UseShellExecute = false, RedirectStandardInput = true,
                                                  RedirectStandardError = true, CreateNoWindow = true }))
             {
                 try
@@ -93,6 +93,7 @@ namespace TabExplorer
                             (paths.Length > 1 ? "multiple" : Directory.Exists(paths[0]) ? "folder" : "file"));
                         return;
                     }
+                    bool foundApp = false, foundExtract = false;
                     int count = 0;
                     while (clock.ElapsedMilliseconds < 12000 && !proc.HasExited)
                     {
@@ -100,6 +101,19 @@ namespace TabExplorer
                         {
                             var menu = SendMessage(w, 0x1e1, IntPtr.Zero, IntPtr.Zero);
                             count = Math.Max(count, GetMenuItemCount(menu));
+                            if (archive)
+                            {
+                                for (int i = 0; i < GetMenuItemCount(menu); i++)
+                                {
+                                    var label = new StringBuilder(512);
+                                    GetMenuString(menu, i, label, label.Capacity, 0x400);
+                                    if (label.ToString() == "TabExplorer の操作…") foundApp = true;
+                                    string caption = label.ToString().Replace("&", "");
+                                    if (caption.StartsWith("すべて展開", StringComparison.Ordinal) ||
+                                        caption.StartsWith("Extract All", StringComparison.OrdinalIgnoreCase))
+                                        foundExtract = true;
+                                }
+                            }
                             if (count > 0)
                                 PostMessage(w, 0x100, (IntPtr)27, IntPtr.Zero);
                         }
@@ -108,6 +122,22 @@ namespace TabExplorer
                     if (!proc.HasExited || proc.ExitCode != 1 || count == 0)
                         throw new Exception("Shell popup did not open and cancel cleanly: items=" + count +
                             ", exit=" + (proc.HasExited ? proc.ExitCode + ", stderr=" + proc.StandardError.ReadToEnd() : "running"));
+                    if (archive && (!foundApp || count < 3))
+                        throw new Exception("Missing Windows or app commands on ZIP");
+                    if (archive)
+                    {
+                        Console.WriteLine("PASS ZIP shell popup includes TabExplorer actions");
+                        string language = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+                        string handler = Microsoft.Win32.Registry.GetValue(
+                            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.zip\UserChoice",
+                            "ProgId", null) as string ?? Microsoft.Win32.Registry.GetValue(
+                            @"HKEY_CLASSES_ROOT\.zip", "", null) as string;
+                        if (!foundExtract && (language == "ja" || language == "en") &&
+                            String.Equals(handler, "CompressedFolder", StringComparison.OrdinalIgnoreCase))
+                            throw new Exception("Extract All missing on a Windows-associated ZIP");
+                        Console.WriteLine(foundExtract ? "PASS ZIP Extract All visible in release menu" :
+                            "SKIP verify localized or third-party extraction commands manually");
+                    }
                     Console.WriteLine("PASS release shell popup items=" + count + " objects=" + paths.Length);
                 }
                 finally
@@ -163,6 +193,13 @@ namespace TabExplorer
             await Popup(app, new[] { dir }, true);
             await Popup(app, new[] { b }, true);
             await Popup(app, new[] { a, b }, true);
+            // Exercise ZIP integration even on clean Windows installations without WinRAR.
+            string zip = Path.Combine(dir, "展開 & 確認.ZIP");
+            var emptyZip = new byte[22]; // ZIP end-of-central-directory record
+            emptyZip[0] = 0x50; emptyZip[1] = 0x4b; emptyZip[2] = 5; emptyZip[3] = 6;
+            File.WriteAllBytes(zip, emptyZip);
+            try { await Popup(app, new[] { zip }, archive: true); }
+            finally { File.Delete(zip); }
             string unrar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                                         "WinRAR", "UnRAR.exe");
             if (!File.Exists(unrar))

@@ -72,6 +72,11 @@ namespace TabExplorer
     }
     sealed class ShellMenu : Form
     {
+        internal const int AppMenu = 6, AppDelete = 7;
+        // QueryContextMenu owns 1..0x7fff. Keep our entry outside that range.
+        const uint AppCommand = 0x8000;
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool AppendMenu(IntPtr menu, uint flags, UIntPtr id, string label);
         IContextMenu2 menu2;
         IContextMenu3 menu3;
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
@@ -109,6 +114,41 @@ namespace TabExplorer
         static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
         [DllImport("kernel32.dll")]
         static extern uint GetCurrentProcessId();
+
+        // The ZIP wizard can be created asynchronously in this helper. Keep its
+        // STA pumping until all dialogs, including progress windows, have closed.
+        delegate bool WindowVisitor(IntPtr window, IntPtr data);
+        [DllImport("user32.dll")]
+        static extern bool EnumWindows(WindowVisitor visit, IntPtr data);
+        [DllImport("user32.dll")]
+        static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+
+        void WaitForArchiveWindows()
+        {
+            uint pid = GetCurrentProcessId();
+            var idle = System.Diagnostics.Stopwatch.StartNew();
+            using (var loop = new ApplicationContext())
+            using (var timer = new Timer { Interval = 150 })
+            {
+                timer.Tick += (s, e) => {
+                    EnumWindows(delegate(IntPtr window, IntPtr unused) {
+                        uint owner;
+                        GetWindowThreadProcessId(window, out owner);
+                        if (owner == pid && window != Handle && IsWindowVisible(window))
+                        {
+                            idle.Restart();
+                            return false;
+                        }
+                        return true;
+                    }, IntPtr.Zero);
+                    if (idle.ElapsedMilliseconds >= 2000) loop.ExitThread();
+                };
+                timer.Start();
+                Application.Run(loop);
+            }
+        }
 
         // InvokeCommand can return before the shell creates the property sheet.
         // Watch only this one-shot helper's top-level dialog, never an Explorer
@@ -193,7 +233,8 @@ namespace TabExplorer
                     w.Show();
                     SetForegroundWindow(w.Handle);
                     return w.Choose(files, args.Length > 3 && args[3] == "shift",
-                                    properties: args.Length > 3 && args[3] == "properties");
+                                    properties: args.Length > 3 && args[3] == "properties",
+                                    archive: args.Length > 3 && args[3] == "archive");
                 }
             }
             catch (Exception e)
@@ -202,7 +243,7 @@ namespace TabExplorer
                 return 9;
             }
         }
-        internal int Choose(List<string> files, bool extended, Func<IntPtr, uint> select = null, bool properties = false)
+        internal int Choose(List<string> files, bool extended, Func<IntPtr, uint> select = null, bool properties = false, bool archive = false)
         {
             var allocations = new List<IntPtr>();
             IntPtr hm = IntPtr.Zero, array = Marshal.AllocCoTaskMem(files.Count * IntPtr.Size);
@@ -241,11 +282,15 @@ namespace TabExplorer
                     hm = CreatePopupMenu();
                     Marshal.ThrowExceptionForHR(
                         menu.QueryContextMenu(hm, 0, 1, 0x7fff, 0x10u | (extended ? 0x100u : 0)));
+                    if (archive && (!AppendMenu(hm, 0x800, UIntPtr.Zero, null) ||
+                        !AppendMenu(hm, 0, (UIntPtr)AppCommand, "TabExplorer の操作…")))
+                        return AppMenu;
                     uint chosen = select == null
                                       ? TrackPopupMenuEx(hm, 0x102, Location.X, Location.Y, Handle, IntPtr.Zero)
                                       : select(hm);
                     if (chosen == 0)
                         return 1;
+                    if (archive && chosen == AppCommand) return AppMenu;
                     offset = chosen - 1;
                     verb = "";
                     IntPtr buf = Marshal.AllocCoTaskMem(1024);
@@ -253,13 +298,14 @@ namespace TabExplorer
                     {
                         Marshal.WriteInt16(buf, 0);
                         if (menu.GetCommandString((UIntPtr)offset, 4, IntPtr.Zero, buf, 512) == 0)
-                            verb = Marshal.PtrToStringUni(buf).ToLowerInvariant();
+                            verb = (Marshal.PtrToStringUni(buf) ?? "").ToLowerInvariant();
                     }
                     finally
                     {
                         Marshal.FreeCoTaskMem(buf);
                     }
                 }
+                if (archive && verb == "delete") return AppDelete;
                 if (verb == "rename")
                     return 2;
                 if (verb == "copy")
@@ -293,6 +339,9 @@ namespace TabExplorer
                 Marshal.ThrowExceptionForHR(menu.InvokeCommand(ref info));
                 if (seq != GetClipboardSequenceNumber())
                     OleFlushClipboard();
+                // Extended menus and third-party extensions can omit the canonical verb.
+                if (archive || verb == "extract" || verb == "extractall" || files.Any(MainWindow.IsArchivePath))
+                    WaitForArchiveWindows();
                 return 0;
             }
             finally

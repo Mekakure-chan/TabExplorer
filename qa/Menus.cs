@@ -138,10 +138,19 @@ namespace TabExplorer
             var popup=VisiblePopup(w);
             var commands=popup.Items.OfType<ToolStripMenuItem>().ToArray();
             Assert(commands[0].Text.Contains("見比べる") && !commands.Any(i=>i.Text=="名前の変更") &&
-                   commands.Any(i=>i.Text=="プロパティ") && commands.Last().Text=="その他" &&
-                   commands.Last().DropDownItems.OfType<ToolStripMenuItem>().Select(i=>i.Text)
-                       .SequenceEqual(new[]{"パスをコピー","Windows のメニュー…"}),
-                   "multiple images offer comparison and omit single-item actions");
+                   commands.Any(i=>i.Text=="プロパティ") && commands.Count(i=>i.Text=="Windows のメニュー…")==1 &&
+                   commands.Any(i=>i.Text=="パスをコピー"),
+                   "multiple images offer comparison and direct Windows commands without single-item actions");
+            var zip = new Entry {Path="資料 & 写真.ZIP"};
+            Assert(MainWindow.ArchiveSelection(new[]{zip}) &&
+                   MainWindow.ArchiveSelection(new[]{zip, new Entry{Path="a.Rar"}, new Entry{Path="b.7z"},
+                       new Entry{Path="c.7Z.001"}, new Entry{Path="d.tar.gz"}}),
+                   "right click prioritizes extractor commands for one or multiple archives");
+            Assert(!MainWindow.ArchiveSelection(new Entry[0]) &&
+                   !MainWindow.ArchiveSelection(new[]{new Entry{Path="a.zip",Folder=true}}) &&
+                   !MainWindow.ArchiveSelection(new[]{zip,new Entry{Path="a.zip.txt"}}) &&
+                   !MainWindow.ArchiveSelection(new[]{new Entry{Path="photo.001"}}),
+                   "folders, mixed selections and unrelated numbered files keep the app menu");
             Assert(commands.Single(i=>i.Text=="別の枠へ移動").DropDownItems.Count==3 &&
                    commands.Single(i=>i.Text=="別の枠へコピー").DropDownItems.Count==3,
                    "context targets exclude current pane");

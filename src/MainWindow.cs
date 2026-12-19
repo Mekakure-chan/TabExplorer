@@ -1524,14 +1524,15 @@ namespace TabExplorer
             if (paths.Length == 0) paths = new[] { pane.Tab.Path };
             Shell(pane, paths, pane.List.PointToScreen(new Point(24, 32)), true);
         }
-        public async void Shell(Pane pane, string[] paths, Point point, bool properties = false)
+        public async void Shell(Pane pane, string[] paths, Point point, bool properties = false,
+                                Action archiveMenu = null, Action archiveDelete = null)
         {
             var tab = pane.Tab;
             string origin = tab.Path;
             bool file = paths.Length == 1 && pane.IsListedFile(paths[0]);
             var info = new ProcessStartInfo(Application.ExecutablePath,
                                             "--shell " + point.X + " " + point.Y +
-                                                (properties ? " properties" : (ModifierKeys & Keys.Shift) != 0 ? " shift" : "")) {
+                                                (properties ? " properties" : archiveMenu != null ? " archive" : (ModifierKeys & Keys.Shift) != 0 ? " shift" : "")) {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardError = true
             };
@@ -1561,6 +1562,12 @@ namespace TabExplorer
             case 5:
                 if (pane.Tab == tab && tab.Path == origin)
             pane.Navigate(paths[0]);
+                break;
+            case ShellMenu.AppMenu:
+                if (archiveMenu != null) archiveMenu();
+                break;
+            case ShellMenu.AppDelete:
+                if (archiveDelete != null) archiveDelete();
                 break;
             case 9:
                 throw new IOException(err.Trim());

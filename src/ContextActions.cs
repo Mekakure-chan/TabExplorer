@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Drawing;
+using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -32,15 +34,30 @@ namespace TabExplorer
             return MenuText(PanePosition(index) + "　" + name);
         }
 
+        // Extensions only: never open archives or load a shell extension on the UI thread.
+        static readonly HashSet<string> archives = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            ".zip", ".zipx", ".rar", ".7z", ".lzh", ".lha", ".cab", ".tar", ".gz", ".tgz",
+            ".bz2", ".tbz", ".tbz2", ".xz", ".txz", ".zst", ".tzst", ".lz", ".lzma", ".arj"
+        };
+        internal static bool IsArchivePath(string path)
+        {
+            var ext = Path.GetExtension(path);
+            if (archives.Contains(ext)) return true;
+            return ext == ".001" && archives.Contains(Path.GetExtension(Path.GetFileNameWithoutExtension(path)));
+        }
+        internal static bool ArchiveSelection(Entry[] items)
+        {
+            return items.Length > 0 && items.All(item => !item.Folder && IsArchivePath(item.Path));
+        }
+
         // Use the same selection for the caption, the operation and any modal confirmation.
-        internal void SelectionMenu(Pane pane, Point point)
+        internal void SelectionMenu(Pane pane, Point point, bool preferShell = true)
         {
             var tab = pane.Tab;
             var origin = tab.Path;
             var items = pane.RecycleSelection();
             if (items.Length == 0) return;
             var paths = items.Select(r => r.Path).ToArray();
-            var menu = CreatePopupMenu(true);
             bool single = items.Length == 1;
             bool folders = items.All(r => r.Folder);
             bool images = items.All(r => r.Image);
@@ -53,6 +70,13 @@ namespace TabExplorer
                 }
                 command();
             };
+            if (preferShell && ArchiveSelection(items))
+            {
+                Shell(pane, paths, point, archiveMenu: guarded(() => SelectionMenu(pane, point, false)),
+                      archiveDelete: guarded(Delete));
+                return;
+            }
+            var menu = CreatePopupMenu(true);
             if (single && !folders) PopupAction(menu, "開く", guarded(pane.OpenSelection), "Enter");
             if (images)
                 PopupAction(menu, single ? "プレビュー" : items.Length + " 枚を見比べる",
@@ -94,12 +118,16 @@ namespace TabExplorer
             PopupAction(menu, "ごみ箱へ…", guarded(Delete), "Delete");
             menu.Items.Add(new ToolStripSeparator());
             PopupAction(menu, "プロパティ", guarded(() => Shell(pane, paths, point, true)), "Alt+Enter");
-            var more = new ToolStripMenuItem("その他");
-            menu.Items.Add(more);
-            if (folders && single) AddCommand(more, "開く", guarded(pane.OpenSelection), "Enter");
-            AddCommand(more, "パスをコピー", guarded(CopyPaths), "Ctrl+Shift+C");
-            AddCommand(more, "Windows のメニュー…", guarded(() => Shell(pane, paths, point)))
-                .ToolTipText = "送る、プログラムから開く、圧縮など。Shift＋右クリックでも開けます";
+            PopupAction(menu, "Windows のメニュー…", guarded(() => Shell(pane, paths, point)))
+                .ToolTipText = "圧縮・解凍、送る、プログラムから開くなど。Shift＋右クリックでも開けます";
+            if (folders && single)
+            {
+                var more = new ToolStripMenuItem("その他");
+                menu.Items.Add(more);
+                AddCommand(more, "開く", guarded(pane.OpenSelection), "Enter");
+                AddCommand(more, "パスをコピー", guarded(CopyPaths), "Ctrl+Shift+C");
+            }
+            else PopupAction(menu, "パスをコピー", guarded(CopyPaths), "Ctrl+Shift+C");
             menu.Show(point);
         }
 
