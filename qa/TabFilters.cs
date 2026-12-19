@@ -61,9 +61,7 @@ namespace TabExplorer
                 PostMessage(caption.Handle, 0x205, IntPtr.Zero, (IntPtr)0x50005);
                 await Until(() => VisiblePopup(w) != null, 3000, "filtered tab menu");
                 var menu = VisiblePopup(w);
-                var organize = menu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "タブの整理");
-                organize.ShowDropDown();
-                organize.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "絞り込みを解除").PerformClick();
+                menu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "絞り込みを解除").PerformClick();
                 if (!menu.IsDisposed) menu.Close();
                 await Until(() => menu.IsDisposed, 3000, "filtered tab menu disposed");
                 Assert(first.Filter == "" && button(first).FilterWidth == 0 && pane.Tab == second &&

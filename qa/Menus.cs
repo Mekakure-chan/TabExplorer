@@ -228,6 +228,9 @@ namespace TabExplorer
             File.WriteAllBytes(Path.Combine(source, "a.png"), SolidPng(Color.Red));
             File.WriteAllBytes(Path.Combine(source, "b.png"), SolidPng(Color.Blue));
             File.WriteAllText(Path.Combine(source, "c.txt"), "test");
+            string mixed = saved.Panes[2].Current.Path;
+            string childFolder = Directory.CreateDirectory(Path.Combine(mixed, "資料")).FullName;
+            File.WriteAllText(Path.Combine(mixed, "sample.txt"), "sample");
             saved.Save(file);
             using (var w = new MainWindow(file))
             {
@@ -236,6 +239,32 @@ namespace TabExplorer
                 var p = w.Panes[0];
                 var dest = w.Panes[1];
                 await Until(() => p.List.VirtualListSize == 3, 5000, "menu fixture");
+                p.FocusFiles();
+                var browser = w.Panes[2];
+                await Until(() => browser.List.VirtualListSize == 2, 5000, "folder and file menu fixture");
+                browser.FocusFiles();
+                browser.List.SelectedIndices.Add(0);
+                browser.ContextAt(browser.List.PointToScreen(new Point(30,35)));
+                await Until(() => VisiblePopup(w) != null, 2000, "single folder menu");
+                var singleFolder = VisiblePopup(w);
+                Assert(new[]{"開く","別タブで開く","パスをコピー","Windows のメニュー…"}.All(label =>
+                    singleFolder.Items.OfType<ToolStripMenuItem>().Count(item => item.Enabled && item.Text == label) == 1),
+                    "open and copy path accessible directly for folders");
+                singleFolder.Close();
+                await Until(() => singleFolder.IsDisposed, 2000, "single folder popup disposed");
+                browser.List.SelectedIndices.Add(1);
+                const string onlyFolder = "フォルダー 1 個だけを別タブで開く";
+                WithMenu(w,"操作", items => Assert(items.Any(i => i.Text == onlyFolder && i.Available && i.Enabled),
+                    "mixed selection operations label specifies folders only"));
+                browser.ContextAt(browser.List.PointToScreen(new Point(30,35)));
+                await Until(() => VisiblePopup(w) != null, 2000, "mixed context menu");
+                var mixedMenu = VisiblePopup(w);
+                mixedMenu.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text==onlyFolder).PerformClick();
+                if (!mixedMenu.IsDisposed) mixedMenu.Close();
+                await Until(() => browser.Tab.Path == childFolder && browser.State.Tabs.Count == 2, 3000,
+                    "mixed context opens only the selected folder");
+                browser.CloseTab(browser.Tab);
+                await Until(() => browser.Tab.Path == mixed && browser.List.VirtualListSize == 2, 5000, "mixed source restored");
                 p.FocusFiles();
                 await CheckDriveAndContext(w,p);
                 CheckTransferPreview(w);
@@ -321,6 +350,19 @@ namespace TabExplorer
                     Assert(targets.Length == 3 && targets.All(i => i.Enabled) && targets[0].ToolTipText == dest.Tab.Path &&
                         targets[0].ShortcutKeyDisplayString == "Ctrl+Alt+2", "pane copy exposes other live destinations");
                 });
+                var originalAliases = w.Panes.Select(pane => pane.Tab.Alias).ToArray();
+                try
+                {
+                    foreach (var pane in w.Panes) pane.Tab.Alias = "保存先";
+                    WithMenu(w, "操作", items => {
+                        var copy = items.Single(i => i.Text == "別の枠へコピー");
+                        copy.ShowDropDown();
+                        Assert(copy.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Available)
+                            .Select(i => i.Text).SequenceEqual(Enumerable.Range(1,3).Select(w.ContextDestination)),
+                            "operations copy uses the same disambiguated labels as right click");
+                    });
+                }
+                finally { for (int i=0; i<w.Panes.Length; i++) w.Panes[i].Tab.Alias = originalAliases[i]; }
                 p.List.Items[1].Focused = true;
                 Command(w, Keys.F7);
                 Assert(p.List.FocusedItem.Index == 2 && p.Status.Text.Contains("2 / 2"), "F7 from unselected row");
@@ -551,8 +593,10 @@ namespace TabExplorer
                 var organize = popup.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text=="タブの整理");
                 organize.ShowDropDown();
                 Assert(organize.DropDown.Visible && organize.DropDownItems.OfType<ToolStripMenuItem>()
-                    .Select(i=>i.Text).SequenceEqual(new[]{"色と別名…","パスをコピー","1つ前へ","1つ後ろへ","先頭へ","末尾へ"}),
-                    "tab organization keeps appearance, path and all four position commands");
+                    .Select(i=>i.Text).SequenceEqual(new[]{"色と別名…","1つ前へ","1つ後ろへ","先頭へ","末尾へ"}) &&
+                    popup.Items.OfType<ToolStripMenuItem>().Count(i=>i.Text=="パスをコピー")==1 &&
+                    !popup.Items.OfType<ToolStripMenuItem>().Any(i=>i.Text=="絞り込みを解除"),
+                    "direct path command, no redundant reset, appearance and four position commands retained");
                 organize.HideDropDown();
                 var transfer = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "別の枠へ移動");
                 Assert(transfer.DropDownItems.Count == 3 && transfer.DropDownItems[2].Text.StartsWith("枠 4（右下）"),
@@ -574,9 +618,7 @@ namespace TabExplorer
                         openTabMenu();
                         await Until(() => VisiblePopup(w) != null, 3000, "tab menu for path");
                         var pathMenu = VisiblePopup(w);
-                        var group = pathMenu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "タブの整理");
-                        group.ShowDropDown();
-                        group.DropDownItems.OfType<ToolStripMenuItem>().Single(i=>i.Text=="パスをコピー").PerformClick();
+                        pathMenu.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text=="パスをコピー").PerformClick();
                         if (!pathMenu.IsDisposed) pathMenu.Close();
                         await Until(() => pathMenu.IsDisposed, 3000, "dismiss tab path menu");
                         Assert(Clipboard.GetText() == source, "tab context copies folder path");

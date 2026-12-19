@@ -59,7 +59,8 @@ namespace TabExplorer
             if (items.Length == 0) return;
             var paths = items.Select(r => r.Path).ToArray();
             bool single = items.Length == 1;
-            bool folders = items.All(r => r.Folder);
+            int folderCount = items.Count(r => r.Folder);
+            bool folders = folderCount == items.Length;
             bool images = items.All(r => r.Image);
             Func<Action,Action> guarded = command => () => {
                 if (closing || IsDisposed) return;
@@ -105,9 +106,10 @@ namespace TabExplorer
                     group.Enabled = group.DropDownItems.Cast<ToolStripItem>().Any(i => i.Enabled);
                 }
             }
-            if (folders)
-                PopupAction(menu, single ? "別タブで開く" : items.Length + " 個を別タブで開く",
-                            guarded(OpenSelectedFolders), "Ctrl+Enter").Enabled = items.Length <= 32;
+            if (single && folders) PopupAction(menu, "開く", guarded(pane.OpenSelection), "Enter");
+            if (folderCount > 0)
+                PopupAction(menu, FolderOpenLabel(folderCount, items.Length),
+                            guarded(OpenSelectedFolders), "Ctrl+Enter").Enabled = folderCount <= 32;
             if (menu.Items.Count > 0 && !(menu.Items[menu.Items.Count - 1] is ToolStripSeparator))
                 menu.Items.Add(new ToolStripSeparator());
             PopupAction(menu, "コピー", guarded(() => Copy(false)), "Ctrl+C");
@@ -120,15 +122,35 @@ namespace TabExplorer
             PopupAction(menu, "プロパティ", guarded(() => Shell(pane, paths, point, true)), "Alt+Enter");
             PopupAction(menu, "Windows のメニュー…", guarded(() => Shell(pane, paths, point)))
                 .ToolTipText = "圧縮・解凍、送る、プログラムから開くなど。Shift＋右クリックでも開けます";
-            if (folders && single)
-            {
-                var more = new ToolStripMenuItem("その他");
-                menu.Items.Add(more);
-                AddCommand(more, "開く", guarded(pane.OpenSelection), "Enter");
-                AddCommand(more, "パスをコピー", guarded(CopyPaths), "Ctrl+Shift+C");
-            }
-            else PopupAction(menu, "パスをコピー", guarded(CopyPaths), "Ctrl+Shift+C");
+            PopupAction(menu, "パスをコピー", guarded(CopyPaths), "Ctrl+Shift+C");
             menu.Show(point);
+        }
+
+        static string FolderOpenLabel(int count, int total)
+        {
+            if (count > 32) return "別タブで開く（32個まで）";
+            if (count > 0 && count != total) return "フォルダー " + count + " 個だけを別タブで開く";
+            return count > 1 ? count + " 個を別タブで開く" : "別タブで開く";
+        }
+
+        internal void AddTabPaste(ContextMenuStrip menu, Pane pane, FolderTab tab)
+        {
+            if (!CanPasteFiles()) return;
+            var destination = tab.Path;
+            uint sequence = Actions.GetClipboardSequenceNumber();
+            menu.Items.Add(new ToolStripSeparator());
+            var paste = PopupAction(menu, "このタブに貼り付け", () => {
+                if (closing || IsDisposed) return;
+                if (!pane.Live || !pane.State.Tabs.Contains(tab) || tab.Path != destination ||
+                    sequence != Actions.GetClipboardSequenceNumber() || !CanPasteFiles())
+                {
+                    TabHint("貼り付け先かコピー内容が変わりました。選び直してください");
+                    return;
+                }
+                if (!WorkspaceBusy()) PasteInto(destination);
+            });
+            paste.Enabled = !IsTransferring;
+            paste.ToolTipText = destination;
         }
 
         public void BackgroundMenu(Pane pane, Point at)

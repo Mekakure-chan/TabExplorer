@@ -430,7 +430,7 @@ namespace TabExplorer
                     var item = choices[i];
                     item.Available = target.Live && target != Active;
                     if (!item.Available) continue;
-                    item.Text = MenuText(PanePosition(i) + "　" + target.Tab.Title);
+                    item.Text = ContextDestination(i);
                     item.ToolTipText = target.Tab.Path;
                     item.Enabled = CanCopyToPane(Active, target, files);
                 }

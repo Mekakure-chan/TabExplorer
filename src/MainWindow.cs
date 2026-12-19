@@ -692,7 +692,10 @@ namespace TabExplorer
                 var previous = Active.PreviousTab;
                 previousTab.Enabled = previous != null;
                 previousTab.ToolTipText = previous == null ? "この枠でまだ別のタブを開いていません" : previous.Title + "\n" + previous.Path;
-                foldersCommand.Available = foldersCommand.Enabled = Active.SelectedFolders().Any();
+                int folderCount = Active.SelectedFolders().Take(33).Count();
+                foldersCommand.Text = FolderOpenLabel(folderCount, selected);
+                foldersCommand.Available = folderCount > 0;
+                foldersCommand.Enabled = folderCount > 0 && folderCount <= 32;
                 transferDivider.Available = editDivider.Available = selected > 0;
                 pinCommand.Text = Active.Tab.Pinned ? "ピン留めを解除" : "タブをピン留め";
                 closeCommand.Enabled = !Active.Tab.Pinned;

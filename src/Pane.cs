@@ -865,10 +865,10 @@ namespace TabExplorer
             var organize = new ToolStripMenuItem("タブの整理");
             organize.DropDownItems.Add(new ToolStripMenuItem("色と別名…", null, (s, e) => EditTab(t))
                 { ShortcutKeyDisplayString = t == Tab ? "Shift+F2" : "" });
-            organize.DropDownItems.Add("パスをコピー", null, (s, e) => host.CopyText(t.Path));
+            m.Items.Add("パスをコピー", null, (s, e) => host.CopyText(t.Path));
             if (!String.IsNullOrEmpty(t.Filter))
             {
-                organize.DropDownItems.Add("絞り込みを解除", null, (s, e) => {
+                m.Items.Add("絞り込みを解除", null, (s, e) => {
                     if (!State.Tabs.Contains(t)) return;
                     if (t == Tab) host.ClearPaneFilter(this);
                     else
@@ -904,6 +904,7 @@ namespace TabExplorer
             }
             if (move.DropDownItems.Count > 0) m.Items.AddRange(new ToolStripItem[] { new ToolStripSeparator(), move, copy });
             else { copy.Dispose(); move.Dispose(); }
+            host.AddTabPaste(m, this, t);
             if (CanReopenTab || !t.Pinned) m.Items.Add(new ToolStripSeparator());
             if(CanReopenTab)
             {
