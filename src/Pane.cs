@@ -1488,6 +1488,24 @@ namespace TabExplorer
                 host.Error(e);
             }
         }
+        internal Point KeyboardMenuPoint()
+        {
+            var selected = List.SelectedIndices;
+            if (selected.Count > 0)
+            {
+                var focus = List.FocusedItem;
+                int index = focus != null && focus.Selected ? focus.Index : selected[0];
+                if (index >= 0 && index < List.VirtualListSize)
+                {
+                    List.EnsureVisible(index);
+                    var box = Rectangle.Intersect(List.ClientRectangle, List.GetItemRect(index));
+                    if (box.Width > 0 && box.Height > 0)
+                        return List.PointToScreen(new Point(box.Left + Math.Min(box.Width / 2, LogicalToDeviceUnits(16)), box.Bottom));
+                }
+            }
+            return List.PointToScreen(new Point(LogicalToDeviceUnits(25), LogicalToDeviceUnits(40)));
+        }
+
         public void ContextAt(Point point, bool windowsMenu = false)
         {
             if (List.SelectedIndices.Count == 0)

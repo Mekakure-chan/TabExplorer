@@ -660,7 +660,10 @@ namespace TabExplorer
             ops.DropDownItems.Add(edit);
             var copyCommand = AddCommand(edit, "コピー", () => Copy(false), "Ctrl+C");
             var cutCommand = AddCommand(edit, "切り取り", () => Copy(true), "Ctrl+X");
-            var pasteCommand = AddCommand(edit, "貼り付け", Paste, "Ctrl+V");
+            Action pasteFromMenu = null;
+            var pasteCommand = AddCommand(edit, "貼り付け", () => {
+                if (pasteFromMenu != null) pasteFromMenu();
+            }, "Ctrl+V");
             AddCommand(edit, "パスをコピー", CopyPaths, "Ctrl+Shift+C");
             var editDivider = new ToolStripSeparator();
             edit.DropDownItems.Add(editDivider);
@@ -704,6 +707,7 @@ namespace TabExplorer
                 nextSelection.Enabled = prevSelection.Enabled = selected > 0;
                 invertCommand.Enabled=Active.List.VirtualListSize>0;
                 pasteCommand.Enabled = CanPasteFiles();
+                pasteFromMenu = pasteCommand.Enabled ? MenuPaste(Active, Active.Tab, Active.Tab.Path) : null;
                 renameCommand.Available = renameCommand.Enabled = selected == 1;
                 copyCommand.Available = cutCommand.Available = deleteCommand.Available = selected > 0;
                 copyCommand.Enabled = cutCommand.Enabled = deleteCommand.Enabled = selected > 0;
@@ -1696,21 +1700,28 @@ static bool CanPasteFiles()
     return IsClipboardFormatAvailable(CF_HDROP);
 }
 void Paste() { PasteInto(Active.Tab.Path); }
-async void PasteInto(string destination)
+async void PasteInto(string destination, uint? expectedSequence = null)
 {
     try
     {
         uint sequence = Actions.GetClipboardSequenceNumber();
         var data = Clipboard.GetDataObject();
-        if (data == null) return;
-        var paths = data.GetData(DataFormats.FileDrop) as string[];
+        var paths = data == null ? null : data.GetData(DataFormats.FileDrop) as string[];
+        bool cut = paths != null && Actions.Cut(data);
+        // A delayed data provider can yield to another application during the read.
+        if (expectedSequence.HasValue && (sequence != expectedSequence.Value ||
+            Actions.GetClipboardSequenceNumber() != sequence))
+        {
+            PasteChanged();
+            return;
+        }
         if (paths == null || paths.Length == 0) return;
         if (Actions.ContainsDestination(paths, destination))
         {
             OperationMessage = "自身やその中には貼り付けできません。別のフォルダーを選んでください。";
             return;
         }
-        if (!Actions.Cut(data))
+        if (!cut)
         {
             await TransferAsync(paths, destination, false, false);
             return;
@@ -2112,7 +2123,7 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         break;
     case Keys.Apps:
     case Keys.Shift | Keys.F10:
-        Active.ContextAt(Active.List.PointToScreen(new Point(25, 40)));
+        Active.ContextAt(Active.KeyboardMenuPoint());
         break;
     default:
         return base.ProcessCmdKey(ref msg, key);

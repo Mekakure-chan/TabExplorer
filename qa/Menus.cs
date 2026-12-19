@@ -517,6 +517,19 @@ namespace TabExplorer
                         items.Single(x=>x.Text.StartsWith("サムネイル枠")).Available &&
                         items.Single(x=>x.Text=="サムネイルを再作成").Available, "menu " + name));
                 }
+                Action checkKeyboardMenu = () => {
+                    p.List.SelectedIndices.Clear();
+                    p.List.SelectedIndices.Add(0);
+                    p.List.SelectedIndices.Add(2);
+                    p.List.Items[2].Focused = true;
+                    Point anchor = p.List.PointToClient(p.KeyboardMenuPoint());
+                    var box = Rectangle.Intersect(p.List.ClientRectangle, p.List.GetItemRect(2));
+                    Assert(anchor.X >= box.Left && anchor.X < box.Right && anchor.Y == box.Bottom &&
+                        p.List.SelectedIndices.Cast<int>().SequenceEqual(new[]{0,2}),
+                        "keyboard menu follows focused selection without changing it: " + p.List.View);
+                    p.List.SelectedIndices.Clear();
+                };
+                checkKeyboardMenu();
                 view("サムネイル枠を正方形にする");
                 Assert(p.Tab.SquareThumbnails && !original.SquareThumbnails, "square frames affect only current tab");
                 view("サムネイル枠を正方形にする");
@@ -528,6 +541,7 @@ namespace TabExplorer
                 p.List.Columns[0].Width = 45;
                 view("列幅を自動調整に戻す");
                 Assert(!p.Tab.Pictures && p.List.Columns[0].Width > 45, "details and column reset menu");
+                checkKeyboardMenu();
                 p.List.SelectedIndices.Clear();
                 foreach (int count in new[]{ 0, 1, 2 })
                 {
@@ -637,6 +651,25 @@ namespace TabExplorer
                         op("コピー");
                         dest.FocusFiles();
                         Assert(enabled("貼り付け"), "copied file enables paste");
+                        var replacement = Path.Combine(source, "c.txt");
+                        Assert(path != replacement && File.Exists(replacement), "distinct clipboard fixture");
+                        WithMenu(w, "操作", items => {
+                            var paste = FindCommand(items, "貼り付け");
+                            Actions.ToClipboard(new[]{replacement}, true);
+                            paste.PerformClick();
+                        });
+                        Assert(!w.IsTransferring && File.Exists(replacement) &&
+                            Clipboard.GetFileDropList().Contains(replacement), "stale edit menu refuses a replacement cut");
+                        Actions.ToClipboard(new[]{path}, false);
+                        dest.ContextAt(dest.List.PointToScreen(new Point(20, 30)));
+                        var stale = VisiblePopup(w);
+                        Actions.ToClipboard(new[]{replacement}, false);
+                        stale.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text=="貼り付け").PerformClick();
+                        if (!stale.IsDisposed) stale.Close();
+                        await Until(() => stale.IsDisposed, 3000, "dismiss stale paste menu");
+                        Assert(!w.IsTransferring && !File.Exists(Path.Combine(dest.Tab.Path, "c.txt")) &&
+                            Clipboard.GetFileDropList().Contains(replacement), "stale background menu refuses replacement copy");
+                        Actions.ToClipboard(new[]{path}, false);
                         op("貼り付け");
                         var copy = Path.Combine(dest.Tab.Path, Path.GetFileName(path));
                         await Until(() => !w.IsTransferring && File.Exists(copy) && dest.List.VirtualListSize == 1, 8000, "paste file");
