@@ -914,15 +914,11 @@ namespace TabExplorer
             if(CanReopenTab)
             {
                 var history=new ToolStripMenuItem("閉じたタブを戻す");
+                var labels = ClosedTabLabels(recentlyClosed.Select(pair => pair.Value));
                 for(int i=recentlyClosed.Count-1;i>=0;i--)
                 {
                     var tab=recentlyClosed[i].Value;
-                    string parent=Path.GetDirectoryName(FolderAddress.TrimEndSeparators(tab.Path));
-                    string location=String.IsNullOrEmpty(tab.Alias) ?
-                        (String.IsNullOrEmpty(parent) ? "" : Path.GetFileName(parent)) : tab.FolderName;
-                    string label=tab.Title+(String.IsNullOrEmpty(location)?"":"　｜　"+location);
-                    if(!String.IsNullOrEmpty(tab.Filter))label+="　絞り込み「"+tab.Filter+"」";
-                    if(label.Length>48)label=label.Substring(0,Char.IsHighSurrogate(label[47])?47:48)+"…";
+                    string label=labels[tab];
                     var item=new ToolStripMenuItem(label.Replace("&","&&"),null,(s,e)=>ReopenClosed(tab));
                     item.ToolTipText=tab.Path+(String.IsNullOrEmpty(tab.Filter)?"":"\n絞り込み「"+tab.Filter+"」");
                     if(i==recentlyClosed.Count-1)item.ShortcutKeyDisplayString="Ctrl+Shift+T";
@@ -934,6 +930,21 @@ namespace TabExplorer
                 ShortcutKeyDisplayString = t == Tab ? "Ctrl+W" : ""
             });
             m.Show(b, new Point(0, b.Height));
+        }
+        internal Dictionary<FolderTab, string> ClosedTabLabels(IEnumerable<FolderTab> tabs)
+        {
+            var items = tabs.ToArray();
+            var paths = FolderAddress.HistoryLabels(items.Select(t => t.Path),
+                name => Entry.FitName(name, Font, LogicalToDeviceUnits(144)),
+                name => Entry.FitName(name, Font, LogicalToDeviceUnits(168)));
+            return items.ToDictionary(t => t, t => {
+                string label = paths[t.Path];
+                if (!String.IsNullOrEmpty(t.Alias))
+                    label = Entry.FitName(t.Alias, Font, LogicalToDeviceUnits(148)) + "　｜　" + label;
+                if (!String.IsNullOrEmpty(t.Filter))
+                    label += "　絞り込み「" + Entry.FitName(t.Filter, Font, LogicalToDeviceUnits(120)) + "」";
+                return label;
+            });
         }
         public void SelectTab(FolderTab t)
         {
@@ -959,6 +970,8 @@ namespace TabExplorer
         // subsequent edits backwards through the (at most ten) later closes.
         void AdjustClosedSlots(int index, int delta)
         {
+            // Opening another tab or moving this one makes the home a normal tab.
+            if (State.Tabs.Count == 1) State.Tabs[0].TemporaryHome = false;
             for (int i = recentlyClosed.Count - 1; i >= 0; --i)
             {
                 var closed = recentlyClosed[i];
@@ -1023,6 +1036,17 @@ namespace TabExplorer
             string action = tab.Pinned ? "ピン留めしました" : "ピン留めを解除しました";
             host.TabHint(action + "　" + tab.Title, action);
         }
+        // Call after Remember(). Never replace a home the user started working in.
+        bool UnusedHome()
+        {
+            var t = Tab;
+            return State.Tabs.Count == 1 && t.TemporaryHome && t.Path == Session.Home &&
+                !t.Pinned && !t.Pictures && !t.ShowHidden && !t.Descending && t.SortColumn == 0 &&
+                t.ThumbnailSize == 1 && !t.SquareThumbnails && String.IsNullOrEmpty(t.Alias) &&
+                t.TabColor == 0 && String.IsNullOrEmpty(t.Filter) && t.PendingRenameReveal == null &&
+                t.Back.Count == 0 && t.Forward.Count == 0 && t.Selected.Length == 0 &&
+                (!loaded || List.TopItem == null || List.TopItem.Index == 0);
+        }
         public void CloseTab(FolderTab t)
         {
             if (t.Pinned)
@@ -1036,11 +1060,17 @@ namespace TabExplorer
             int i = State.Tabs.IndexOf(t);
             if (i < 0) return;
             if (t == current) Remember();
+            if (UnusedHome())
+            {
+                host.TabHint("最後のタブを閉じました。Ctrl+Shift+T で戻せます");
+                return;
+            }
+            t.TemporaryHome = false;
             recentlyClosed.Add(new KeyValuePair<int, FolderTab>(i, t));
             if (recentlyClosed.Count > 10) recentlyClosed.RemoveAt(0);
             State.Tabs.Remove(t);
             if (State.Tabs.Count == 0)
-                State.Tabs.Add(new FolderTab(Session.Home));
+                State.Tabs.Add(new FolderTab(Session.Home) { TemporaryHome = true });
             FolderTab preferred = current;
             if (t == current && t.Opener != null) t.Opener.TryGetTarget(out preferred);
             int reopen = State.Tabs.IndexOf(preferred);
@@ -1073,6 +1103,8 @@ namespace TabExplorer
             int target=recentlyClosed.FindIndex(pair=>pair.Value==wanted);
             if(target<0)return;
             Remember();
+            if (UnusedHome()) State.Tabs.Clear();
+            else Tab.TemporaryHome = false;
             // Replay at most ten closes in reverse, then close all but the chosen
             // tab in their original order. Each stored index belongs to that step.
             var order=new List<FolderTab>(State.Tabs);

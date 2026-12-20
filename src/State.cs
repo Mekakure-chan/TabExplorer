@@ -7,9 +7,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.63")]
-[assembly:System.Reflection.AssemblyVersion("1.0.63.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.63.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.64")]
+[assembly:System.Reflection.AssemblyVersion("1.0.64.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.64.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -74,6 +74,8 @@ namespace TabExplorer
         public string[] Selected = new string[0];
         // The last F2 target hidden by this tab's filter. Never persisted or copied.
         internal string PendingRenameReveal;
+        // Only the automatic home after closing the last tab, never saved or cloned.
+        internal bool TemporaryHome;
         internal readonly List<FolderVisit> Back = new List<FolderVisit>(), Forward = new List<FolderVisit>();
         // The opener is only meaningful within this run. Do not retain closed tabs or their selections.
         internal WeakReference<FolderTab> Opener;

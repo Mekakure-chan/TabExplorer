@@ -70,6 +70,40 @@ namespace TabExplorer
                 single.MoveTabHere(idle, moved, 0);
                 single.CloseTab(home);
                 Assert(single.Tab == moved && idle.Tab == idleTab, "returning a tab restores both panes");
+                single.CloseTab(moved);
+                var placeholder = single.Tab;
+                single.CloseTab(placeholder);
+                single.CloseTab(single.Tab);
+                single.ReopenTab();
+                Assert(single.State.Tabs.Count == 1 && single.Tab == moved && single.Tab.Filter == "春",
+                    "repeated close on the automatic home does not bury the previous tab");
+                single.CloseTab(moved);
+                var kept = single.Tab;
+                kept.Pinned = true;
+                single.ReopenTab();
+                Assert(single.State.Tabs.Count == 2 && single.State.Tabs[1] == kept && single.Tab == moved,
+                    "undo preserves a pinned home");
+                kept.Pinned = false;
+                single.CloseTab(kept);
+                single.CloseTab(moved);
+                kept = single.Tab;
+                kept.Filter = "保留";
+                single.ReopenTab();
+                Assert(single.State.Tabs.Count == 2 && single.State.Tabs[1] == kept && kept.Filter == "保留",
+                    "undo preserves a filtered home");
+                single.CloseTab(kept);
+                var left = new FolderTab(Path.Combine(dir, "春", "出力", "完成"));
+                var right = new FolderTab(Path.Combine(dir, "秋", "出力", "完成"));
+                var labels = single.ClosedTabLabels(new[] { left, right });
+                Assert(labels[left].Contains("春") && labels[right].Contains("秋"),
+                    "closed tabs distinguish paths above a matching parent");
+                left.Alias = right.Alias = new string('長', 60);
+                left.Filter = "写真";
+                right.Filter = "原稿";
+                labels = single.ClosedTabLabels(new[] { left, right });
+                Assert(labels[left].Contains("春") && labels[left].Contains("写真") &&
+                    labels[right].Contains("秋") && labels[right].Contains("原稿"),
+                    "long aliases leave room for the location and filter");
                 pane.FocusFiles();
                 var personalized = pane.State.Tabs[2];
                 Assert(personalized.Title == "仕分け & 保留" && personalized.TabColor == 2 &&
