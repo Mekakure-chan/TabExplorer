@@ -165,7 +165,14 @@ namespace TabExplorer
             int from=State.Tabs.IndexOf(tab);
             if(from<0 || host.MovingTab!=null)return;
             int to=Math.Max(0,Math.Min(State.Tabs.Count-1,from+offset));
-            if(to!=from)MoveTabHere(this,tab,to>from?to+1:to);
+            if (to == from)
+            {
+                host.TabHint(offset < 0 ? "先頭のタブです" : "最後のタブです");
+                return;
+            }
+            MoveTabHere(this, tab, to > from ? to + 1 : to);
+            if (Live && State.Tabs.IndexOf(tab) == to)
+                host.TabHint(String.Format("タブの位置　{0} / {1}", to + 1, State.Tabs.Count));
         }
 
         void AddReorderCommands(ToolStripMenuItem menu, FolderTab tab)
@@ -192,8 +199,8 @@ namespace TabExplorer
             {
                 if (slot > from) slot--;
                 if (slot == from) return;
-                State.Tabs.RemoveAt(from);
-                State.Tabs.Insert(slot, tab);
+                DetachOpenTab(from);
+                InsertOpenTab(slot, tab);
                 State.Index = State.Tabs.IndexOf(current);
                 RenderTabs();
                 FocusFiles();
@@ -202,12 +209,12 @@ namespace TabExplorer
             }
             if (current == tab) source.Remember();
             Remember();
-            source.State.Tabs.RemoveAt(from);
+            source.DetachOpenTab(from);
             if (source.State.Tabs.Count == 0) source.State.Tabs.Add(new FolderTab(Session.Home));
             source.State.Index = current == tab ? Math.Min(from, source.State.Tabs.Count - 1)
                                                  : source.State.Tabs.IndexOf(current);
             tab.Opener = new WeakReference<FolderTab>(Tab);
-            State.Tabs.Insert(slot, tab);
+            InsertOpenTab(slot, tab);
             State.Index = slot;
             source.RenderTabs();
             if (current == tab) source.Reload(false);

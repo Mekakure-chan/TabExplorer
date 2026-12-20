@@ -50,6 +50,7 @@ namespace TabExplorer
                 await Until(() => pane.List.VirtualListSize == 0, 5000, "no matching files on duplicate");
                 Assert(button(second).AccessibleDescription.Contains(editor.Text) &&
                        button(second).FilterWidth <= pane.LogicalToDeviceUnits(104), "long query is bounded with full tooltip");
+                Assert(pane.Status.Text.Contains("該当なし"), "nonempty directory explains filter mismatch");
                 w.ClearPaneFilter(pane);
                 Assert(first.Filter == "*.txt" && button(first).FilterWidth > 0 && second.Filter == "" &&
                        button(second).FilterWidth == 0 && editor.Text == "" && pane.List.VirtualListSize == 3,
@@ -67,6 +68,26 @@ namespace TabExplorer
                 Assert(first.Filter == "" && button(first).FilterWidth == 0 && pane.Tab == second &&
                        second.Filter == "*.zip" && editor.Text == "*.zip" && pane.List.VirtualListSize == 1,
                        "context reset on a background tab leaves the active filter and list untouched");
+                var empty = Directory.CreateDirectory(Path.Combine(root, "empty-filter")).FullName;
+                pane.AddTab(empty, false);
+                var testTab = pane.Tab;
+                await Until(() => pane.Status.Text.Contains("空です"), 5000, "empty folder");
+                pane.Filter("見本");
+                var message = pane.List.Controls.OfType<LinkLabel>().Single();
+                Assert(message.Visible && message.AccessibleName.Contains("空です") &&
+                    pane.Status.Text.Contains("絞り込み中"), "empty folder remains identifiable under a filter");
+                string hidden = Path.Combine(empty, "見本.txt");
+                File.WriteAllText(hidden, "test");
+                File.SetAttributes(hidden, FileAttributes.Hidden);
+                pane.RefreshFolder(true);
+                await Until(() => pane.Status.Text.Contains("隠し項目 1 件"), 5000, "hidden only");
+                Assert(message.Visible && message.Text.Contains("隠し項目を表示") && !testTab.ShowHidden &&
+                    pane.List.VirtualListSize == 0, "hidden-only folder offers display without revealing names");
+                pane.ToggleHidden();
+                await Until(() => pane.List.VirtualListSize == 1, 5000, "visible hidden row");
+                Assert(!message.Visible && testTab.Filter == "見本" && !first.ShowHidden && !second.ShowHidden,
+                    "hidden item display preserves filter and scope");
+                pane.CloseTab(testTab);
             }
             finally
             {

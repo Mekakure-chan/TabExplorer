@@ -334,6 +334,37 @@ namespace TabExplorer
                 });
                 Assert(w.Model.Layout == 4 && w.Active == pane && pane.Tab == wanted && pane.List.Focused &&
                     strip.ClientRectangle.Contains(selected().Bounds), "hidden pane revealed with correct tab, focus and caption");
+                // Close two neighbours, insert ahead of them, and reopen out of order.
+                var order = pane.State.Tabs.ToArray();
+                pane.CloseTab(order[6]);
+                pane.CloseTab(order[7]);
+                pane.SelectTab(order[0]);
+                pane.OpenFolders(new[] { dir, dir });
+                var inserts = pane.State.Tabs.Skip(1).Take(2).ToArray();
+                pane.ReopenClosed(order[6]);
+                Assert(pane.Tab == order[6] && pane.State.Index == 8 && pane.State.Tabs[7] == order[5],
+                    "reopening an older close accounts for multiple tabs inserted before it");
+                pane.ReopenTab();
+                Assert(pane.Tab == order[7] && pane.State.Index == 9 && pane.State.Tabs[10] == order[8],
+                    "adjacent closed tabs retain their order after selective restore");
+                foreach (var tab in inserts) pane.CloseTab(tab);
+                pane.CloseTab(order[6]);
+                idle.MoveTabHere(pane, order[2], 0);
+                pane.ReopenTab();
+                Assert(pane.Tab == order[6] && pane.State.Index == 5 && pane.State.Tabs[6] == order[7],
+                    "detaching a tab before a closed tab shifts its slot left");
+                pane.CloseTab(order[6]);
+                pane.MoveTabHere(idle, order[2], 2);
+                pane.ReopenTab();
+                Assert(pane.State.Tabs.SequenceEqual(order), "returning a tab to another pane updates the restore slot");
+                pane.CloseTab(order[6]);
+                pane.ShiftTab(order[3], 9);
+                pane.ReopenTab();
+                Assert(pane.State.Index == 5 && pane.State.Tabs[4] == order[5] && pane.State.Tabs[6] == order[7],
+                    "reordering across a closed slot preserves both neighbours");
+                pane.MoveTabHere(pane, order[3], 3);
+                pane.SelectTab(wanted);
+                Assert(pane.State.Tabs.SequenceEqual(order), "tab order recovered after reordering and reopening");
                 w.Close();
                 await Until(() => w.IsDisposed, 5000, "tab search window closed");
             }

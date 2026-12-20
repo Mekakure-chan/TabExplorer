@@ -269,6 +269,7 @@ namespace TabExplorer
         readonly HashSet<string> failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly Queue<int> pending = new Queue<int>();
         readonly HashSet<int> queued = new HashSet<int>();
+        int hiddenItems;
         Entry[] all = new Entry[0], rows = new Entry[0];
         CancellationTokenSource cancel;
         FolderWatch watcher;
@@ -362,7 +363,10 @@ namespace TabExplorer
             Controls.Add(List);
             List.Controls.Add(emptyMessage);
             List.Controls.Add(noMatches);
-            noMatches.LinkClicked += (s, e) => host.ClearPaneFilter(this);
+            noMatches.LinkClicked += (s, e) => {
+                if (Object.Equals(e.Link.LinkData, "hidden")) ToggleHidden();
+                else host.ClearPaneFilter(this);
+            };
             List.SizeChanged += (s, e) => {
                 if (noMatches.Visible) PlaceNoMatches();
                 if (emptyMessage.Visible) PlaceEmptyMessage();
@@ -950,6 +954,29 @@ namespace TabExplorer
             RevealTab();
             Switched(false);
         }
+        // Each saved slot is relative to the tabs present at that close. Project
+        // subsequent edits backwards through the (at most ten) later closes.
+        void AdjustClosedSlots(int index, int delta)
+        {
+            for (int i = recentlyClosed.Count - 1; i >= 0; --i)
+            {
+                var closed = recentlyClosed[i];
+                if (index < closed.Key || (index == closed.Key && delta > 0))
+                    recentlyClosed[i] = new KeyValuePair<int, FolderTab>(closed.Key + delta, closed.Value);
+                else
+                    index++;
+            }
+        }
+        void InsertOpenTab(int index, FolderTab tab)
+        {
+            AdjustClosedSlots(index, 1);
+            State.Tabs.Insert(index, tab);
+        }
+        void DetachOpenTab(int index)
+        {
+            AdjustClosedSlots(index, -1);
+            State.Tabs.RemoveAt(index);
+        }
         internal void InsertCopy(FolderTab source)
         {
             Remember();
@@ -961,7 +988,7 @@ namespace TabExplorer
             int sourceIndex = State.Tabs.IndexOf(source);
             copy.Opener = new WeakReference<FolderTab>(sourceIndex >= 0 ? source : Tab);
             State.Index = (sourceIndex >= 0 ? sourceIndex : State.Index) + 1;
-            State.Tabs.Insert(State.Index, copy);
+            InsertOpenTab(State.Index, copy);
             Switched();
         }
         public void AddTab(string path, bool copyView, FolderVisit visit = null)
@@ -970,7 +997,7 @@ namespace TabExplorer
             var t = copyView ? Tab.NewWithView(path) : new FolderTab(path);
             if (visit != null) visit.Restore(t);
             t.Opener = new WeakReference<FolderTab>(Tab);
-            State.Tabs.Insert(++State.Index, t);
+            InsertOpenTab(++State.Index, t);
             Switched();
         }
         void Switched(bool rebuild = true)
@@ -1028,7 +1055,16 @@ namespace TabExplorer
         internal bool CanReopenTab { get { return recentlyClosed.Count > 0; } }
         public void ReopenTab()
         {
-            if(CanReopenTab)ReopenClosed(recentlyClosed[recentlyClosed.Count-1].Value);
+            if (CanReopenTab)
+            {
+                ReopenClosed(recentlyClosed[recentlyClosed.Count - 1].Value);
+                return;
+            }
+            var others = host.Panes.Where(p => p.Live && p.CanReopenTab).ToArray();
+            if (others.Length == 1)
+                host.TabHint("この枠に履歴はありません。Alt+" + (Array.IndexOf(host.Panes, others[0]) + 1) +
+                             " で枠を切り替えて Ctrl+Shift+T で戻せます");
+            else host.TabHint("この枠に戻せるタブはありません");
         }
 
         internal void ReopenClosed(FolderTab wanted)
@@ -1459,6 +1495,7 @@ namespace TabExplorer
                 tab.Opener = opener;
                 return tab;
             }).ToList();
+            AdjustClosedSlots(State.Index + 1, tabs.Count);
             State.Tabs.InsertRange(State.Index + 1, tabs);
             State.Index++;
             Switched();
@@ -1611,6 +1648,7 @@ namespace TabExplorer
             noMatches.Visible = false;
             host.PreviewSelectionChanged(this);
             List.VirtualListSize = 0;
+            hiddenItems = 0;
             all = rows = new Entry[0];
             ResetQueue();
         }
@@ -1761,6 +1799,7 @@ namespace TabExplorer
                     if (next != null && next.Pending) change.Start();
                 }
                 string currentVolume = null;
+                int hidden = 0;
                 var data = await Task.Run(async delegate {
                     await readers.WaitAsync(token).ConfigureAwait(false);
                     try
@@ -1773,9 +1812,13 @@ namespace TabExplorer
                             token.ThrowIfCancellationRequested();
                             try
                             {
-                                if ((f.Attributes & FileAttributes.System) == 0 &&
-                                    (showHidden || (f.Attributes & FileAttributes.Hidden) == 0))
+                                if ((f.Attributes & FileAttributes.System) == 0)
                                 {
+                                    if (!showHidden && (f.Attributes & FileAttributes.Hidden) != 0)
+                                    {
+                                        hidden++;
+                                        continue;
+                                    }
                                     var entry = Entry.From(f, currentVolume);
                                     // A directory can be replaced while retaining its old timestamp.
                                     // Only recheck notified covers, and only read pixels on demand.
@@ -1810,6 +1853,7 @@ namespace TabExplorer
                     return;
                 if (preserve)
                     Remember();
+                hiddenItems = hidden;
                 all = data;
                 // Even an empty folder needs an identity for incoming file notifications.
                 listingVolume = currentVolume;
@@ -1963,14 +2007,24 @@ namespace TabExplorer
             int room = Math.Max(0, List.ClientSize.Height - top);
             int height = Math.Min(room, Font.Height * 2 + LogicalToDeviceUnits(12));
             int width = Math.Min(List.ClientSize.Width, LogicalToDeviceUnits(280));
-            string link = "絞り込みを解除";
+            bool hiddenOnly = all.Length == 0 && hiddenItems > 0;
+            string reason = hiddenOnly ? String.Format("隠し項目が {0:N0} 件あります", hiddenItems) :
+                all.Length == 0 ? emptyMessage.Text : "一致する項目がありません";
             string hint = height >= Font.Height * 2 + 3 && width >= LogicalToDeviceUnits(206)
-                ? "一致する項目がありません\n" : "";
+                ? reason + "\n" : "";
+            const string reset = "絞り込みを解除", show = "隠し項目を表示";
+            string actions = hiddenOnly ? show : reset;
+            bool both = hiddenOnly && !String.IsNullOrEmpty(Tab.Filter) &&
+                TextRenderer.MeasureText(show + "　" + reset, Font).Width + LogicalToDeviceUnits(8) <= width;
+            if (both) actions += "　" + reset;
             noMatches.BackColor = List.BackColor;
             noMatches.ForeColor = ExplorerColors.SecondaryInk;
             noMatches.LinkColor = ExplorerColors.Accent;
-            noMatches.Text = hint + link;
-            noMatches.LinkArea = new LinkArea(hint.Length, link.Length);
+            noMatches.AccessibleName = reason + "　" + actions;
+            noMatches.Links.Clear();
+            noMatches.Text = hint + actions;
+            noMatches.Links.Add(hint.Length, hiddenOnly ? show.Length : reset.Length, hiddenOnly ? "hidden" : "reset");
+            if (both) noMatches.Links.Add(hint.Length + show.Length + 1, reset.Length, "reset");
             noMatches.SetBounds((List.ClientSize.Width - width) / 2, top + (room - height) / 2, width, height);
         }
         void UpdateFilterCaption()
@@ -2086,14 +2140,18 @@ namespace TabExplorer
                 selectionNames = String.Join("\n", names) + (selected > 3 ? "\nほか" + (selected - 3) + "件" : "");
             }
             if (review != null) count = review;
-            bool noMatch = !String.IsNullOrEmpty(Tab.Filter) && rows.Length == 0;
+            bool hiddenOnly = all.Length == 0 && hiddenItems > 0;
+            bool noMatch = rows.Length == 0 && (hiddenOnly || !String.IsNullOrEmpty(Tab.Filter));
             if (noMatch) PlaceNoMatches();
             noMatches.Visible = noMatch;
             bool empty = !noMatch && rows.Length == 0;
             if (empty) PlaceEmptyMessage();
             emptyMessage.Visible = empty;
-            if (empty)
-                count = "このフォルダーは空です";
+            if (all.Length == 0)
+            {
+                count = hiddenOnly ? String.Format("隠し項目 {0:N0} 件", hiddenItems) : emptyMessage.Text;
+                if (!String.IsNullOrEmpty(Tab.Filter)) count += "　絞り込み中　Esc で解除";
+            }
             else if (rows.Length == 0)
                 count += "　該当なし　Esc で絞り込み解除";
             SetStatus(Tab.ShowHidden ? "隠し項目を表示中　" + count : count, false, selectionNames);
