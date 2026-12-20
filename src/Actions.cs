@@ -27,7 +27,7 @@ namespace TabExplorer
         void MoveItems(IntPtr items, IntPtr target);
         void CopyItem(IntPtr item, IntPtr target, [MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr sink);
         void CopyItems(IntPtr items, IntPtr target);
-        void DeleteItem(IntPtr item, IntPtr sink);
+        void DeleteItem(IntPtr item, IMoveProgress sink);
         void DeleteItems(IntPtr items);
         void NewItem(IntPtr target, uint attrs, [MarshalAs(UnmanagedType.LPWStr)] string name,
                      [MarshalAs(UnmanagedType.LPWStr)] string template, IntPtr sink);
@@ -78,7 +78,7 @@ namespace TabExplorer
                                                      target, StringComparison.OrdinalIgnoreCase));
         }
 
-        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null, Entry singleFile = null)
+        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null, Entry singleFile = null, RecycleBatch deleted = null)
         {
             var result = new TaskCompletionSource<bool>();
             var thread = new Thread(delegate() {
@@ -93,7 +93,11 @@ namespace TabExplorer
                     IntPtr target = IntPtr.Zero;
                     try
                     {
-                        op.SetOperationFlags(0x40u | (recycle ? 0x80000u : 0)); // Undo and recycle-on-delete.
+                        // The shell progress window can take the keyboard while a single
+                        // file is being recycled. Keep warnings and confirmations enabled.
+                        const uint AllowUndo = 0x40, RecycleOnDelete = 0x80000, Silent = 0x4;
+                        op.SetOperationFlags(AllowUndo | (recycle ? RecycleOnDelete : 0) |
+                                             (singleFile != null ? Silent : 0));
                         if (!recycle)
                             target = Item(destination);
                         for (int i = 0; i < files.Length; i++)
@@ -102,7 +106,7 @@ namespace TabExplorer
                             try
                             {
                                 if (recycle)
-                                    op.DeleteItem(source, IntPtr.Zero);
+                                    op.DeleteItem(source, deleted == null ? null : new MoveItemProgress(deleted, i));
                                 else if (move)
                                     op.MoveItem(source, target, null, receipt == null ? null : new MoveItemProgress(receipt, i));
                                 else

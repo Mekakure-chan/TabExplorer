@@ -660,6 +660,7 @@ namespace TabExplorer
             AddCommand(ops, "新しいフォルダー", NewFolder, "Ctrl+Shift+N");
             var edit = new ToolStripMenuItem("編集");
             ops.DropDownItems.Add(edit);
+            var undoDelete = AddCommand(edit, "削除を元に戻す", UndoRecycle, "Ctrl+Z");
             var copyCommand = AddCommand(edit, "コピー", () => Copy(false), "Ctrl+C");
             var cutCommand = AddCommand(edit, "切り取り", () => Copy(true), "Ctrl+X");
             Action pasteFromMenu = null;
@@ -703,6 +704,8 @@ namespace TabExplorer
             {
                 guide.Available = Model.HideHelp;
                 int selected = Active.List.SelectedIndices.Count;
+                undoDelete.Available = recycling || recycleHistory.Count > 0;
+                undoDelete.Enabled = undoDelete.Available && !restoring && (recycling || !IsTransferring);
                 singleAtOpen = selected == 1 ? Active.RecycleSelection() : null;
                 var previous = Active.PreviousTab;
                 previousTab.Enabled = previous != null;
@@ -722,7 +725,8 @@ namespace TabExplorer
                 pasteFromMenu = pasteCommand.Enabled ? MenuPaste(Active, Active.Tab, Active.Tab.Path) : null;
                 renameCommand.Available = renameCommand.Enabled = selected == 1;
                 copyCommand.Available = cutCommand.Available = deleteCommand.Available = selected > 0;
-                copyCommand.Enabled = cutCommand.Enabled = deleteCommand.Enabled = selected > 0;
+                copyCommand.Enabled = cutCommand.Enabled = selected > 0;
+                deleteCommand.Enabled = selected > 0 && !recycling && !restoring;
             };
             ops.ToolTipText = "タブ、ファイルの操作と移動履歴";
             ops.AccessibleName = "操作";
@@ -1659,7 +1663,7 @@ internal async void Transfer(string[] files, string dest, bool move, bool recycl
     await TransferAsync(files, dest, move, recycle);
 }
 internal async Task<bool> TransferAsync(string[] files, string dest, bool move, bool recycle, MoveReceipt receipt = null,
-                                        Entry singleFile = null)
+                                        Entry singleFile = null, RecycleBatch deleted = null)
 {
     if (files.Length == 0)
         return false;
@@ -1670,7 +1674,7 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
     try
     {
         bool ok;
-        if (batch == null) ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile);
+        if (batch == null) ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile, deleted);
         else
         {
             pendingMoves.Add(batch);
@@ -1830,6 +1834,7 @@ async void PasteInto(string destination, uint? expectedSequence = null)
 }
 async void Delete()
 {
+    if (recycling || restoring) return;
     var pane = Active;
     var tab = pane.Tab;
     string origin = tab.Path;
@@ -1846,8 +1851,7 @@ async void Delete()
         TabHint("一覧が変わったため中止しました。対象を確認して選び直してください");
         return;
     }
-    await TransferAsync(items.Select(item => item.Path).ToArray(), null, false, true,
-                        singleFile: reviewNeeded ? null : items[0]);
+    await RecycleItems(items, reviewNeeded ? null : items[0]);
 }
         void RenameSelection()
         {
@@ -2117,6 +2121,11 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     }
     if (address.Focused || filter.Focused)
         return base.ProcessCmdKey(ref msg, key);
+    if (key == (Keys.Control | Keys.Z))
+    {
+        if ((msg.LParam.ToInt64() & 0x40000000L) == 0) UndoRecycle();
+        return true;
+    }
     if (key == Keys.Back && Active.List.Focused)
     {
         if ((msg.LParam.ToInt64() & 0x40000000L) == 0)

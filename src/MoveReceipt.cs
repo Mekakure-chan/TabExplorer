@@ -136,6 +136,12 @@ namespace TabExplorer
     public sealed class MoveItemProgress : IMoveProgress
     {
         readonly MoveReceipt receipt;
+        readonly RecycleBatch deleted;
+        internal MoveItemProgress(RecycleBatch deleted, int index)
+        {
+            this.deleted = deleted;
+            this.index = index;
+        }
         readonly int index;
 
         internal MoveItemProgress(MoveReceipt receipt, int index)
@@ -147,6 +153,7 @@ namespace TabExplorer
         // The shell supplies the actual item after collision handling. A skipped item has no new location.
         public void PostMoveItem(uint flags, IntPtr src, IntPtr dest, IntPtr name, int result, IMovedShellItem item)
         {
+            if (receipt == null) return;
             const int CopyEngineMerge = 0x00270006;
             if (result == CopyEngineMerge) { receipt.BeginMerge(index); return; }
             if (result < 0 || item == null) return;
@@ -170,7 +177,11 @@ namespace TabExplorer
         public void PreCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name) {}
         public void PostCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name, int result, IntPtr item) {}
         public void PreDeleteItem(uint flags, IntPtr src) {}
-        public void PostDeleteItem(uint flags, IntPtr src, int result, IntPtr item) {}
+        public void PostDeleteItem(uint flags, IntPtr src, int result, IntPtr item)
+        {
+            if (deleted != null && result >= 0 && item != IntPtr.Zero)
+                deleted.Capture(index, item);
+        }
         public void PreNewItem(uint flags, IntPtr dest, IntPtr name) {}
         public void PostNewItem(uint flags, IntPtr dest, IntPtr name, IntPtr template, uint attrs, int result, IntPtr item) {}
         public void UpdateProgress(uint total, uint done) {}

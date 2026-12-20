@@ -333,6 +333,13 @@ namespace TabExplorer
                 var reviewed = p.RecycleSelection();
                 Assert(reviewed.Length == 1 && reviewed[0].Name == "b.png" && p.StillSelected(reviewed),
                     "unchanged recycle selection accepted");
+                var restorePath = Path.Combine(source, "unused.txt");
+                Assert(Actions.MissingFromExistingFolder(restorePath) &&
+                    !Actions.MissingFromExistingFolder(reviewed[0].Path) && !Actions.MissingFromExistingFolder(childFolder),
+                    "undo accepts a free name but never an existing file or directory");
+                Assert(!Actions.MissingFromExistingFolder(Path.Combine(restorePath, "lost.txt")),
+                    "undo does not recreate a missing parent");
+                Assert(!enabled("削除を元に戻す"), "no undo command before the first recycle");
                 var folderEntry = new Entry { Folder = true };
                 Assert(!RecycleReview.Required(reviewed) && reviewed[0].MatchesRecycleFile(reviewed[0].Path),
                     "single listed file goes directly to recycle bin");
@@ -703,6 +710,28 @@ namespace TabExplorer
                     }
                     finally { Clipboard.Clear(); }
                 }
+                // Exercise a real shell receipt only inside the disposable test folder.
+                string undoDir = Directory.CreateDirectory(Path.Combine(dir, "undo")).FullName;
+                string undoFile = Path.Combine(undoDir, "sample.txt");
+                File.WriteAllText(undoFile, "original");
+                p.AddTab(undoDir, false);
+                await Until(() => !p.ListingChanging && p.List.VirtualListSize == 1 &&
+                    RowNamed(p, "sample.txt") == 0, 5000, "undo fixture ready");
+                p.List.SelectedIndices.Add(0);
+                Assert(p.Selection().SequenceEqual(new[]{undoFile}), "only the isolated undo fixture is selected");
+                Command(w, Keys.Delete);
+                await Until(() => !w.IsTransferring && !File.Exists(undoFile), 8000, "recycle test file");
+                Assert(enabled("削除を元に戻す"), "successful recycle enables undo");
+                File.WriteAllText(undoFile, "new");
+                Command(w, Keys.Control | Keys.Z);
+                await Until(() => !w.IsTransferring, 8000, "check undo collision");
+                Assert(File.ReadAllText(undoFile) == "new" && enabled("削除を元に戻す"),
+                    "conflict retains the new file and keeps undo available");
+                File.Move(undoFile, Path.Combine(undoDir, "new.txt"));
+                Command(w, Keys.Control | Keys.Z);
+                await Until(() => !w.IsTransferring && File.Exists(undoFile), 8000, "retry undo");
+                Assert(File.ReadAllText(undoFile) == "original" && !enabled("削除を元に戻す"),
+                    "original bytes restored exactly once");
                 w.Close();
                 await Until(() => w.IsDisposed, 5000, "menu test closed");
             }
