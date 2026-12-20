@@ -1057,21 +1057,29 @@ namespace TabExplorer
             State.Index=position;
             Switched();
         }
-        public bool NavigateAddress(string input, bool newTab = false)
+        internal void RevealAddressFile(string path, bool newTab)
         {
-            try
+            string parent = Path.GetDirectoryName(path);
+            bool same = String.Equals(parent, FolderAddress.TrimEndSeparators(Tab.Path), StringComparison.OrdinalIgnoreCase);
+            bool excluded = same && !String.IsNullOrEmpty(Tab.Filter) && !SearchTerms.NameFilter(Tab.Filter)(Path.GetFileName(path));
+            if (same && !newTab && !excluded)
             {
-                string path = FolderAddress.Resolve(input, Tab.Path);
-                if (path == null) return false;
-                if (newTab) AddTab(path, true);
-                else Navigate(path);
-                return true;
+                // Reuse the visible list. A newly created file may precede the watcher event.
+                int index = Array.FindIndex(rows, row => String.Equals(row.Path, path, StringComparison.OrdinalIgnoreCase));
+                if (!loaded || index < 0 || index >= List.VirtualListSize)
+                    RevealCreatedFolder(path, false);
+                else
+                {
+                    List.SelectedIndices.Clear();
+                    List.Items[index].Selected = true;
+                    List.Items[index].Focused = true;
+                    List.EnsureVisible(index);
+                }
+                return;
             }
-            catch (Exception e)
-            {
-                host.Error(e);
-                return false;
-            }
+            var visit = new FolderVisit(parent) { Anchor = path, FocusedPath = path, Selected = new[] { path } };
+            OpenLocation(visit, newTab || excluded);
+            if (excluded && !newTab) host.TabHint("絞り込みを残して、隣のタブで表示します");
         }
         public void Navigate(string folder)
         {

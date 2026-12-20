@@ -45,7 +45,8 @@ namespace TabExplorer
         int orderStyle, shownOrder = -1;
         readonly ToolStripButton back, forward, up;
         readonly FolderTrail trail;
-        readonly TextBox address = new TextBox { AccessibleName = "フォルダーのアドレス" };
+        readonly TextBox address = new TextBox { AccessibleName = "フォルダーのアドレス",
+            AccessibleDescription = "ファイルのパスを入力すると、そのファイルを一覧で選択します" };
         readonly SearchField filter = new SearchField("名前で絞り込み", "絞り込み", "入力欄の絞り込みを解除")
             { AccessibleName = "名前で絞り込み" };
         const int SaveDelay = 650, SaveRetryDelay = 10000;
@@ -447,7 +448,13 @@ namespace TabExplorer
             trail.ShowParents = ShowParents;
             address.Controls.Add(trail);
             address.GotFocus += (s, e) => trail.Visible = false;
-            address.LostFocus += (s, e) => trail.Visible = address.Text == trail.CurrentPath;
+            address.TextChanged += (s, e) => CancelAddressCheck();
+            address.LostFocus += (s, e) => {
+                CancelAddressCheck();
+                if (closing || Active == null || IsDisposed) return;
+                address.Text = Active.Tab.Path;
+                trail.Visible = true;
+            };
             var addressHost = new ToolStripControlHost(address) { AutoSize = false, Margin = new Padding(5, 4, 5, 4) };
             bar.Items.Add(addressHost);
             // ToolStrip can invoke the hovered command on Enter even while an editor has focus.
@@ -457,13 +464,12 @@ namespace TabExplorer
             };
             address.PreviewKeyDown += editKey;
             filter.PreviewKeyDown += editKey;
-            address.KeyDown += (s, e) =>
+            address.KeyDown += async (s, e) =>
             {
                 if (e.KeyCode == Keys.Enter)
                 {
                     e.SuppressKeyPress = true;
-                    string value = address.Text;
-                    if (Active.NavigateAddress(value, e.Control)) Active.List.Focus();
+                    await NavigateAddress(address.Text, e.Control);
                 }
                 else if (e.KeyCode == Keys.Escape)
                 {
@@ -1414,6 +1420,72 @@ namespace TabExplorer
             trail.ShowPath(path);
             viewTips.SetToolTip(trail, path + "\n上位階層の一覧  Alt+↓　パスを編集  Ctrl+L\n上位フォルダーを Ctrl+クリックで隣のタブに開く");
         }
+        int addressRequest;
+        string addressHint;
+        void CancelAddressCheck()
+        {
+            addressRequest++;
+            if (!closing && !IsDisposed && tabHintVisible && addressHint != null && OperationMessage == addressHint)
+                OperationMessage = "";
+            addressHint = null;
+        }
+        internal async Task NavigateAddress(string input, bool newTab)
+        {
+            CancelAddressCheck();
+            int request = addressRequest;
+            var pane = Active;
+            var tab = pane.Tab;
+            string origin = tab.Path;
+            string path = null, error = null;
+            FileAttributes attributes = FileAttributes.Directory;
+            try
+            {
+                path = FolderAddress.Resolve(input, origin);
+                if (path == null) error = "フォルダーかファイルの場所を入力してください";
+                // Enter on the current folder only returns focus to the list.
+                else if (newTab || !String.Equals(path, FolderAddress.TrimEndSeparators(origin), StringComparison.OrdinalIgnoreCase))
+                {
+                    await Task.Yield();
+                    if (request != addressRequest || closing || IsDisposed) return;
+                    attributes = await Task.Run(() => {
+                        // Bare UNC shares can be listed even when attribute lookup fails.
+                        if (path.StartsWith(@"\\") && path.Length == Path.GetPathRoot(path).Length)
+                        {
+                            Directory.EnumerateFileSystemEntries(path).Any();
+                            return FileAttributes.Directory;
+                        }
+                        return File.GetAttributes(path);
+                    });
+                }
+            }
+            catch (UnauthorizedAccessException) { error = "この場所にアクセスできません"; }
+            catch (PathTooLongException) { error = "パスが長すぎます"; }
+            catch (IOException) { error = "場所が見つからないか、読み取れません"; }
+            catch (ArgumentException) { error = "パスの形式を確認してください"; }
+            catch (NotSupportedException) { error = "パスの形式を確認してください"; }
+            catch (System.Security.SecurityException) { error = "この場所にアクセスできません"; }
+
+            // A slow drive must never take focus back after editing or switching tabs.
+            if (closing || IsDisposed || request != addressRequest || pane != Active ||
+                !pane.Live || pane.Tab != tab || origin != tab.Path) return;
+            bool file = (attributes & FileAttributes.Directory) == 0;
+            if (file && (attributes & FileAttributes.System) != 0)
+                error = "システムファイルは一覧に表示できません";
+            else if (file && !tab.ShowHidden && (attributes & FileAttributes.Hidden) != 0)
+                error = "「表示」で「隠し項目を表示」を有効にしてください";
+            if (error != null)
+            {
+                addressHint = error + "　Esc で元の場所に戻る";
+                TabHint(addressHint, error);
+                return;
+            }
+            FlushFilter();
+            if (file) pane.RevealAddressFile(path, newTab);
+            else if (newTab) pane.AddTab(path, true);
+            else pane.Navigate(path);
+            if (pane.Tab == tab && origin == tab.Path) pane.FocusFiles();
+        }
+
         void ShowAddress(string path)
         {
             UpdateTrail(path);

@@ -152,6 +152,37 @@ namespace TabExplorer
             Assert(pane.Tab != sourceTab && pane.Tab.Path == child, "Ctrl+T uses current location, not an address draft");
             pane.CloseTab(pane.Tab);
             await Until(() => pane.Tab == sourceTab && pane.List.VirtualListSize == 1, 5000, "original filter intact");
+            var selected = Path.Combine(child, "画像メモ.txt");
+            int visits = sourceTab.Back.Count;
+            Command(w, Keys.Control | Keys.L);
+            address.Text = "存在しない場所";
+            await w.NavigateAddress(address.Text, false);
+            Assert(address.Focused && address.Text == "存在しない場所" && pane.Tab == sourceTab &&
+                sourceTab.Path == child && sourceTab.Back.Count == visits && filter.Text == "画像" &&
+                pane.Selection().SequenceEqual(new[]{selected}), "invalid address preserves location, filter, history and selection");
+            Command(w, Keys.Control | Keys.F);
+            Assert(filter.Focused && address.Text == child, "leaving invalid address restores current path");
+            Command(w, Keys.Control | Keys.L);
+            address.Text = "一覧.txt";
+            var pending = w.NavigateAddress(address.Text, true);
+            address.Text = "訂正中";
+            await pending;
+            Assert(address.Text == "訂正中" && pane.Tab == sourceTab && pane.State.Tabs.Count == initialCount,
+                "new address draft cancels pending navigation");
+            address.Text = "一覧.txt";
+            EditorKey(address, Keys.Enter);
+            await Until(() => pane.Tab != sourceTab && pane.List.VirtualListSize == 2, 5000, "reveal filtered file");
+            Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(child, "一覧.txt")}) &&
+                pane.Tab.Path == child && pane.Tab.Filter == "" && sourceTab.Filter == "画像",
+                "file excluded by filter is selected in adjacent unfiltered tab");
+            pane.CloseTab(pane.Tab);
+            await Until(() => pane.Tab == sourceTab && pane.List.VirtualListSize == 1, 5000, "return from file address");
+            pane.List.SelectedIndices.Clear();
+            Command(w, Keys.Control | Keys.L);
+            address.Text = "\"" + selected + "\"";
+            await w.NavigateAddress(address.Text, false);
+            Assert(pane.List.Focused && pane.Tab == sourceTab && pane.Selection().SequenceEqual(new[]{selected}) &&
+                sourceTab.Filter == "画像" && sourceTab.Back.Count == visits, "matching file selected in place without history entry");
             w.ClearPaneFilter(pane);
             pane.List.SelectedIndices.Clear();
             Command(w, Keys.Control | Keys.F);
@@ -283,11 +314,12 @@ namespace TabExplorer
             };
             var address = w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripControlHost>()
                 .Select(h => h.Control).OfType<TextBox>().Single(b => b.AccessibleName.Contains("アドレス"));
-            Action<string> enter = value => {
+            Func<string, Task> enter = async value => {
                 Command(w, Keys.Control | Keys.L);
                 address.Text = value;
                 typeof(Control).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic)
                     .Invoke(address, new object[]{new KeyEventArgs(Keys.Enter)});
+                await Until(() => pane.List.Focused, 5000, "address navigation completed");
             };
             try
             {
@@ -300,15 +332,15 @@ namespace TabExplorer
                 await Until(() => pane.List.VirtualListSize == 1, 5000, "open selected folder");
                 check(pane.Tab.Path == literal && RowNamed(pane, "literal.txt") == 0 &&
                     pane.State.Tabs[pane.State.Index - 1] == pinned, "literal percent folder opens in adjacent tab");
-                enter(parent);
-                enter(literal);
+                await enter(parent);
+                await enter(literal);
                 check(pane.Tab.Path == literal, "absolute address with embedded variable stays literal");
-                enter("%" + variable + "_ROOT%\\" + token);
+                await enter("%" + variable + "_ROOT%\\" + token);
                 check(pane.Tab.Path == literal, "expand leading alias while retaining literal child");
-                enter("\"" + other + "\\\"");
+                await enter("\"" + other + "\\\"");
                 check(pane.Tab.Path == other, "quoted spaced address opens exact folder");
                 int backCount = pane.Tab.Back.Count;
-                enter(other);
+                await enter(other);
                 check(pane.Tab.Back.Count == backCount, "trailing separator creates no duplicate history");
                 // Older sessions can already contain the trailing separator.
                 pane.AddTab(other + "\\", false);
@@ -316,12 +348,12 @@ namespace TabExplorer
                 await Until(() => pane.List.VirtualListSize > 0, 5000, "parent contents");
                 check(pane.Tab.Path == parent && pane.Selection().SequenceEqual(new[]{other}),
                     "up from old trailing-separator tab selects child in real parent");
-                enter(other.Substring(Path.GetPathRoot(other).Length - 1));
+                await enter(other.Substring(Path.GetPathRoot(other).Length - 1));
                 check(pane.Tab.Path == other, "root-relative address uses active volume");
-                enter(parent);
-                enter(Path.GetPathRoot(parent).Substring(0, 2) + "展開先");
+                await enter(parent);
+                await enter(Path.GetPathRoot(parent).Substring(0, 2) + "展開先");
                 check(pane.Tab.Path == other, "drive-relative address uses active folder on same volume");
-                enter("..");
+                await enter("..");
                 check(pane.Tab.Path == parent, "ordinary relative parent still resolves against current tab");
                 check(FolderAddress.Resolve("c:", @"C:\working\sub") == @"C:\" &&
                       FolderAddress.Resolve("D:", @"C:\working\sub") == @"D:\" &&

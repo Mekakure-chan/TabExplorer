@@ -366,7 +366,8 @@ namespace TabExplorer
                     other.Tab != source.Tab && other.Tab.Pictures && source.Tab.Pinned, "independent cross-pane copy");
                 other.CloseTab(other.Tab);
                 Assert(other.Tab == original, "closing cross-pane copy returns to prior destination tab");
-                source.NavigateAddress(src, true);
+                source.FocusFiles();
+                await w.NavigateAddress(src, true);
                 Assert(source.State.Index == 1 && !source.Tab.Pinned && source.Tab.Path == src,
                     "explicit new address tab even for the current path");
                 source.CloseTab(source.Tab);
