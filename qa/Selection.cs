@@ -244,6 +244,42 @@ namespace TabExplorer
             window.ClearPaneFilter(pane);
             Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(names,"移動候補")}),
                 "immediate clear finds rename among other matches");
+            var probe = Directory.CreateDirectory(Path.Combine(root, "name-reveal")).FullName;
+            var hidden = Directory.CreateDirectory(Path.Combine(probe, "新しいフォルダー")).FullName;
+            File.SetAttributes(hidden, FileAttributes.Hidden);
+            string systemFile = Path.Combine(probe, "新しいフォルダー (2)");
+            File.WriteAllText(systemFile, "occupied");
+            File.SetAttributes(systemFile, FileAttributes.System);
+            foreach (string leaf in new[] { "候補A.txt", "候補B.txt", "候補C.txt" })
+                File.WriteAllText(Path.Combine(probe, leaf), leaf);
+            pane.AddTab(probe, false);
+            var working = pane.Tab;
+            await Until(() => pane.List.VirtualListSize == 3, 5000, "hidden naming conflicts");
+            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", null, (form, box) => {
+                Assert(box.SelectedText == "新しいフォルダー (3)" && File.ReadAllText(systemFile) == "occupied",
+                    "folder suggestion skips hidden and system entries without displaying them");
+            });
+            pane.Filter("候補");
+            pane.List.SelectedIndices.Add(RowNamed(pane, "候補A.txt"));
+            await NameDialog(pane, Keys.F2, "名前の変更", "確定A.txt");
+            await Until(() => pane.List.VirtualListSize == 2 && working.PendingRenameReveal != null, 5000, "filtered rename pending");
+            pane.AddTab(probe, true);
+            var duplicate = pane.Tab;
+            Assert(duplicate.PendingRenameReveal == null, "new tab does not inherit pending rename");
+            pane.CloseTab(duplicate);
+            await Until(() => pane.Tab == working && pane.List.VirtualListSize == 2, 5000, "back to rename source");
+            window.ClearPaneFilter(pane);
+            Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(probe, "確定A.txt")}) &&
+                working.PendingRenameReveal == null, "clearing filter after switching tabs reveals renamed item exactly once");
+            pane.Filter("候補");
+            pane.List.SelectedIndices.Add(RowNamed(pane, "候補B.txt"));
+            await NameDialog(pane, Keys.F2, "名前の変更", "確定B.txt");
+            await Until(() => pane.List.VirtualListSize == 1 && working.PendingRenameReveal != null, 5000, "second filtered rename");
+            pane.List.SelectedIndices.Add(0);
+            window.ClearPaneFilter(pane);
+            Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(probe, "候補C.txt")}) &&
+                working.PendingRenameReveal == null, "later selection wins over a hidden rename");
+            pane.CloseTab(working);
             pane.SelectTab(oldPane);
             other.SelectTab(oldOther);
             window.ActivatePane(window.Panes[0]);

@@ -123,7 +123,12 @@ namespace TabExplorer
             UpdateHistory(tab.Forward);
             // A move removes a row from its parent. Only relocate selections
             // inside a folder that itself changed path.
-            if (IsMove && !Includes(tab.Path)) return;
+            if (IsMove && !Includes(tab.Path))
+            {
+                if (Includes(tab.PendingRenameReveal)) tab.PendingRenameReveal = null;
+                return;
+            }
+            tab.PendingRenameReveal = Map(tab.PendingRenameReveal);
             tab.Path = Map(tab.Path);
             tab.Anchor = Map(tab.Anchor);
             tab.FocusedPath = Map(tab.FocusedPath);

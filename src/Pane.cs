@@ -877,6 +877,7 @@ namespace TabExplorer
                     if (t == Tab) host.ClearPaneFilter(this);
                     else
                     {
+                        t.PendingRenameReveal = null;
                         t.Filter = "";
                         RenderTabs();
                         host.Dirty();
@@ -1452,6 +1453,8 @@ namespace TabExplorer
                 Tab.Anchor = Tab.FocusedPath = reveal;
                 Tab.AnchorY = 0;
             }
+            if (reveal != null || String.IsNullOrEmpty(value) || value != Tab.Filter)
+                Tab.PendingRenameReveal = null;
             Tab.Filter = value;
             UpdateFilterCaption();
             Apply();
@@ -1648,6 +1651,7 @@ namespace TabExplorer
             noMatches.Visible = false;
             host.PreviewSelectionChanged(this);
             List.VirtualListSize = 0;
+            suggestedFolderName = FolderStem;
             hiddenItems = 0;
             all = rows = new Entry[0];
             ResetQueue();
@@ -1679,14 +1683,15 @@ namespace TabExplorer
             }
             await host.TrackRead(path, ReadDirectory(remember));
         }
-        internal string SuggestFolderName()
+        const string FolderStem = "新しいフォルダー";
+        string suggestedFolderName = FolderStem;
+        internal string SuggestedFolderName { get { return suggestedFolderName; } }
+        static string SuggestFolderName(HashSet<string> names)
         {
-            const string stem = "新しいフォルダー";
-            var names = new HashSet<string>(all.Select(entry => entry.Name), StringComparer.OrdinalIgnoreCase);
-            if (!names.Contains(stem)) return stem;
+            if (!names.Contains(FolderStem)) return FolderStem;
             for (int i = 2; ; i++)
             {
-                string candidate = stem + " (" + i + ")";
+                string candidate = FolderStem + " (" + i + ")";
                 if (!names.Contains(candidate)) return candidate;
             }
         }
@@ -1695,6 +1700,7 @@ namespace TabExplorer
         {
             // Replace the old list before accepting another command (notably F2).
             // Anchor by path because sorting and a watcher notification can both move the row.
+            Tab.PendingRenameReveal = null;
             if (keepSelection) Remember();
             else
             {
@@ -1800,11 +1806,13 @@ namespace TabExplorer
                 }
                 string currentVolume = null;
                 int hidden = 0;
+                string suggestion = FolderStem;
                 var data = await Task.Run(async delegate {
                     await readers.WaitAsync(token).ConfigureAwait(false);
                     try
                     {
                         var entries = new List<Entry>();
+                        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         currentVolume = ThumbnailCache.Volume(path);
                         var changedCovers = new List<string>();
                         foreach (var f in new DirectoryInfo(path).EnumerateFileSystemInfos())
@@ -1812,6 +1820,9 @@ namespace TabExplorer
                             token.ThrowIfCancellationRequested();
                             try
                             {
+                                // Hidden and system entries also occupy names. Keep only potential
+                                // collisions during this scan, never a second directory listing.
+                                if (f.Name.StartsWith(FolderStem, StringComparison.Ordinal)) usedNames.Add(f.Name);
                                 if ((f.Attributes & FileAttributes.System) == 0)
                                 {
                                     if (!showHidden && (f.Attributes & FileAttributes.Hidden) != 0)
@@ -1840,6 +1851,7 @@ namespace TabExplorer
                             {
                             }
                         }
+                        suggestion = SuggestFolderName(usedNames);
                         if (changedCovers.Count > 0)
                             host.Cache.CoversChanged(path, changedCovers, currentVolume);
                         return entries.ToArray();
@@ -1853,6 +1865,7 @@ namespace TabExplorer
                     return;
                 if (preserve)
                     Remember();
+                suggestedFolderName = suggestion;
                 hiddenItems = hidden;
                 all = data;
                 // Even an empty folder needs an identity for incoming file notifications.
@@ -2118,7 +2131,11 @@ namespace TabExplorer
                 ? String.Format("{0:N0} 項目", rows.Length)
                 : String.Format("{0:N0} / {1:N0} 項目", rows.Length, all.Length);
             int selected = List.SelectedIndices.Count;
-            if (selected > 0) count += String.Format("　{0:N0} 件選択", selected);
+            if (selected > 0)
+            {
+                Tab.PendingRenameReveal = null;
+                count += String.Format("　{0:N0} 件選択", selected);
+            }
             if (selected > 0 && selected <= 500 && List.VirtualListSize == rows.Length)
             {
                 long bytes = 0;

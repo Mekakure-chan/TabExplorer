@@ -248,7 +248,7 @@ namespace TabExplorer
             set { SetResult(value, null); }
         }
         bool tabHintVisible;
-        string filteredRenamePath;
+        bool renameHintVisible;
         internal void TabHint(string message, string compact = null)
         {
             // Do not hide an interrupted cut/paste or an ongoing transfer.
@@ -261,7 +261,7 @@ namespace TabExplorer
         {
             resultTimeout.Stop();
             tabHintVisible = false;
-            filteredRenamePath = null;
+            renameHintVisible = false;
             resultTimeout.Interval = 10000;
             retrySequence = null;
             operationMessage = message;
@@ -506,7 +506,8 @@ namespace TabExplorer
                 if (!updating && Active != null && Active == filterOwner && Active.Tab == filterTab)
                 {
                     BeginPaneAction();
-                    if (filteredRenamePath != null) OperationMessage = "";
+                    if (renameHintVisible) OperationMessage = "";
+                    filterTab.PendingRenameReveal = null;
                     // Persist the edit on its tab immediately. Only rebuilding the list is deferred.
                     filterTab.Filter = filter.Text.Trim();
                     Dirty();
@@ -1514,10 +1515,9 @@ namespace TabExplorer
         internal void ClearPaneFilter(Pane pane)
         {
             FlushFilter();
-            // During the rename notice, Esc can reveal the new name even when other
-            // matches remain. Never override a newer selection.
-            string reveal = pane == Active && pane.List.SelectedIndices.Count == 0 ? filteredRenamePath : null;
-            if (pane == Active && filteredRenamePath != null) OperationMessage = "";
+            // Keep the reveal on the originating tab, independently of the short status notice.
+            string reveal = pane.List.SelectedIndices.Count == 0 ? pane.Tab.PendingRenameReveal : null;
+            if (pane == Active && renameHintVisible) OperationMessage = "";
             pane.Filter("", reveal);
             pane.FocusFiles();
             var focused = pane.List.FocusedItem;
@@ -1865,6 +1865,14 @@ void Delete()
 }
         void RenameSelection()
         {
+            int count = Active.List.SelectedIndices.Count;
+            if (count != 1)
+            {
+                TabHint(count == 0 ? "名前を変更する項目を選んでください" :
+                    String.Format("{0:N0} 件選択中です。名前を変更する項目を 1 件だけ選んでください", count),
+                    "名前の変更は 1 件ずつです");
+                return;
+            }
             var paths = Active.Selection();
             if (paths.Length == 1) Rename(paths[0], Active.IsListedFile(paths[0]));
         }
@@ -1891,8 +1899,9 @@ void Delete()
                 String.Equals(Path.GetDirectoryName(src), tab.Path, StringComparison.OrdinalIgnoreCase) &&
                 !String.IsNullOrEmpty(tab.Filter) && !SearchTerms.NameFilter(tab.Filter)(updated))
             {
-                TabHint("名前を変更しました　「" + updated + "」は絞り込みの対象外です", "変更済み・絞り込みの対象外");
-                if (tabHintVisible) filteredRenamePath = Path.Combine(tab.Path, updated);
+                tab.PendingRenameReveal = Path.Combine(tab.Path, updated);
+                TabHint("「" + updated + "」に変更しました　Esc で絞り込みを解除して表示", "名前を変更しました　Esc で表示");
+                renameHintVisible = tabHintVisible;
             }
         }
         async Task PausePathReads(PathRename change)
@@ -1974,7 +1983,7 @@ void Delete()
             operations++;
             try
             {
-                Actions.EditName(this, path, pane.SuggestFolderName(), name => Task.Run(() =>
+                Actions.EditName(this, path, pane.SuggestedFolderName, name => Task.Run(() =>
                 {
                     // Only CreateDirectory decides whether the name is still free.
                     if (!CreateDirectory(Path.Combine(path, name), IntPtr.Zero))
@@ -1997,7 +2006,7 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         (key == (Keys.Control | Keys.W) || key == (Keys.Control | Keys.T) ||
          key == (Keys.Control | Keys.Shift | Keys.T) ||
          (!address.Focused && !filter.Focused && (key == (Keys.Control | Keys.V) ||
-          key == (Keys.Control | Keys.Enter) || key == (Keys.Control | Keys.Shift | Keys.N)))))
+          key == (Keys.Control | Keys.Enter)))))
         return true;
     if (key == (Keys.Control | Keys.Shift | Keys.K))
     {
@@ -2115,6 +2124,11 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         else Active.ReopenTab();
         return true;
     }
+    if (!address.Focused && key == (Keys.Control | Keys.Shift | Keys.N))
+    {
+        if ((msg.LParam.ToInt64() & 0x40000000L) == 0) NewFolder();
+        return true;
+    }
     if (address.Focused || filter.Focused)
         return base.ProcessCmdKey(ref msg, key);
     if (key == Keys.Back && Active.List.Focused)
@@ -2205,9 +2219,6 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         break;
     case Keys.Control | Keys.F5:
         Active.RefreshFolder(true);
-        break;
-    case Keys.Control | Keys.Shift | Keys.N:
-        NewFolder();
         break;
     case Keys.Apps:
     case Keys.Shift | Keys.F10:

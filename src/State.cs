@@ -7,9 +7,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.62")]
-[assembly:System.Reflection.AssemblyVersion("1.0.62.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.62.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.63")]
+[assembly:System.Reflection.AssemblyVersion("1.0.63.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.63.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -42,6 +42,7 @@ namespace TabExplorer
         public void Restore(FolderTab tab)
         {
             tab.Path = Path;
+            tab.PendingRenameReveal = null;
             tab.Filter = Filter;
             tab.Anchor = Anchor;
             tab.AnchorY = AnchorY;
@@ -71,6 +72,8 @@ namespace TabExplorer
         public int AnchorY;
         [XmlIgnore]
         public string[] Selected = new string[0];
+        // The last F2 target hidden by this tab's filter. Never persisted or copied.
+        internal string PendingRenameReveal;
         internal readonly List<FolderVisit> Back = new List<FolderVisit>(), Forward = new List<FolderVisit>();
         // The opener is only meaningful within this run. Do not retain closed tabs or their selections.
         internal WeakReference<FolderTab> Opener;
