@@ -7,9 +7,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.64")]
-[assembly:System.Reflection.AssemblyVersion("1.0.64.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.64.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.65")]
+[assembly:System.Reflection.AssemblyVersion("1.0.65.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.65.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -142,7 +142,7 @@ namespace TabExplorer
         public List<TabSet> TabSets = new List<TabSet>();
         public TabSet PreviousSet;
         public List<string> Favorites = new List<string>();
-        public bool FolderTools, HideHelp, MonitorDelays;
+        public bool HideHelp, MonitorDelays;
         public bool MoveAcrossDrives;
         public int Layout = 4, Active;
         public int WindowLeft, WindowTop, WindowWidth, WindowHeight;

@@ -69,38 +69,6 @@ namespace TabExplorer
         }
     }
 
-    sealed class PaneLabel : ToolStripLabel
-    {
-        int layout, index;
-        public PaneLabel() : base("枠 1") { Padding = new Padding(22, 0, 5, 0); }
-
-        public void SetPosition(int mode, int pane)
-        {
-            if (mode == layout && pane == index) return;
-            layout = mode;
-            index = pane;
-            Text = "枠 " + (index + 1);
-            Invalidate();
-        }
-        internal void DrawPosition(Graphics g)
-        {
-            int side = Owner.LogicalToDeviceUnits(13), gap = Owner.LogicalToDeviceUnits(1);
-            var grid = new PaneLayout(layout, side, side, gap, .5, .5);
-            var origin = new Point(Owner.LogicalToDeviceUnits(5), (Height - side) / 2);
-            using (var pen = new Pen(ForeColor))
-            using (var ink = new SolidBrush(ForeColor))
-            {
-                for (int i = 0; i < grid.Count; i++)
-                {
-                    var cell = grid.Bounds(i);
-                    cell.Offset(origin);
-                    if (i == index) g.FillRectangle(ink, cell);
-                    else g.DrawRectangle(pen, cell.X, cell.Y, cell.Width - 1, cell.Height - 1);
-                }
-            }
-        }
-    }
-
     sealed class LightMenuColors : ProfessionalColorTable
     {
         public override Color ToolStripDropDownBackground { get { return ExplorerColors.Surface; } }
@@ -190,14 +158,6 @@ namespace TabExplorer
         }
         protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e) { PaintButton(e); }
         protected override void OnRenderDropDownButtonBackground(ToolStripItemRenderEventArgs e) { PaintButton(e); }
-        protected override void OnRenderLabelBackground(ToolStripItemRenderEventArgs e)
-        {
-            var badge = e.Item as PaneLabel;
-            if (badge == null) return;
-            Chrome.Fill(e.Graphics, new Rectangle(Point.Empty, e.Item.Size), ExplorerColors.Badge,
-                            e.ToolStrip.LogicalToDeviceUnits(4));
-            if (badge.Padding.Left >= e.ToolStrip.LogicalToDeviceUnits(19)) badge.DrawPosition(e.Graphics);
-        }
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
             if (e.ToolStrip is ToolStripDropDown) { base.OnRenderSeparator(e); return; }
@@ -213,37 +173,11 @@ namespace TabExplorer
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
             if (e.ToolStrip is ToolStripDropDown) { base.OnRenderItemText(e); return; }
-            if (e.Item is PaneLabel)
-            {
-                int start = e.Item.Padding.Left;
-                var box = Rectangle.FromLTRB(start, 0, e.Item.Width, e.Item.Height);
-                TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, box, ExplorerColors.BadgeInk,
-                    TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-                return;
-            }
             string glyph = e.Item.Tag as string;
             var font = glyph == null ? e.TextFont : symbols;
             Color color = !e.Item.Enabled ? ExplorerColors.ToolbarMuted : e.Item.BackColor == ExplorerColors.Badge ?
                 ExplorerColors.BadgeInk : SystemInformation.HighContrast && e.Item.Selected ?
                 SystemColors.HighlightText : ExplorerColors.ToolbarText;
-            if (e.Item.Name == "ImagePreview")
-            {
-                var g = e.Graphics;
-                var state = g.Save();
-                float scale = e.ToolStrip.LogicalToDeviceUnits(20) / 20f;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TranslateTransform(e.Item.Width / 2f, e.Item.Height / 2f);
-                g.ScaleTransform(scale, scale);
-                using (var pen = new Pen(color, 1.5f))
-                using (var pupil = new SolidBrush(color))
-                {
-                    g.DrawBezier(pen, -9, 0, -4, -8, 4, -8, 9, 0);
-                    g.DrawBezier(pen, -9, 0, -4, 8, 4, 8, 9, 0);
-                    g.FillEllipse(pupil, -3, -3, 6, 6);
-                }
-                g.Restore(state);
-                return;
-            }
             if (e.Item.Name == "SortOrder" && e.Text.Length > 0)
             {
                 // Separate the direction indicator from the dropdown marker on the right.

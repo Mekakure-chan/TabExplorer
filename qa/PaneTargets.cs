@@ -29,7 +29,9 @@ namespace TabExplorer
             pane.FocusFiles();
             var original = pane.Tab;
             var bar = window.Controls.OfType<ToolStrip>().Single();
-            var number = bar.Items.OfType<ToolStripLabel>().Single(item => item.Text == "枠 1");
+            Assert(!bar.Items.OfType<ToolStripLabel>().Any(item => item.Text.StartsWith("枠 ")),
+                "toolbar no longer duplicates the pane number");
+            var divider = bar.Items.OfType<ToolStripSeparator>().First();
             var caption = pane.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>()
                 .Single(button => button.Tag == original);
             var footer = window.Controls.OfType<Label>().Single();
@@ -50,7 +52,7 @@ namespace TabExplorer
                 await Until(() => VisiblePopup(window) != null, 3000, "context menu opened");
                 var popup = VisiblePopup(window);
                 var target = atFooter ? footer.Handle : bar.Handle;
-                var bounds = number.Bounds;
+                var bounds = divider.Bounds;
                 int x = atFooter ? 12 : bounds.Left + bounds.Width / 2;
                 int y = atFooter ? footer.ClientSize.Height / 2 : bounds.Top + bounds.Height / 2;
                 var point = (IntPtr)((y << 16) | x);
@@ -59,9 +61,9 @@ namespace TabExplorer
                 if (atFooter || !fromTab || !Application.FilterMessage(ref down))
                     PostMessage(target, down.Msg, down.WParam, down.LParam);
                 PostMessage(target, 0x202, IntPtr.Zero, point);
-                await Until(() => !popup.Visible && popup.IsDisposed, 3000, "pane label click dismissed and released popup");
+                await Until(() => !popup.Visible && popup.IsDisposed, 3000, "toolbar or footer click dismissed and released popup");
                 Assert(window.Visible && pane.Tab == original && window.Active == pane,
-                       (atFooter ? "footer" : "toolbar") + " pane label dismisses " +
+                       (atFooter ? "footer" : "toolbar") + " dismisses " +
                        (fromTab ? "tab" : "background") + " menu and preserves active tab");
             }
         }

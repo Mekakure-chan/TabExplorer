@@ -117,7 +117,7 @@ namespace TabExplorer
             if (folders && single && CanPasteFiles())
                 PopupAction(menu, "この中に貼り付け", guarded(MenuPaste(pane, tab, paths[0])));
             if (single) PopupAction(menu, "名前の変更", guarded(RenameSelection), "F2");
-            PopupAction(menu, "ごみ箱へ…", guarded(Delete), "Delete");
+            PopupAction(menu, RecycleReview.Required(items) ? "ごみ箱へ…" : "ごみ箱へ", guarded(Delete), "Delete");
             menu.Items.Add(new ToolStripSeparator());
             PopupAction(menu, "プロパティ", guarded(() => Shell(pane, paths, point, true)), "Alt+Enter");
             PopupAction(menu, "Windows のメニュー…", guarded(() => Shell(pane, paths, point)))

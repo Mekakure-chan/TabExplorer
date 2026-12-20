@@ -40,7 +40,6 @@ namespace TabExplorer
                        horizontal = new Panel { Cursor = Cursors.HSplit };
         readonly ToolStrip bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top,
             Padding = new Padding(5, 4, 5, 4), RenderMode = ToolStripRenderMode.System, CanOverflow = false };
-        readonly PaneLabel paneLabel = new PaneLabel();
         readonly ToolStripDropDownButton drives, order;
         int orderStyle, shownOrder = -1;
         readonly ToolStripButton back, forward, up;
@@ -450,7 +449,6 @@ namespace TabExplorer
             }
             bar.Renderer = new NavigationRenderer(Symbols);
             bar.Items.Add(new ToolStripSeparator());
-            bar.Items.Add(paneLabel);
             drives = Drop("ドライブ");
             drives.AccessibleName = "場所・ドライブ";
             drives.ToolTipText = "ダウンロード、デスクトップ、ドライブなどを開く  F4";
@@ -578,7 +576,6 @@ namespace TabExplorer
                     Dirty();
                 });
             }
-            paneLabel.ToolTipText="Alt+1 ～ Alt+4 で分割した枠に移動　F6 で次の枠";
             layout.DropDownOpening += (s, e) =>
             {
                 foreach (var choice in choices)
@@ -651,24 +648,6 @@ namespace TabExplorer
             };
             order.DropDownDirection = ToolStripDropDownDirection.BelowLeft;
             AddOrders(order);
-            var images = Drop("画像");
-            images.ToolTipText = "画像をプレビュー  Space";
-            images.DropDownDirection = ToolStripDropDownDirection.BelowLeft;
-            images.AccessibleName = "画像プレビュー";
-            images.AccessibleDescription = "選んだ画像を大きく表示。矢印キーで前後に移動";
-            var browse = AddCommand(images, "一覧の画像を順に見る", () => Active.PreviewSelection(), "Space");
-            var compare = AddCommand(images, "選んだ画像だけを見る", () => Active.PreviewSelection(true), "Ctrl+Shift+P");
-            browse.ToolTipText = "選んだ画像から開き、← → で同じ一覧の画像を送ります";
-            compare.ToolTipText = "Ctrl＋クリックで選んだ画像の間だけを ← → で移動します";
-            images.DropDownOpening += (s, e) => {
-                FlushFilter();
-                int count = Active.SelectedImageCount();
-                browse.Enabled = count > 0;
-                compare.Enabled = count >= 2;
-                browse.Text = count == 0 ? "一覧で画像を選んでください" : "一覧の画像を順に見る";
-                compare.Available = count > 0;
-                compare.Text = count >= 2 ? "選んだ " + count.ToString("N0") + " 枚だけを見る" : "2枚以上選んで比較";
-            };
             var enhanceHost = InstallSumi();
             var ops = Drop("操作");
             // Resolve pending filters before the transfer and edit menus look at the selection.
@@ -691,7 +670,16 @@ namespace TabExplorer
             var editDivider = new ToolStripSeparator();
             edit.DropDownItems.Add(editDivider);
             var renameCommand = AddCommand(edit, "名前の変更", RenameSelection, "F2");
-            var deleteCommand = AddCommand(edit, "ごみ箱へ", Delete, "Delete");
+            Entry[] singleAtOpen = null;
+            var deleteCommand = AddCommand(edit, "ごみ箱へ", () => {
+                // Never turn a changed selection into an unreviewed single-file delete.
+                if (Active.List.SelectedIndices.Count == 1 && (singleAtOpen == null || !Active.StillSelected(singleAtOpen)))
+                {
+                    TabHint("一覧が変わりました。対象を確認して選び直してください");
+                    return;
+                }
+                Delete();
+            }, "Delete");
             var selection = new ToolStripMenuItem("選択");
             ops.DropDownItems.Add(selection);
             var invertCommand = AddCommand(selection, "選択を反転", () => { Active.InvertSelection(); Active.FocusFiles(); }, "Ctrl+I");
@@ -715,6 +703,7 @@ namespace TabExplorer
             {
                 guide.Available = Model.HideHelp;
                 int selected = Active.List.SelectedIndices.Count;
+                singleAtOpen = selected == 1 ? Active.RecycleSelection() : null;
                 var previous = Active.PreviousTab;
                 previousTab.Enabled = previous != null;
                 previousTab.ToolTipText = previous == null ? "この枠でまだ別のタブを開いていません" : previous.Title + "\n" + previous.Path;
@@ -738,17 +727,12 @@ namespace TabExplorer
             ops.ToolTipText = "タブ、ファイルの操作と移動履歴";
             ops.AccessibleName = "操作";
             ops.Padding = new Padding(1, 1, 1, 1);
-            previewMenu = images;
-            images.Available = !Model.FolderTools;
             var preferences = Button("設定", "設定", "Ctrl+,", () => ShowSettings());
-            images.Name = "ImagePreview";
-            images.AutoSize = images.ShowDropDownArrow = false;
-            images.Size = new Size(LogicalToDeviceUnits(32), LogicalToDeviceUnits(26));
             if (HasSymbols)
             {
                 preferences.AutoSize = false;
                 preferences.Tag = "\uE713";
-                preferences.Size = images.Size;
+                preferences.Size = new Size(LogicalToDeviceUnits(32), LogicalToDeviceUnits(26));
             }
             bar.LayoutStyle = ToolStripLayoutStyle.Table;
             var columns = (TableLayoutSettings)bar.LayoutSettings;
@@ -778,13 +762,12 @@ namespace TabExplorer
                     enhanceHost.Size = new Size(LogicalToDeviceUnits(width >= 1350 ? 94 : narrow ? 30 : 34), LogicalToDeviceUnits(26));
                     foreach (var item in new[] { back, forward, up, refresh })
                         item.Padding = compact ? new Padding(0, 3, 0, 3) : new Padding(3);
-                    paneLabel.Padding = new Padding(LogicalToDeviceUnits(narrow ? 2 : compact ? 4 : 22), 0, narrow ? 2 : 5, 0);
                     drives.Text = narrow ? "場所" : width < 1260 ? "ドライブ" : "場所・ドライブ";
                     findTabs.Text = narrow ? (HasSymbols ? "⌕" : "検索") : "タブ検索";
                     findTabs.Tag = narrow && HasSymbols ? "\uE721" : null;
                     findTabs.Padding = HasSymbols && width >= 1150 ? icon : Padding.Empty;
                     layout.Padding = width >= 1190 ? icon : Padding.Empty;
-                    view.Padding = images.Padding = Padding.Empty;
+                    view.Padding = Padding.Empty;
                     drives.ShowDropDownArrow = layout.ShowDropDownArrow = view.ShowDropDownArrow =
                         ops.ShowDropDownArrow = !narrow;
                     order.ShowDropDownArrow = !compact;
@@ -1020,8 +1003,6 @@ namespace TabExplorer
         {
             bar.BackColor = ExplorerColors.Toolbar;
             bar.ForeColor = ExplorerColors.ToolbarText;
-            paneLabel.BackColor = ExplorerColors.Badge;
-            paneLabel.ForeColor = ExplorerColors.BadgeInk;
             address.BackColor = filter.BackColor = ExplorerColors.Field;
             address.ForeColor = filter.ForeColor = ExplorerColors.Ink;
             notice.BackColor = ExplorerColors.Surface;
@@ -1031,7 +1012,7 @@ namespace TabExplorer
         protected override void OnSystemColorsChanged(EventArgs e)
         {
             base.OnSystemColorsChanged(e);
-            if (bar != null && paneLabel != null && horizontal != null) ApplyColors();
+            if (bar != null && horizontal != null) ApplyColors();
         }
         internal void PreviewSelectionChanged(Pane pane)
         {
@@ -1269,7 +1250,6 @@ namespace TabExplorer
             if (changed) BeginPaneAction();
             Active = p;
             Model.Active = Array.IndexOf(Panes, p);
-            paneLabel.SetPosition(Model.Layout, Model.Active);
             back.Enabled = p.Tab.Back.Count > 0;
             forward.Enabled = p.Tab.Forward.Count > 0;
             up.Enabled = !String.Equals(p.Tab.Path.TrimEnd('\\','/'), Path.GetPathRoot(p.Tab.Path).TrimEnd('\\','/'),
@@ -1678,7 +1658,8 @@ internal async void Transfer(string[] files, string dest, bool move, bool recycl
 {
     await TransferAsync(files, dest, move, recycle);
 }
-internal async Task<bool> TransferAsync(string[] files, string dest, bool move, bool recycle, MoveReceipt receipt = null)
+internal async Task<bool> TransferAsync(string[] files, string dest, bool move, bool recycle, MoveReceipt receipt = null,
+                                        Entry singleFile = null)
 {
     if (files.Length == 0)
         return false;
@@ -1689,7 +1670,7 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
     try
     {
         bool ok;
-        if (batch == null) ok = await Actions.Transfer(files, dest, move, recycle, receipt);
+        if (batch == null) ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile);
         else
         {
             pendingMoves.Add(batch);
@@ -1847,21 +1828,26 @@ async void PasteInto(string destination, uint? expectedSequence = null)
         Error(e);
     }
 }
-void Delete()
+async void Delete()
 {
     var pane = Active;
     var tab = pane.Tab;
     string origin = tab.Path;
     var items = pane.RecycleSelection();
     if (items.Length == 0) return;
-    using (var review = new RecycleReview(Font, origin, items))
-        if (review.ShowDialog(this) != DialogResult.OK) return;
+    bool reviewNeeded = RecycleReview.Required(items);
+    if (reviewNeeded)
+    {
+        using (var review = new RecycleReview(Font, origin, items))
+            if (review.ShowDialog(this) != DialogResult.OK) return;
+    }
     if (closing || Active != pane || pane.Tab != tab || origin != tab.Path || !pane.StillSelected(items))
     {
         TabHint("一覧が変わったため中止しました。対象を確認して選び直してください");
         return;
     }
-    Transfer(items.Select(item => item.Path).ToArray(), null, false, true);
+    await TransferAsync(items.Select(item => item.Path).ToArray(), null, false, true,
+                        singleFile: reviewNeeded ? null : items[0]);
 }
         void RenameSelection()
         {
@@ -2005,7 +1991,7 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     if ((msg.LParam.ToInt64() & 0x40000000L) != 0 &&
         (key == (Keys.Control | Keys.W) || key == (Keys.Control | Keys.T) ||
          key == (Keys.Control | Keys.Shift | Keys.T) ||
-         (!address.Focused && !filter.Focused && (key == (Keys.Control | Keys.V) ||
+         (!address.Focused && !filter.Focused && (key == Keys.Delete || key == (Keys.Control | Keys.V) ||
           key == (Keys.Control | Keys.Enter)))))
         return true;
     if (key == (Keys.Control | Keys.Shift | Keys.K))

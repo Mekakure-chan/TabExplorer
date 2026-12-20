@@ -1,10 +1,23 @@
 ﻿using System;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
 namespace TabExplorer
 {
+    sealed partial class Entry
+    {
+        internal bool MatchesRecycleFile(string path)
+        {
+            if (Folder || path != Path) return false;
+            var file = new FileInfo(path);
+            return file.Exists && (file.Attributes & (FileAttributes.Directory | FileAttributes.System)) == 0 &&
+                   file.Length == Size && file.LastWriteTimeUtc.Ticks == Modified &&
+                   ((file.Attributes & FileAttributes.Hidden) != 0) == Hidden;
+        }
+    }
+
     sealed partial class Pane
     {
         internal Entry[] RecycleSelection()
@@ -30,6 +43,11 @@ namespace TabExplorer
 
     sealed class RecycleReview : Form
     {
+        internal static bool Required(Entry[] entries)
+        {
+            return entries.Length != 1 || entries[0].Folder;
+        }
+
         internal RecycleReview(Font font, string folder, Entry[] entries)
         {
             Text = "ごみ箱へ移動";

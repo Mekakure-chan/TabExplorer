@@ -235,20 +235,20 @@ namespace TabExplorer
                 w.StoreSet("64枠");
                 Assert(w.Model.TabSets.Count == 1,"replace only matching set");
                 SettingsEdit(w, dialog => {
-                    var show=Setting<CheckBox>(dialog,"上部に「プレビュー」を表示");
-                    Assert(show.Checked && Setting<CheckBox>(dialog,"下部に「使い方」を表示").Checked,
-                           "settings show positive visibility checks");
+                    var show = Setting<CheckBox>(dialog,"下部に「使い方」を表示");
+                    Assert(show.Checked && !SettingControls(dialog).OfType<CheckBox>().Any(c => c.Text.Contains("プレビュー")),
+                           "only current visibility controls remain in settings");
                     show.Checked = false;
                 },true);
-                SettingsEdit(w,dialog=>Assert(!Setting<CheckBox>(dialog,"上部に「プレビュー」を表示").Checked,
-                    "hidden preview has no check mark"),false);
-                Assert(w.Model.FolderTools && !w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>()
-                    .Single(x => x.AccessibleName == "画像プレビュー").Available,"folder toolbar hides preview menu");
+                SettingsEdit(w,dialog=>Assert(!Setting<CheckBox>(dialog,"下部に「使い方」を表示").Checked,
+                    "hidden help has no check mark"),false);
+                Assert(w.Model.HideHelp && !w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>()
+                    .Any(x => x.AccessibleName == "画像プレビュー"),"no preview button after applying settings");
                 w.Close();
                 await Until(() => w.IsDisposed,5000,"save workspace profile on close");
             }
             var saved = Session.Load(file);
-            Assert(saved.FolderTools && saved.Favorites.Count == 1 && saved.PreviousSet.Layout == 1 &&
+            Assert(saved.HideHelp && saved.Favorites.Count == 1 && saved.PreviousSet.Layout == 1 &&
                    saved.TabSets.Count == 1 && saved.TabSets.Single().Panes.Sum(x=>x.Tabs.Count) == 64,"restart restores favorites, preferences and both setups");
             var log = Path.Combine(dir,"ui-delays.log");
             Assert(!File.Exists(log),"no delay file by default");

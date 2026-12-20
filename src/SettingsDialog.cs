@@ -7,7 +7,6 @@ namespace TabExplorer
 {
     sealed partial class MainWindow
     {
-        ToolStripDropDownButton previewMenu;
         void ShowSettings(bool image = false)
         {
             if (closing || MovingTab != null || dropPane != null || Active == null) return;
@@ -18,7 +17,6 @@ namespace TabExplorer
 
         internal void ApplySettings()
         {
-            previewMenu.Available = !Model.FolderTools;
             ConfigureMonitor();
             SumiTip();
             RefreshSummary();
@@ -31,7 +29,7 @@ namespace TabExplorer
         readonly MainWindow host;
         readonly Panel[] pages = new Panel[4];
         readonly RadioButton[] sections = new RadioButton[4];
-        readonly CheckBox preview = new CheckBox(), help = new CheckBox(), monitor = new CheckBox();
+        readonly CheckBox help = new CheckBox(), monitor = new CheckBox();
         readonly Label hint = new Label(), dropTip = new Label(), methodTip = new Label();
         readonly Button save = new Button(), cancel = new Button();
         readonly Font heading;
@@ -139,9 +137,8 @@ namespace TabExplorer
             Caption(basic,"同じドライブ内は移動します。Ctrl でコピー、Shift で移動を一時指定できます。",24,177,534,26);
             Place(basic,new Panel { BackColor = ExplorerColors.Line },24,219,534,1);
             Caption(basic,"画面に表示する項目",24,237,534,24,true);
-            Toggle(basic,preview,"上部に「プレビュー」を表示",267,!model.FolderTools);
-            Toggle(basic,help,"下部に「使い方」を表示",302,!model.HideHelp);
-            Caption(basic,"非表示でも Space でプレビュー、F1 で使い方を開けます。",24,343,534,26);
+            Toggle(basic,help,"下部に「使い方」を表示",267,!model.HideHelp);
+            Caption(basic,"非表示でも F1 で使い方を開けます。",24,306,534,26);
 
             var photo = pages[1];
             scale = Choices(photo,"拡大倍率",71,new[]{"2倍","3倍","4倍"},model.SumiScale-2);
@@ -209,7 +206,7 @@ namespace TabExplorer
             methodTip.Text = notes[Selected(method)];
             var m = host.Model;
             var changes = new System.Collections.Generic.List<string>();
-            if (m.MoveAcrossDrives != drop[1].Checked || m.FolderTools == preview.Checked || m.HideHelp == help.Checked)
+            if (m.MoveAcrossDrives != drop[1].Checked || m.HideHelp == help.Checked)
                 changes.Add(sections[0].Text);
             if (m.SumiScale != Selected(scale)+2 || m.SumiMode != MainWindow.modes[Selected(method)] ||
                 m.SumiType != MainWindow.formats[Selected(format)]) changes.Add(sections[1].Text);
@@ -226,7 +223,6 @@ namespace TabExplorer
         {
             var m = host.Model;
             m.MoveAcrossDrives = drop[1].Checked;
-            m.FolderTools = !preview.Checked;
             m.HideHelp = !help.Checked;
             m.MonitorDelays = monitor.Checked;
             m.SumiScale = Selected(scale)+2;

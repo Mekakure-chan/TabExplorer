@@ -78,13 +78,16 @@ namespace TabExplorer
                                                      target, StringComparison.OrdinalIgnoreCase));
         }
 
-        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null)
+        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null, Entry singleFile = null)
         {
             var result = new TaskCompletionSource<bool>();
             var thread = new Thread(delegate() {
                 try
                 {
                     if (!recycle) ValidateTransfer(files, destination, move);
+                    // The watcher may not have reported a replacement yet. Check on the shell thread.
+                    if (recycle && singleFile != null && (files.Length != 1 || !singleFile.MatchesRecycleFile(files[0])))
+                        throw new IOException("ファイルが変更されたため、ごみ箱への移動を中止しました。一覧を更新して選び直してください。");
                     var op = (IFileOperation)Activator.CreateInstance(
                         Type.GetTypeFromCLSID(new Guid("3AD05575-8857-4850-9277-11B85BDB8E09")));
                     IntPtr target = IntPtr.Zero;

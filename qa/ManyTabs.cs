@@ -153,7 +153,8 @@ namespace TabExplorer
                         if (visible[i-1].Bounds.Right > visible[i].Bounds.Left) throw new Exception("toolbar items overlap at " + w.Width + " " + visible[i-1].Bounds + " " + visible[i].Bounds);
                 }
                 w.Size = fullSize;
-                Assert(bar.Items.OfType<ToolStripLabel>().Any(l => l.Text == "枠 4"), "address shows operating pane");
+                Assert(w.Active == pane && w.Controls.OfType<Label>().Single().Text.StartsWith("枠 4"),
+                       "footer shows fourth operating pane");
                 var strip = pane.Controls.OfType<FlowLayoutPanel>().Single();
                 Func<Button> selected = () => strip.Controls.OfType<Button>().Single(b => b.Tag == pane.Tab);
                 await Until(() => strip.VerticalScroll.Visible && strip.ClientRectangle.Contains(selected().Bounds),
@@ -266,7 +267,8 @@ namespace TabExplorer
                        "reopened tab visible and existing tab buttons reused");
                 w.LayoutMode(1);
                 var before = w.Active.Tab;
-                Assert(bar.Items.OfType<ToolStripLabel>().Any(l => l.Text == "枠 1"), "address follows active pane");
+                Assert(w.Active == w.Panes[0] && w.Controls.OfType<Label>().Single().Text.StartsWith("枠 1"),
+                       "footer follows active pane");
                 await UseTabSearch(w, async dialog => {
                     var query = dialog.Controls.OfType<TextBox>().Single();
                     var list = dialog.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<ListView>()).Single();

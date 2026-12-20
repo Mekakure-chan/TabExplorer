@@ -333,6 +333,21 @@ namespace TabExplorer
                 var reviewed = p.RecycleSelection();
                 Assert(reviewed.Length == 1 && reviewed[0].Name == "b.png" && p.StillSelected(reviewed),
                     "unchanged recycle selection accepted");
+                var folderEntry = new Entry { Folder = true };
+                Assert(!RecycleReview.Required(reviewed) && reviewed[0].MatchesRecycleFile(reviewed[0].Path),
+                    "single listed file goes directly to recycle bin");
+                Assert(RecycleReview.Required(new[]{folderEntry}) &&
+                       RecycleReview.Required(new[]{reviewed[0], folderEntry}) &&
+                       RecycleReview.Required(new[]{reviewed[0], new Entry()}),
+                    "folder, mixed selection and multiple files require review");
+                string changed = Path.Combine(root, "recycle-changed.txt");
+                File.WriteAllText(changed, "old");
+                var snapshot = Entry.From(new FileInfo(changed));
+                File.WriteAllText(changed, "new content");
+                Assert(!snapshot.MatchesRecycleFile(changed), "changed file cannot bypass the selection check");
+                File.Delete(changed);
+                Directory.CreateDirectory(changed);
+                Assert(!snapshot.MatchesRecycleFile(changed), "replacement folder cannot bypass review");
                 using (var review = new RecycleReview(w.Font, p.Tab.Path, reviewed))
                 {
                     review.Shown += (sender,args) => review.BeginInvoke((Action)(() => {
@@ -546,8 +561,9 @@ namespace TabExplorer
                 foreach (int count in new[]{ 0, 1, 2 })
                 {
                     if (count > 0) p.List.SelectedIndices.Add(count - 1);
-                    WithMenu(w, "画像プレビュー", items => Assert(items[0].Enabled == (count > 0) &&
-                        items[1].Enabled == (count > 1) && items[1].Available == (count > 0), "image menu selection count " + count));
+                    Assert(p.SelectedImageCount() == count && !w.Controls.OfType<ToolStrip>().Single().Items
+                        .OfType<ToolStripDropDownButton>().Any(i => i.AccessibleName == "画像プレビュー"),
+                        "no preview toolbar button with image selection count " + count);
                     WithMenu(w,"操作",items => {
                         var edit = items.Single(i => i.Text == "編集");
                         edit.ShowDropDown();
@@ -566,8 +582,8 @@ namespace TabExplorer
                 var both = p.Selection();
                 p.List.Items[1].Focused = true;
                 search.Text = "missing";
-                WithMenu(w, "画像プレビュー", items => Assert(items.All(x => !x.Enabled) &&
-                    p.List.VirtualListSize == 0 && p.Selection().Length == 0, "preview flushes pending zero-hit filter"));
+                WithMenu(w, "操作", items => Assert(p.SelectedImageCount() == 0 &&
+                    p.List.VirtualListSize == 0 && p.Selection().Length == 0, "pending zero-hit filter clears preview targets"));
                 search.Text = "missing2";
                 w.ClearPaneFilter(p);
                 Assert(p.Selection().SequenceEqual(both) && p.List.FocusedItem.Index == 1,
@@ -589,7 +605,7 @@ namespace TabExplorer
                 p.Filter("");
                 Assert(p.Selection().Length == 0, "explicit deselection survives a failed search");
                 p.List.SelectedIndices.Add(2);
-                WithMenu(w, "画像プレビュー", items => Assert(items.All(x => !x.Enabled), "text file cannot be previewed as image"));
+                Assert(!p.PreviewSelection(), "text file cannot be previewed as image");
                 p.List.SelectedIndices.Clear();
                 p.ContextAt(p.List.PointToScreen(new Point(20, 30)));
                 await ClickPopupCommand(w, "更新");
