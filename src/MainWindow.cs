@@ -94,6 +94,22 @@ namespace TabExplorer
         // DefWindowProc cannot translate the same press into another navigation.
         bool IMessageFilter.PreFilterMessage(ref Message m)
         {
+            const int KeyDownMessage = 0x0100;
+            if (pendingFavorite == placeRequest &&
+                (m.Msg == KeyDownMessage || m.Msg == 0x0201 || m.Msg == 0x0204 || m.Msg == 0x0207))
+                ++placeRequest;
+            if (m.Msg == KeyDownMessage && m.WParam.ToInt32() == (int)Keys.Enter &&
+                ModifierKeys == Keys.Control && drives != null && drives.DropDown.Visible)
+            {
+                var item = drives.DropDownItems.OfType<ToolStripMenuItem>()
+                    .FirstOrDefault(x => x.Selected && x.Tag is FavoriteEntry);
+                if (item != null)
+                {
+                    drives.HideDropDown();
+                    item.PerformClick();
+                    return true;
+                }
+            }
             const int MouseWheel = 0x020A;
             if (m.Msg == MouseWheel && preview != null && !preview.IsDisposed && preview.Enabled)
             {

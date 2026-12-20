@@ -90,12 +90,7 @@ namespace TabExplorer
             };
             diagram.Paint += DrawLayout;
             search.TextChanged += (s,e) => RefreshSets();
-            search.KeyDown += (s,e) => {
-                if (e.KeyData != Keys.Down && e.KeyData != Keys.Up) return;
-                if (list.Items.Count > 0)
-                    list.SelectedIndex = Math.Max(0, Math.Min(list.Items.Count - 1, list.SelectedIndex + (e.KeyData == Keys.Down ? 1 : -1)));
-                e.SuppressKeyPress = true;
-            };
+            search.NavigateResults(list);
             open.Click += (s,e) => {
                 Choice = list.SelectedItem as TabSet;
                 if (Choice != null) DialogResult = DialogResult.OK;
@@ -133,6 +128,7 @@ namespace TabExplorer
             int row = 2 * Font.Height + gap;
             int rows = Math.Max(1, list.ClientSize.Height / row);
             list.ItemHeight = Math.Min(255, Math.Max(row, list.ClientSize.Height / rows));
+            SearchField.KeepSelectionVisible(list, rows);
             int btn = LogicalToDeviceUnits(106);
             cancel.SetBounds(width - gap - btn, bottom, btn, buttons);
             open.SetBounds(cancel.Left - btn - gap / 2, bottom, btn, buttons);
@@ -150,17 +146,19 @@ namespace TabExplorer
             list.Invalidate();
         }
 
+        TabSet lastSelection;
         void RefreshSets()
         {
             var words = SearchTerms.Split(search.Text);
-            var keep = list.SelectedItem as TabSet;
+            lastSelection = list.SelectedItem as TabSet ?? lastSelection;
+            if (!sets.Contains(lastSelection)) lastSelection = null;
             var matches = sets.Where(t => words.All(w => t.Name.IndexOf(w, StringComparison.CurrentCultureIgnoreCase) >= 0)).ToArray();
             list.BeginUpdate();
             try
             {
                 list.Items.Clear();
                 list.Items.AddRange(matches);
-                if (matches.Length > 0) list.SelectedIndex = Math.Max(0, Array.IndexOf(matches, keep));
+                if (matches.Length > 0) list.SelectedIndex = Math.Max(0, Array.IndexOf(matches, lastSelection));
             }
             finally { list.EndUpdate(); }
             count.Text = "保存したセット　" + matches.Length + " / " + sets.Count + " 件" +

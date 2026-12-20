@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Threading.Tasks;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -9,7 +10,7 @@ namespace TabExplorer
 {
     sealed partial class MainWindow
     {
-        void BrowseFavorites()
+        async void BrowseFavorites()
         {
             FlushFilter();
             if (Model.Favorites.Count == 0)
@@ -24,10 +25,46 @@ namespace TabExplorer
             {
                 if (chooser.ShowDialog(this) != DialogResult.OK || closing || pane != Active || pane.Tab != source ||
                     favorites != Model.Favorites || !favorites.Contains(chooser.LocationPath)) return;
-                if (chooser.NewTab) pane.AddTab(chooser.LocationPath, true);
-                else pane.Navigate(chooser.LocationPath);
-                pane.FocusFiles();
+                await OpenFavorite(pane, chooser.LocationPath, chooser.NewTab);
             }
+        }
+
+        int? pendingFavorite;
+        internal async Task OpenFavorite(Pane pane, string path, bool newTab)
+        {
+            if (closing || pane != Active || !Model.Favorites.Contains(path)) return;
+            FlushFilter();
+            var tab = pane.Tab;
+            string origin = tab.Path;
+            int request = ++placeRequest;
+            pendingFavorite = request;
+            bool available = false;
+            try
+            {
+                // Probe only the chosen folder and stop at the first entry, even on a slow volume.
+                available = await Task.Run(() => {
+                    using (var entries = Directory.EnumerateFileSystemEntries(path).GetEnumerator())
+                        entries.MoveNext();
+                    return true;
+                });
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (ArgumentException) { }
+            catch (NotSupportedException) { }
+            catch (System.Security.SecurityException) { }
+            finally { if (pendingFavorite == request) pendingFavorite = null; }
+            if (closing || IsDisposed || !Enabled || request != placeRequest || pane != Active ||
+                !pane.Live || pane.Tab != tab || tab.Path != origin || !Model.Favorites.Contains(path)) return;
+            if (!available)
+            {
+                TabHint("お気に入りを開けません。保存先や接続を確認してください　" + path,
+                    "お気に入りを開けません。保存先や接続を確認してください");
+                return;
+            }
+            if (newTab) pane.AddTab(path, true);
+            else pane.Navigate(path);
+            pane.FocusFiles();
         }
     }
 
@@ -136,12 +173,7 @@ namespace TabExplorer
                 if (e.Button == MouseButtons.Left && list.IndexFromPoint(e.Location) >= 0) Choose(false);
             };
             search.TextChanged += (s,e) => RefreshResults();
-            search.KeyDown += (s,e) => {
-                if (e.KeyData != Keys.Down && e.KeyData != Keys.Up) return;
-                if (list.Items.Count != 0)
-                    list.SelectedIndex = Math.Max(0, Math.Min(list.Items.Count - 1, list.SelectedIndex + (e.KeyData == Keys.Down ? 1 : -1)));
-                e.SuppressKeyPress = true;
-            };
+            search.NavigateResults(list);
             SizeChanged += (s,e) => Arrange();
             Shown += (s,e) => { Arrange(); search.Focus(); };
             entries = FavoriteEntry.Describe(paths);
@@ -176,9 +208,7 @@ namespace TabExplorer
             int rows = Math.Max(1, list.ClientSize.Height / row);
             list.ItemHeight = Math.Min(255, Math.Max(row, list.ClientSize.Height / rows));
             // Native list boxes keep their old top row when the window shrinks.
-            if (list.SelectedIndex >= 0 && (list.SelectedIndex < list.TopIndex ||
-                list.SelectedIndex >= list.TopIndex + rows))
-                list.TopIndex = Math.Max(0, list.SelectedIndex - rows / 2);
+            SearchField.KeepSelectionVisible(list, rows);
             list.Invalidate();
         }
 
@@ -223,10 +253,11 @@ namespace TabExplorer
             if (list.Focused) e.DrawFocusRectangle();
         }
 
+        string lastLocation;
         void RefreshResults(int fallback = 0)
         {
             var words = SearchTerms.Split(search.Text);
-            string keep = Current == null ? null : Current.Location;
+            if (Current != null) lastLocation = Current.Location;
             var matches = entries.Where(p => words.All(word =>
                 p.Location.IndexOf(word, StringComparison.CurrentCultureIgnoreCase) >= 0)).ToArray();
             list.BeginUpdate();
@@ -234,7 +265,7 @@ namespace TabExplorer
             {
                 list.Items.Clear();
                 list.Items.AddRange(matches);
-                int index = Array.FindIndex(matches, p => p.Location == keep);
+                int index = Array.FindIndex(matches, p => p.Location == lastLocation);
                 if (matches.Length > 0) list.SelectedIndex = index >= 0 ? index : Math.Min(fallback, matches.Length - 1);
             }
             finally { list.EndUpdate(); }

@@ -56,6 +56,10 @@ namespace TabExplorer
                 input.Text = "missing";
                 Assert(list.Items.Count == 0 && path.Text == "" && buttons.All(b => !b.Enabled || b.Text == "閉じる"),
                     "empty favorite search disables all actions except close");
+                input.Clear();
+                Assert(list.SelectedIndex == places.Count - 1 && path.Text == places.Last() &&
+                    list.ClientRectangle.Contains(list.GetItemRectangle(list.SelectedIndex)),
+                    "clearing an unsuccessful favorite search returns to the previous row");
                 picker.Close();
             }
             w.Active.FocusFiles();
@@ -102,6 +106,12 @@ namespace TabExplorer
                 input.Text = "&";
                 Assert(list.Items.Count == 24 && w.Active.Tab == original && w.Model.PreviousSet == null,
                     "preview leaves workspace unchanged and matches literal ampersand");
+                Assert(list.SelectedItem == variants[22], "set picker recovers the last match after an empty result");
+                picker.ClientSize = new Size(900, 600);
+                list.SelectedIndex = variants.Count - 1;
+                picker.Size = picker.MinimumSize;
+                Assert(list.ClientRectangle.Contains(list.GetItemRectangle(list.SelectedIndex)) &&
+                    list.SelectedItem == variants.Last(), "shrinking set picker keeps selected row beside its preview");
                 picker.Close();
             }
             w.Active.FocusFiles();
@@ -149,7 +159,7 @@ namespace TabExplorer
                 tabs.RemoveRange(tabs.Count-3,3);
                 Command(w,Keys.Control | Keys.D);
                 Assert(w.Model.Favorites.SequenceEqual(new[]{original.Tab.Path}),"Ctrl+D stores location");
-                WithMenu(w,"場所・ドライブ", items => Assert(items.Any(x => x.Text.StartsWith("★") && x.ToolTipText == original.Tab.Path),"favorite listed by full path"));
+                WithMenu(w,"場所・ドライブ", items => Assert(items.Any(x => x.Text.StartsWith("★") && x.ToolTipText.Split('\n')[0] == original.Tab.Path && x.ToolTipText.Contains("Ctrl+Enter")),"favorite listed by full path"));
                 WithMenu(w,"場所・ドライブ",items=>Assert(items.Any(x=>x.Text.StartsWith("お気に入り一覧・検索…") && x.Enabled),
                     "favorite picker available after registration"));
                 for(int n=1;n<=30;n++) w.Model.Favorites.Add(Path.Combine(dir, "Test & " + n, "Folder"));
@@ -160,6 +170,34 @@ namespace TabExplorer
                         "favorite shortcuts bounded, same leaf names show distinct parent folders");
                 });
                 w.Model.Favorites.RemoveRange(1,30);
+                var missing = Path.Combine(dir, "missing favorite");
+                var empty = Directory.CreateDirectory(Path.Combine(dir, "empty favorite")).FullName;
+                w.Model.Favorites.Add(missing);
+                w.Model.Favorites.Add(empty);
+                var target = w.Panes[1];
+                var pinned = target.Tab;
+                target.SelectTab(target.State.Tabs[2]);
+                await Until(() => target.List.VirtualListSize == 8, 5000, "favorite source");
+                var working = target.Tab;
+                var location = working.Path;
+                target.Filter("*.png");
+                target.List.Items[3].Selected = true;
+                var selected = target.Selection();
+                await w.OpenFavorite(target, missing, false);
+                await w.OpenFavorite(target, missing, true);
+                Assert(target.Tab == working && target.State.Tabs.Count == 16 && working.Path == location &&
+                    working.Back.Count == 0 && working.Filter == "*.png" && selected.Length != 0 &&
+                    target.Selection().SequenceEqual(selected) && w.Model.Favorites.Contains(missing),
+                    "missing favorite preserves source, history, registration, filter and selection");
+                target.Filter("");
+                target.SelectTab(pinned);
+                await w.OpenFavorite(target, empty, false);
+                Assert(target.Tab != pinned && target.Tab.Path == empty && target.State.Tabs[0] == pinned,
+                    "empty favorite opens beside a pinned tab");
+                target.CloseTab(target.Tab);
+                w.Model.Favorites.Remove(missing);
+                w.Model.Favorites.Remove(empty);
+                original.FocusFiles();
                 CheckFavoritePicker(w);
                 CheckSetPicker(w);
                 w.StoreSet("64枠");

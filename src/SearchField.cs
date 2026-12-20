@@ -51,6 +51,34 @@ namespace TabExplorer
             HandleCreated += (s, e) => Fit();
         }
 
+        // Only picker dialogs opt in. Keep text editing keys and IME input native.
+        internal void NavigateResults(ListBox list)
+        {
+            KeyDown += (s, e) => {
+                int step;
+                switch (e.KeyData)
+                {
+                    case Keys.Up: step = -1; break;
+                    case Keys.Down: step = 1; break;
+                    case Keys.PageUp:
+                    case Keys.PageDown:
+                        int rows = Math.Max(1, list.ClientSize.Height / list.ItemHeight);
+                        step = e.KeyCode == Keys.PageDown ? rows : -rows;
+                        break;
+                    default: return;
+                }
+                if (list.Items.Count > 0)
+                    list.SelectedIndex = Math.Max(0, Math.Min(list.Items.Count - 1, list.SelectedIndex + step));
+                e.SuppressKeyPress = true;
+            };
+        }
+        internal static void KeepSelectionVisible(ListBox list, int rows)
+        {
+            if (list.SelectedIndex >= 0 && (list.SelectedIndex < list.TopIndex ||
+                list.SelectedIndex >= list.TopIndex + rows))
+                list.TopIndex = Math.Max(0, list.SelectedIndex - rows / 2);
+        }
+
         bool hasText;
         void Fit()
         {

@@ -114,14 +114,12 @@ namespace TabExplorer
             {
                 string path = entry.Location;
                 string where = Entry.FitName(entry.Branch, Font, LogicalToDeviceUnits(245));
-                var go = AddCommand(drives, "★  " + MenuText(Entry.FitName(entry.Name, Font, LogicalToDeviceUnits(208))), () => {
-                    FlushFilter();
-                    pane.Navigate(path);
-                    pane.FocusFiles();
+                var go = AddCommand(drives, "★  " + MenuText(Entry.FitName(entry.Name, Font, LogicalToDeviceUnits(208))), async () => {
+                    await OpenFavorite(pane, path, (ModifierKeys & Keys.Control) != 0);
                 }, MenuText(where));
-                go.Tag = this;
+                go.Tag = entry;
                 go.Padding = new Padding(0, 1, 0, 1);
-                go.ToolTipText = path;
+                go.ToolTipText = path + "\nCtrl+クリックまたは Ctrl+Enter で隣のタブに開く";
             }
         }
 
