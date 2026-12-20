@@ -46,6 +46,12 @@ namespace TabExplorer
             }
         }
 
+        // Undo can return a selection to several different original parents.
+        internal void SetMove(string source, string target)
+        {
+            batch[MainWindow.PathKey(source)] = MainWindow.PathKey(target);
+        }
+
         int Match(string path, out string target)
         {
             target = null;

@@ -660,7 +660,7 @@ namespace TabExplorer
             AddCommand(ops, "新しいフォルダー", NewFolder, "Ctrl+Shift+N");
             var edit = new ToolStripMenuItem("編集");
             ops.DropDownItems.Add(edit);
-            var undoDelete = AddCommand(edit, "削除を元に戻す", UndoRecycle, "Ctrl+Z");
+            var undoCommand = AddCommand(edit, "削除を元に戻す", UndoLast, "Ctrl+Z");
             var copyCommand = AddCommand(edit, "コピー", () => Copy(false), "Ctrl+C");
             var cutCommand = AddCommand(edit, "切り取り", () => Copy(true), "Ctrl+X");
             Action pasteFromMenu = null;
@@ -704,8 +704,9 @@ namespace TabExplorer
             {
                 guide.Available = Model.HideHelp;
                 int selected = Active.List.SelectedIndices.Count;
-                undoDelete.Available = recycling || recycleHistory.Count > 0;
-                undoDelete.Enabled = undoDelete.Available && !restoring && (recycling || !IsTransferring);
+                undoCommand.Text = (recycling || LastUndo == null ? "削除" : LastUndo.Action) + "を元に戻す";
+                undoCommand.Available = recycling || LastUndo != null;
+                undoCommand.Enabled = undoCommand.Available && !restoring && (recycling || !IsTransferring);
                 singleAtOpen = selected == 1 ? Active.RecycleSelection() : null;
                 var previous = Active.PreviousTab;
                 previousTab.Enabled = previous != null;
@@ -1665,10 +1666,11 @@ internal async void Transfer(string[] files, string dest, bool move, bool recycl
 internal async Task<bool> TransferAsync(string[] files, string dest, bool move, bool recycle, MoveReceipt receipt = null,
                                         Entry singleFile = null, RecycleBatch deleted = null)
 {
-    if (files.Length == 0)
+    if (restoring || files.Length == 0)
         return false;
     if (move && !recycle && receipt == null) receipt = new MoveReceipt(files.Length);
     var batch = move && !recycle ? new PathRename(files) : null;
+    PathUndo completedMove = null;
     operations++;
     OperationMessage = recycle ? "ごみ箱へ移動中…" : move ? "移動中…" : "コピー中…";
     try
@@ -1677,6 +1679,7 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         if (batch == null) ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile, deleted);
         else
         {
+            receipt.TrackUndo = true;
             pendingMoves.Add(batch);
             try
             {
@@ -1687,6 +1690,11 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
             finally
             {
                 pendingMoves.Remove(batch);
+                if (receipt.Completed > 0 || receipt.PartialChildren > 0)
+                {
+                    completedMove = new PathUndo(files, dest, receipt);
+                    RememberUndo(completedMove);
+                }
                 batch.Complete(files, dest, receipt);
                 FollowPathChange(batch);
             }
@@ -1706,7 +1714,9 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         {
             string action = move ? String.Format("{0:N0} 件移動", files.Length) : "コピー処理終了";
             string leaf = FolderAddress.Suffixes(FolderAddress.TrimEndSeparators(dest)).First();
-            SetResult(action + " → " + dest, action + " → " + leaf);
+            string hint = completedMove != null ?
+                (completedMove.Unavailable > 0 ? "　結合など一部は取り消し対象外" : "　Ctrl+Z で戻す") : "";
+            SetResult(action + " → " + dest + hint, action + " → " + leaf + hint);
         }
         return ok;
     }
@@ -1721,6 +1731,12 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         operations--;
         CapacityAfterTransfer(files, dest, move, recycle);
         RememberMoves(receipt);
+        if (batch != null && requestedMove == batch)
+        {
+            requestedMove = null;
+            if (completedMove != null && LastUndo == completedMove && !IsTransferring)
+                UndoLast();
+        }
     }
 }
 internal void CopyText(string value)
@@ -1868,6 +1884,7 @@ async void Delete()
         }
         void Rename(string src, bool file)
         {
+            if (restoring) return;
             var pane = Active;
             var tab = pane.Tab;
             string updated = null;
@@ -1936,12 +1953,14 @@ async void Delete()
                 bool directory = await Task.Run(() => (File.GetAttributes(source) & FileAttributes.Directory) != 0);
                 var rename = new PathRename(source, destination, directory);
                 bool moved = false;
+                string identity = null;
                 pendingRename = rename;
                 try
                 {
                     await PausePathReads(rename);
                     await Task.Run(() =>
                     {
+                        identity = Actions.ItemIdentity(source);
                         if (!MoveFile(source, destination))
                             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
                     });
@@ -1952,14 +1971,11 @@ async void Delete()
                     pendingRename = null;
                     if (moved)
                     {
+                        RememberUndo(new PathUndo(source, destination, identity, directory));
                         FollowPathChange(rename);
+                        OperationMessage = identity == null ? "名前を変更しました　取り消し対象外" : "名前を変更しました　Ctrl+Z で戻す";
                     }
-                    else
-                    {
-                        foreach (var pane in Panes)
-                            if (pane.Live && rename.AffectsListing(pane.Tab.Path)) pane.Reload(true);
-                        if (preview != null && !preview.IsDisposed) preview.ResumeAfterRename();
-                    }
+                    else ResumeUnchangedPaths(rename);
                 }
             }
             finally { renameLock.Release(); }
@@ -2123,7 +2139,7 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         return base.ProcessCmdKey(ref msg, key);
     if (key == (Keys.Control | Keys.Z))
     {
-        if ((msg.LParam.ToInt64() & 0x40000000L) == 0) UndoRecycle();
+        if ((msg.LParam.ToInt64() & 0x40000000L) == 0) UndoLast();
         return true;
     }
     if (key == Keys.Back && Active.List.Focused)

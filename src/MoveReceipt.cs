@@ -41,6 +41,29 @@ namespace TabExplorer
         readonly bool[] moved;
         // Per-source outcomes must not be inferred from the bounded, chronological history.
         readonly string[] destinations;
+        readonly Dictionary<int, string> identities = new Dictionary<int, string>();
+        internal bool MergedAt(int index) { return merging.ContainsKey(index); }
+        internal string IdentityAt(int index)
+        {
+            string value;
+            return identities.TryGetValue(index, out value) ? value : null;
+        }
+        internal bool TrackUndo;
+        internal readonly Dictionary<int, string> OriginalIds = new Dictionary<int, string>();
+        internal void BeforeMove(int index, string source, string destination)
+        {
+            // A copy/delete across drive roots can change the file ID in both directions.
+            if (!TrackUndo || String.Equals(Path.GetPathRoot(source), Path.GetPathRoot(destination),
+                                            StringComparison.OrdinalIgnoreCase)) return;
+            string id = Actions.ItemIdentity(source);
+            if (id != null) OriginalIds[index] = id;
+        }
+        internal void RecordShellMove(int index, string location)
+        {
+            if (TrackUndo && !moved[index] && !MergedAt(index))
+                identities[index] = Actions.ItemIdentity(location);
+            Record(index, location);
+        }
         internal string DestinationAt(int index) { return moved[index] ? destinations[index] : null; }
         // Nested merge notifications share the index of the selected parent.
         // Track actual child moves independently of the 500-entry history limit.
@@ -167,7 +190,7 @@ namespace TabExplorer
             }
             catch (COMException) { } // Failure to display a path must not put a completed move back on the clipboard.
             finally { Marshal.FreeCoTaskMem(path); }
-            receipt.Record(index, location);
+            receipt.RecordShellMove(index, location);
         }
         public void StartOperations() {}
         public void FinishOperations(int result) {}

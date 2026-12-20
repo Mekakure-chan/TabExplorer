@@ -108,7 +108,10 @@ namespace TabExplorer
                                 if (recycle)
                                     op.DeleteItem(source, deleted == null ? null : new MoveItemProgress(deleted, i));
                                 else if (move)
+                                {
+                                    if (receipt != null) receipt.BeforeMove(i, files[i], destination);
                                     op.MoveItem(source, target, null, receipt == null ? null : new MoveItemProgress(receipt, i));
+                                }
                                 else
                                     op.CopyItem(source, target, null, IntPtr.Zero);
                             }

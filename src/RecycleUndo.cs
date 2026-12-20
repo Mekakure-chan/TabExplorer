@@ -10,20 +10,18 @@ namespace TabExplorer
 {
     // A PIDL belongs to the exact item returned by PostDeleteItem. Never look up
     // deleted files by their name or the time of the deletion.
-    sealed class RecycleBatch
+    sealed class RecycleBatch : UndoBatch
     {
         [DllImport("shell32.dll")]
         static extern int SHGetIDListFromObject(IntPtr item, out IntPtr id);
         [DllImport("shell32.dll")]
         static extern uint ILGetSize(IntPtr id);
 
-        internal readonly string[] Paths;
         internal readonly byte[][] Ids;
-        internal int Count { get { return Ids.Count(id => id != null); } }
+        internal override int Count { get { return Ids.Count(id => id != null); } }
 
-        internal RecycleBatch(string[] paths)
+        internal RecycleBatch(string[] paths) : base("削除", paths)
         {
-            Paths = paths;
             Ids = new byte[paths.Length][];
         }
 
@@ -138,8 +136,8 @@ namespace TabExplorer
 
     sealed partial class MainWindow
     {
-        readonly List<RecycleBatch> recycleHistory = new List<RecycleBatch>();
         bool recycling, restoring, undoRequested;
+        PathRename requestedMove;
 
         async Task RecycleItems(Entry[] items, Entry singleFile)
         {
@@ -150,37 +148,47 @@ namespace TabExplorer
             bool undo = undoRequested;
             undoRequested = false;
             if (batch.Count == 0) return;
-            recycleHistory.Add(batch);
-            // Keep a very large selection undoable as one operation, evict older batches first.
-            while (recycleHistory.Count > 1 &&
-                   (recycleHistory.Count > 20 || recycleHistory.Sum(b => (long)b.Paths.Length) > 5000))
-                recycleHistory.RemoveAt(0);
+            RememberUndo(batch);
             string moved = batch.Count == items.Length ? batch.Count.ToString() : batch.Count + " / " + items.Length;
             SetResult(moved + " 件をごみ箱へ移動　Ctrl+Z で元に戻す", moved + " 件　Ctrl+Z で戻す");
-            if (undo) UndoRecycle();
+            if (undo) UndoLast();
         }
 
-        async void UndoRecycle()
+        async void UndoLast()
         {
             if (closing || restoring || MovingTab != null || dropPane != null) return;
             if (recycling) { undoRequested = true; return; }
-            if (IsTransferring) return;
-            if (recycleHistory.Count == 0) { TabHint("元に戻せる削除はありません"); return; }
-            var batch = recycleHistory[recycleHistory.Count - 1];
+            if (IsTransferring)
+            {
+                // A shortcut during one active move belongs only to that move.
+                // A cancellation must never undo the preceding action.
+                if (operations == 1 && pendingMoves.Count == 1) requestedMove = pendingMoves[0];
+                return;
+            }
+            if (undoHistory.Count == 0) { TabHint("元に戻せる操作はありません"); return; }
+            var batch = LastUndo;
+            var paths = batch as PathUndo;
+            if (paths != null && paths.Count == 0)
+            {
+                undoHistory.Remove(batch);
+                TabHint("結合したフォルダーや識別できない項目は元に戻せません");
+                return;
+            }
             restoring = true;
             operations++;
-            OperationMessage = "ごみ箱から元に戻しています…";
+            OperationMessage = batch.Action + "を元に戻しています…";
             try
             {
                 int requested = batch.Count;
                 var pane = Active;
                 var tab = pane.Tab;
-                var restored = await Actions.RestoreDeleted(batch);
-                if (batch.Count == 0) recycleHistory.RemoveAt(recycleHistory.Count - 1);
+                var restored = paths == null ? await Actions.RestoreDeleted((RecycleBatch)batch) :
+                                               await ReversePaths(paths);
+                if (batch.Count == 0) undoHistory.Remove(batch);
                 if (restored.Length > 0)
                 {
                     CapacityAfterTransfer(restored, null, false, true);
-                    if (Active == pane && pane.Tab == tab && !address.Focused && !filter.Focused &&
+                    if (paths == null && Active == pane && pane.Tab == tab && !address.Focused && !filter.Focused &&
                         String.Equals(FolderAddress.TrimEndSeparators(tab.Path), Path.GetDirectoryName(restored[0]),
                                       StringComparison.OrdinalIgnoreCase) && !pane.Selection().Except(restored, StringComparer.OrdinalIgnoreCase).Any())
                     {
@@ -196,9 +204,10 @@ namespace TabExplorer
                     }
                 }
                 int stale = requested - restored.Length - batch.Count;
-                string message = restored.Length == 0 ? "" : restored.Length + " 件を元に戻しました";
-                if (stale > 0) message += "　ごみ箱にない項目 " + stale + " 件";
-                if (batch.Count > 0) message += "　未復元 " + batch.Count + " 件。元の場所と同名の項目を確認して Ctrl+Z で再試行";
+                string message = restored.Length == 0 ? "" : batch.Action + "を元に戻しました（" + restored.Length + " 件）";
+                if (stale > 0) message += (paths == null ? "　ごみ箱にない項目 " : "　消失・入れ替わりで対象外 ") + stale + " 件";
+                if (paths != null && paths.Unavailable > 0) message += "　結合など対象外 " + paths.Unavailable + " 件";
+                if (batch.Count > 0) message += "　未復元 " + batch.Count + " 件。元の場所・同名の項目・使用中のファイルを確認して Ctrl+Z で再試行";
                 string detail = message.Trim();
                 if (batch.Count == 0 && restored.Length > 0)
                     detail += "　" + (restored.Length == 1 ? restored[0] : Path.GetDirectoryName(restored[0]));
@@ -206,7 +215,7 @@ namespace TabExplorer
             }
             catch (Exception ex)
             {
-                if (batch.Count == 0) recycleHistory.Remove(batch);
+                if (batch.Count == 0) undoHistory.Remove(batch);
                 OperationMessage = "復元できませんでした　" + ex.Message;
             }
             finally { operations--; restoring = false; }

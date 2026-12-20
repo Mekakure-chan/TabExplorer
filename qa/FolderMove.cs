@@ -136,6 +136,20 @@ namespace TabExplorer
                 pane.ReopenTab();
                 Assert(pane.Tab.Path == Path.Combine(moved,"日別"),"reopen closed tab follows relocated parent");
                 pane.CloseTab(pane.Tab);
+                Command(w, System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Z);
+                await Until(() => !w.IsTransferring && pane.Tab.Path == child, 8000, "undo open parent move");
+                Assert(w.Panes[3].State.Tabs[3].Path == folder && w.Model.Favorites.Contains(child) &&
+                    w.Model.TabSets[0].Panes[2].Current.Path == child && w.Model.Cache.Excluded.Contains(child) &&
+                    File.Exists(Path.Combine(child,"追加.txt")) && !Directory.Exists(target),
+                    "undo returns parent, pinned tabs, saved sets, favorites, cache and new contents");
+                Assert(await w.TransferAsync(new[]{folder}, dest, true, false) && pane.Tab.Path == moved,
+                    "moving again after undo keeps descendant paths valid");
+                var merge = new MoveReceipt(1);
+                merge.BeginMerge(0);
+                merge.Record(0, Path.Combine(target,"child"));
+                merge.FinishMerges(new[]{folder},dest);
+                var mergedUndo = new PathUndo(new[]{folder},dest,merge);
+                Assert(mergedUndo.Count == 0 && mergedUndo.Unavailable == 1, "undo never takes a merged destination");
                 w.Close();
                 await Until(() => w.IsDisposed,5000,"closed folder move test");
             }

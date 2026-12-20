@@ -1,0 +1,261 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
+
+namespace TabExplorer
+{
+    abstract class UndoBatch
+    {
+        internal readonly string[] Paths;
+        internal readonly string Action;
+        internal abstract int Count { get; }
+        protected UndoBatch(string action, string[] paths) { Action = action; Paths = paths; }
+    }
+
+    sealed class PathUndo : UndoBatch
+    {
+        internal readonly string[] Current;
+        internal readonly string[] Identity;
+        internal readonly bool Rename, DirectoryRename;
+        internal readonly Dictionary<int,string> OriginalIds;
+        internal int Unavailable;
+        internal override int Count { get { return Identity.Count(id => id != null); } }
+
+        internal PathUndo(string source, string target, string identity, bool directory)
+            : base("名前の変更", new[]{source})
+        {
+            Current = new[]{target};
+            Identity = new[]{identity};
+            Rename = true;
+            DirectoryRename = directory;
+            if (identity == null) Unavailable++;
+        }
+
+        internal PathUndo(string[] sources, string destination, MoveReceipt receipt)
+            : base("移動", (string[])sources.Clone())
+        {
+            OriginalIds = receipt.OriginalIds;
+            Current = new string[sources.Length];
+            Identity = new string[sources.Length];
+            string parent = MainWindow.PathKey(destination);
+            for (int i = 0; i < sources.Length; i++)
+            {
+                string target = receipt.DestinationAt(i);
+                // A merged destination is owned by the user, even if the entire source disappeared.
+                if (receipt.MergedAt(i)) { Unavailable++; continue; }
+                if (String.IsNullOrEmpty(target)) continue;
+                if (!String.Equals(MainWindow.PathKey(Path.GetDirectoryName(target) ?? ""), parent,
+                                   StringComparison.OrdinalIgnoreCase)) { Unavailable++; continue; }
+                Current[i] = target;
+                Identity[i] = receipt.IdentityAt(i);
+                if (Identity[i] == null) Unavailable++;
+            }
+            Unavailable = Math.Max(Unavailable, receipt.Completed - Count);
+        }
+    }
+
+    static partial class Actions
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct FileInformation
+        {
+            internal uint Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+            internal uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] data, uint size);
+
+        // Open the link itself and never follow a replacement junction.
+        static SafeFileHandle OpenUndoItem(string path, uint access)
+        {
+            const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
+            return CreateFile(path, access, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
+                              FileMode.Open, BackupSemantics | OpenReparsePoint, IntPtr.Zero);
+        }
+        static string IdentityOf(SafeFileHandle handle)
+        {
+            FileInformation f;
+            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out f) ||
+                (f.IndexHigh == 0 && f.IndexLow == 0)) return null;
+            return String.Format("{0:X8}{1:X8}{2:X8}", f.Volume, f.IndexHigh, f.IndexLow);
+        }
+        internal static string ItemIdentity(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return null;
+            using (var handle = OpenUndoItem(path, 0)) return IdentityOf(handle);
+        }
+
+        // Rename the verified handle, without ReplaceIfExists, so a concurrent
+        // replacement of either name can never overwrite an existing file.
+        static int RenameHandle(SafeFileHandle handle, string destination)
+        {
+            const int FileRenameInfo = 3;
+            int lengthOffset = 2 * IntPtr.Size;
+            byte[] name = System.Text.Encoding.Unicode.GetBytes(destination);
+            byte[] data = new byte[lengthOffset + 4 + name.Length + 2];
+            BitConverter.GetBytes(name.Length).CopyTo(data, lengthOffset);
+            name.CopyTo(data, lengthOffset + 4);
+            return SetFileInformationByHandle(handle, FileRenameInfo, data, (uint)data.Length)
+                ? 0 : Marshal.GetLastWin32Error();
+        }
+
+        internal static Task UndoPaths(PathUndo batch, MoveReceipt result)
+        {
+            var done = new TaskCompletionSource<bool>();
+            var thread = new Thread(delegate() {
+                try
+                {
+                    var crossVolume = new List<int>();
+                    for (int i = 0; i < batch.Paths.Length; ++i)
+                    {
+                        if (batch.Identity[i] == null) continue;
+                        string current = batch.Current[i], original = batch.Paths[i];
+                        const uint DeleteAccess = 0x10000;
+                        using (var handle = OpenUndoItem(current, DeleteAccess))
+                        {
+                            if (handle.IsInvalid)
+                            {
+                                if (MissingFromExistingFolder(current)) batch.Identity[i] = null;
+                                continue;
+                            }
+                            string id = IdentityOf(handle);
+                            if (id == null) continue;
+                            if (id != batch.Identity[i]) { batch.Identity[i] = null; continue; }
+                            bool caseOnly = batch.Rename && String.Equals(current, original, StringComparison.OrdinalIgnoreCase);
+                            if (!caseOnly && !MissingFromExistingFolder(original)) continue;
+                            int error = RenameHandle(handle, original);
+                            if (error == 0) result.Record(i, original);
+                            else if (!batch.Rename && error == 17) crossVolume.Add(i); // ERROR_NOT_SAME_DEVICE
+                        }
+                    }
+                    if (crossVolume.Count > 0) ReturnAcrossVolumes(batch, result, crossVolume);
+                    done.SetResult(true);
+                }
+                catch (Exception ex) { done.TrySetException(ex); }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            return done.Task;
+        }
+
+        internal static void ReturnAcrossVolumes(PathUndo batch, MoveReceipt result, List<int> indexes)
+        {
+            var op = (IFileOperation)Activator.CreateInstance(
+                Type.GetTypeFromCLSID(new Guid("3AD05575-8857-4850-9277-11B85BDB8E09")));
+            try
+            {
+                const uint RenameOnCollision = 0x8;
+                op.SetOperationFlags(RenameOnCollision);
+                foreach (int i in indexes)
+                {
+                    string current = batch.Current[i], original = batch.Paths[i];
+                    if (!MissingFromExistingFolder(original) || ItemIdentity(current) != batch.Identity[i]) continue;
+                    string parent = Path.GetDirectoryName(original);
+                    ValidateTransfer(new[]{current}, parent, true);
+                    IntPtr source = IntPtr.Zero, target = IntPtr.Zero;
+                    try
+                    {
+                        source = Item(current);
+                        target = Item(parent);
+                        op.MoveItem(source, target, Path.GetFileName(original), new MoveItemProgress(result, i));
+                    }
+                    finally
+                    {
+                        if (source != IntPtr.Zero) Marshal.Release(source);
+                        if (target != IntPtr.Zero) Marshal.Release(target);
+                    }
+                }
+                // As with a forward move, retain only confirmed per-item outcomes on cancellation.
+                op.PerformOperations();
+            }
+            finally { Marshal.FinalReleaseComObject(op); }
+        }
+    }
+
+    sealed partial class MainWindow
+    {
+        readonly List<UndoBatch> undoHistory = new List<UndoBatch>();
+        UndoBatch LastUndo { get { return undoHistory.LastOrDefault(); } }
+
+        void RememberUndo(UndoBatch batch)
+        {
+            undoHistory.Add(batch);
+            while (undoHistory.Count > 1 &&
+                   (undoHistory.Count > 20 || undoHistory.Sum(b => (long)b.Paths.Length) > 5000))
+                undoHistory.RemoveAt(0);
+        }
+
+        async Task<string[]> ReversePaths(PathUndo batch)
+        {
+            var result = new MoveReceipt(batch.Paths.Length) { TrackUndo = true };
+            var change = batch.Rename ? new PathRename(batch.Current[0], batch.Paths[0], batch.DirectoryRename)
+                                      : new PathRename(batch.Current.Where((path,i) => batch.Identity[i] != null).ToArray());
+            if (batch.Rename) pendingRename = change;
+            else pendingMoves.Add(change);
+            try
+            {
+                await PausePathReads(change);
+                await Actions.UndoPaths(batch, result);
+            }
+            finally
+            {
+                if (batch.Rename) pendingRename = null;
+                else pendingMoves.Remove(change);
+                for (int i = 0; i < batch.Paths.Length; i++)
+                {
+                    string path = result.DestinationAt(i);
+                    if (String.IsNullOrEmpty(path)) continue;
+                    if (!batch.Rename) change.SetMove(batch.Current[i], path);
+                    batch.Identity[i] = null;
+                    MarkDriveChanged(batch.Current[i]);
+                }
+                if (!batch.Rename && batch.OriginalIds.Count > 0)
+                    FollowReturnedIds(batch, result);
+                if (!batch.Rename || result.Completed > 0) FollowPathChange(change);
+                else ResumeUnchangedPaths(change);
+                if (!batch.Rename) RememberMoves(result);
+            }
+            return Enumerable.Range(0, batch.Paths.Length).Select(result.DestinationAt)
+                .Where(path => !String.IsNullOrEmpty(path)).ToArray();
+        }
+
+        // Carry the ID change back through a chain of earlier renames. Never
+        // adopt a file by path alone, or if the shell chose a different name.
+        void FollowReturnedIds(PathUndo batch, MoveReceipt result)
+        {
+            var map = new Dictionary<string,string>();
+            foreach (var source in batch.OriginalIds)
+            {
+                string returned = result.IdentityAt(source.Key);
+                if (returned != null && String.Equals(result.DestinationAt(source.Key),
+                    batch.Paths[source.Key], StringComparison.OrdinalIgnoreCase))
+                    map[source.Value] = returned;
+            }
+            if (map.Count == 0) return;
+            foreach (var older in undoHistory.OfType<PathUndo>())
+            {
+                if (older == batch) break;
+                for (int i = 0; i < older.Identity.Length; i++)
+                {
+                    string id;
+                    if (older.Identity[i] != null && map.TryGetValue(older.Identity[i], out id))
+                        older.Identity[i] = id;
+                }
+            }
+        }
+
+        void ResumeUnchangedPaths(PathRename change)
+        {
+            foreach (var pane in Panes)
+                if (pane.Live && change.AffectsListing(pane.Tab.Path)) pane.Reload(true);
+            if (preview != null && !preview.IsDisposed) preview.ResumeAfterRename();
+        }
+    }
+}

@@ -707,6 +707,10 @@ namespace TabExplorer
                         await Until(() => !w.IsTransferring && File.Exists(moved) && !File.Exists(copy), 8000, "background paste move");
                         Assert(!enabled("貼り付け") && File.ReadAllBytes(moved).SequenceEqual(File.ReadAllBytes(path)),
                             "cut and background paste move file and retire clipboard command");
+                        op("移動を元に戻す");
+                        await Until(() => !w.IsTransferring && File.Exists(copy), 8000, "undo background paste");
+                        Assert(!File.Exists(moved) && File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(path)),
+                            "menu undo returns a cut file without disturbing its original");
                     }
                     finally { Clipboard.Clear(); }
                 }
@@ -732,6 +736,44 @@ namespace TabExplorer
                 await Until(() => !w.IsTransferring && File.Exists(undoFile), 8000, "retry undo");
                 Assert(File.ReadAllText(undoFile) == "original" && !enabled("削除を元に戻す"),
                     "original bytes restored exactly once");
+
+                var caseChangedPath = Path.Combine(undoDir, "Sample.txt");
+                await w.RenameItemAsync(undoFile, caseChangedPath);
+                Assert(enabled("名前の変更を元に戻す") && Directory.GetFiles(undoDir).Contains(caseChangedPath),
+                    "case-only rename is undoable");
+                Command(w, Keys.Control | Keys.Z);
+                await Until(() => !w.IsTransferring, 8000, "case-only undo");
+                Assert(Directory.GetFiles(undoDir).Contains(undoFile), "exact original spelling restored");
+                string otherName = Path.Combine(undoDir, "changed.txt");
+                await w.RenameItemAsync(undoFile, otherName);
+                File.WriteAllText(undoFile,"occupied");
+                Command(w, Keys.Control | Keys.Z);
+                await Until(() => !w.IsTransferring, 8000, "undo rename conflict");
+                Assert(File.ReadAllText(undoFile) == "occupied" && File.ReadAllText(otherName) == "original" &&
+                    enabled("名前の変更を元に戻す"), "undo rename preserves a newer occupant");
+                File.Move(undoFile, Path.Combine(undoDir, "occupied.txt"));
+                op("名前の変更を元に戻す");
+                await Until(() => !w.IsTransferring && File.Exists(undoFile), 8000, "menu retry rename");
+                Assert(!File.Exists(otherName) && File.ReadAllText(undoFile) == "original", "menu rename undo restores bytes");
+                await w.RenameItemAsync(undoFile, otherName);
+                File.Move(otherName, Path.Combine(undoDir,"kept.txt"));
+                File.WriteAllText(otherName, "replaced");
+                Command(w, Keys.Control | Keys.Z);
+                await Until(() => !w.IsTransferring, 8000, "undo replaced item");
+                Assert(File.ReadAllText(otherName) == "replaced" && !File.Exists(undoFile),
+                    "replacement at the recorded path cannot be renamed");
+                // Exercise the shell return path without assuming a second mounted volume.
+                var returnDir = Directory.CreateDirectory(Path.Combine(undoDir, "return")).FullName;
+                var movedPath = Path.Combine(returnDir, "changed.txt");
+                var shellForward = new MoveReceipt(1) { TrackUndo = true };
+                File.Move(otherName, movedPath);
+                shellForward.RecordShellMove(0, movedPath);
+                var shellBatch = new PathUndo(new[]{otherName}, returnDir, shellForward);
+                var shellBack = new MoveReceipt(1) { TrackUndo = true };
+                Actions.ReturnAcrossVolumes(shellBatch, shellBack, new System.Collections.Generic.List<int>{0});
+                Assert(shellBack.DestinationAt(0) == otherName && shellBack.IdentityAt(0) == Actions.ItemIdentity(otherName)
+                    && !File.Exists(movedPath) && File.ReadAllText(otherName) == "replaced",
+                    "shell return path reports the actual restored identity and original name");
                 w.Close();
                 await Until(() => w.IsDisposed, 5000, "menu test closed");
             }
