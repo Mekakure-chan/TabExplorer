@@ -1,6 +1,8 @@
 # TabExplorer
 
-Windows 10（64ビット）用のタブ式ファイル管理アプリです。最大4つのフォルダーを並べて、ドラッグで整理できます。
+最大4つのフォルダーを並べて、ドラッグで整理できるタブ式ファイル管理アプリです。
+
+Windows 10（64ビット）で動作確認済みです。Windows 11でも使える見込みですが、実機では未確認です。
 
 **[最新版をダウンロード](https://github.com/Mekakure-chan/TabExplorer/releases/latest)**　｜　[使い方](使い方.md)　｜　[更新履歴](https://github.com/Mekakure-chan/TabExplorer/releases)
 
