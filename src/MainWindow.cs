@@ -244,6 +244,7 @@ namespace TabExplorer
                     return;
                 }
             }
+            if (message.Msg == 0x0219) DeviceChanged(message.WParam, message.LParam);
             base.WndProc(ref message);
             if (message.Msg == ClipboardUpdated && retrySequence.HasValue &&
                 retrySequence.Value != Actions.GetClipboardSequenceNumber())
@@ -467,7 +468,10 @@ namespace TabExplorer
             drives.AccessibleName = "場所・ドライブ";
             drives.ToolTipText = "ダウンロード、デスクトップ、ドライブなどを開く  F4";
             drives.DropDownItems.Add("ドライブ");
+            driveLetters.Tick += (s, e) => SyncLetters();
             drives.DropDownOpening += (s, e) => PopulateDrives();
+            drives.DropDownOpened += (s, e) => driveLetters.Start();
+            drives.DropDownClosed += (s, e) => driveLetters.Stop();
             trail = new FolderTrail((parent, child) => {
                 if (Active == null || Active.Tab.Path != trail.CurrentPath) return;
                 FlushFilter();
@@ -1092,6 +1096,7 @@ namespace TabExplorer
             string currentRoot = Path.GetPathRoot(pane.Tab.Path);
             try
             {
+                SyncLetters();
                 // Listing drive letters does not query media, free space or network volumes.
                 foreach (string root in Environment.GetLogicalDrives())
                 {
@@ -2244,6 +2249,8 @@ protected override void Dispose(bool disposing)
         popupMenus.Dispose();
         save.Dispose();
         pictures.Dispose();
+        driveLetters.Dispose();
+        foreach (var read in reads.Values) read.Stop();
         transferSpace.Dispose();
         dimensionDelay.Dispose();
         resultTimeout.Dispose();

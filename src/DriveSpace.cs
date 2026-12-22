@@ -1,5 +1,7 @@
 ﻿using System;
 using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Drawing;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -13,11 +15,11 @@ namespace TabExplorer
         readonly Timer transferSpace = new Timer { Interval = 1200 };
         string displayedRoot;
         readonly HashSet<string> changedDrives = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        sealed class Space
+        internal sealed class Space
         {
             internal string Free, Total, Unavailable = "取得できません";
             internal DateTime ReadAt;
-            internal bool Pending;
+            internal bool TimedOut;
         }
         readonly Dictionary<string,Space> volumes = new Dictionary<string,Space>(StringComparer.OrdinalIgnoreCase);
         static string DriveRoot(Pane pane)
@@ -34,31 +36,68 @@ namespace TabExplorer
             while (value >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
             return value.ToString(unit == 0 ? "0" : "0.#") + " " + units[unit];
         }
-        static Space ReadSpace(string root)
+        // A blocked filesystem call cannot be abandoned on a shared pool thread:
+        // cancellation must target only this read, never a later operation on that thread.
+        internal sealed class SpaceRead
+        {
+            [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+            [DllImport("kernel32.dll")] static extern SafeWaitHandle OpenThread(uint access, bool inherit, uint id);
+            [DllImport("kernel32.dll")] static extern bool CancelSynchronousIo(SafeWaitHandle thread);
+            readonly object gate = new object();
+            SafeWaitHandle worker;
+            internal volatile bool Stopped;
+            internal bool Reconnected;
+
+            internal Space Run(string root, Func<string,SpaceRead,Space> reader)
+            {
+                using (var handle = OpenThread(1 /* THREAD_TERMINATE required by CancelSynchronousIo */, false, GetCurrentThreadId()))
+                {
+                    lock (gate) worker = handle;
+                    try { return Stopped ? null : reader(root, this); }
+                    finally { lock (gate) worker = null; }
+                }
+            }
+            internal void Stop()
+            {
+                if (Stopped) return;
+                Stopped = true;
+                Task.Run(() => {
+                    lock (gate)
+                        if (worker != null && !worker.IsInvalid) CancelSynchronousIo(worker);
+                });
+            }
+        }
+        readonly Dictionary<string,SpaceRead> reads = new Dictionary<string,SpaceRead>(StringComparer.OrdinalIgnoreCase);
+        internal Func<string,SpaceRead,Space> CapacityReader = ReadSpace;
+        static Space ReadSpace(string root, SpaceRead read)
         {
             var result = new Space();
             try
             {
                 var disk = new DriveInfo(root);
-                if (!disk.IsReady)
+                bool ready = disk.IsReady;
+                if (read.Stopped) return null;
+                if (!ready)
                 {
-                    if (disk.DriveType == DriveType.CDRom) result.Unavailable = "ディスクなし";
-                    else if (disk.DriveType == DriveType.Removable) result.Unavailable = "メディアなし";
+                    var type = disk.DriveType;
+                    if (type == DriveType.CDRom) result.Unavailable = "ディスクなし";
+                    else if (type == DriveType.Removable) result.Unavailable = "メディアなし";
+                    else if (type == DriveType.Network) result.Unavailable = "未接続";
                 }
                 else
                 {
-                    long total = disk.TotalSize, free = disk.AvailableFreeSpace;
+                    long total = disk.TotalSize;
+                    if (read.Stopped) return null;
                     if (total > 0)
                     {
                         result.Total = CapacityText(total);
-                        result.Free = CapacityText(free);
+                        result.Free = CapacityText(disk.AvailableFreeSpace);
                     }
                 }
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             catch (System.Security.SecurityException) { }
-            result.ReadAt = DateTime.UtcNow;
             return result;
         }
         void ShowDriveSpace(Pane pane)
@@ -72,7 +111,7 @@ namespace TabExplorer
         {
             if (String.IsNullOrEmpty(path) || path.Length < 3 || path[1] != ':') return;
             string drive = path.Substring(0, 2) + "\\";
-            if (volumes.ContainsKey(drive)) changedDrives.Add(drive);
+            if (volumes.ContainsKey(drive) || reads.ContainsKey(drive)) changedDrives.Add(drive);
         }
         void CapacityAfterTransfer(string[] paths, string destination, bool move, bool recycle)
         {
@@ -97,40 +136,127 @@ namespace TabExplorer
         {
             if (changedDrives.Contains(displayedRoot)) UpdateCapacity();
         }
-        // No disk I/O on the UI thread. Reuse one in-flight read per letter, even
-        // if the user switches tabs or opens the menu repeatedly during a slow read.
-        async void QuerySpace(string root, bool force)
+        [DllImport("kernel32.dll", EntryPoint = "GetLogicalDrives")]
+        static extern uint LetterMask();
+        static uint LetterBit(string root) { return 1u << (Char.ToUpperInvariant(root[0]) - 'A'); }
+
+        // Virtual mappings need not broadcast device changes. Only while F4 is open,
+        // compare Windows' drive-letter bit mask, without opening a volume.
+        readonly Timer driveLetters = new Timer { Interval = 500 };
+        uint knownLetters;
+        void DeviceChanged(IntPtr action, IntPtr data)
         {
-            if (root.Length == 0 || closing || IsDisposed || !ready) return;
-            Space space;
-            if (!volumes.TryGetValue(root, out space)) volumes[root] = space = new Space();
-            if (space.Pending || (!force && !changedDrives.Contains(root) &&
-                DateTime.UtcNow - space.ReadAt < TimeSpan.FromSeconds(15))) return;
-            changedDrives.Remove(root);
-            space.Pending = true;
-            var sample = await Task.Run(() => ReadSpace(root));
-            if (IsDisposed || Disposing) return;
-            volumes[root] = sample;
-            if (closing) return;
-            if (DriveRoot(Active) == root)
+            if (!ready || closing || IsDisposed || Disposing) return;
+            const int arrival = 0x8000, removal = 0x8004, volume = 2;
+            long change = action.ToInt64();
+            if (change == 7) { SyncLetters(); return; } // DBT_DEVNODES_CHANGED
+            if ((change != arrival && change != removal) || data == IntPtr.Zero) return;
+            if (Marshal.ReadInt32(data) < 18 || Marshal.ReadInt32(data, 4) != volume) return;
+            uint units = (uint)Marshal.ReadInt32(data, 12);
+            SyncLetters(change == removal ? units : 0, change == arrival ? units : 0);
+        }
+        void SyncLetters(uint removed = 0, uint added = 0)
+        {
+            uint mask = LetterMask();
+            if (mask == 0) return;
+            removed |= knownLetters & ~mask;
+            added |= mask & ~knownLetters;
+            knownLetters = mask;
+            if ((removed | added) == 0) return;
+            for (int index = 0; index < 26; index++)
             {
-                RefreshSummary();
-                // A slow media request may have overlapped the transfer.
-                if (changedDrives.Contains(root) && !transferSpace.Enabled) transferSpace.Start();
+                uint bit = 1u << index;
+                if (((removed | added) & bit) == 0) continue;
+                string root = (char)('A' + index) + ":\\";
+                SpaceRead read;
+                bool present = (mask & bit) != 0 && (removed & bit) == 0;
+                if (reads.TryGetValue(root, out read))
+                {
+                    read.Stop();
+                    read.Reconnected = present;
+                }
+                changedDrives.Remove(root);
+                volumes.Remove(root);
+                if (root == displayedRoot) RefreshSummary();
+                bool listed = SetSpaceLabel(root, present ? null : new Space { Unavailable = "取り外し済み" }, present);
+                if (present && (root == displayedRoot || (listed && driveLetters.Enabled))) QuerySpace(root, false);
             }
-            // Reopening the menu replaces its items. Never retain one while waiting for media.
+        }
+        bool SetSpaceLabel(string root, Space value, bool present = true)
+        {
             foreach (ToolStripItem item in drives.DropDownItems)
             {
                 var choice = item as ToolStripMenuItem;
-                if (choice != null && String.Equals(choice.Tag as string, root, StringComparison.OrdinalIgnoreCase))
-                    choice.ShortcutKeyDisplayString = SpaceInfo(sample);
+                if (choice == null || !String.Equals(choice.Tag as string, root, StringComparison.OrdinalIgnoreCase)) continue;
+                choice.Enabled = present;
+                choice.ShortcutKeyDisplayString = present ? SpaceInfo(value) : value.Unavailable;
+                return true;
             }
+            return false;
+        }
+        void PublishSpace(string root, Space sample)
+        {
+            sample.ReadAt = DateTime.UtcNow;
+            volumes[root] = sample;
+            SetSpaceLabel(root, sample);
+            if (DriveRoot(Active) != root) return;
+            RefreshSummary();
+            if (sample.Free != null && changedDrives.Contains(root) && !transferSpace.Enabled) transferSpace.Start();
+        }
+        // The deadline bounds the display even when a driver ignores cancellation.
+        // Keep the slot until the call exits so repeated F4/F5 never pile up reads.
+        async void QuerySpace(string root, bool force)
+        {
+            if (root.Length == 0 || closing || IsDisposed || !ready) return;
+            uint bit = LetterBit(root);
+            if ((LetterMask() & bit) == 0) { SyncLetters(); return; }
+            knownLetters |= bit;
+            SpaceRead running;
+            if (reads.TryGetValue(root, out running))
+            {
+                if (running.Stopped) SetSpaceLabel(root, TimedOutSpace());
+                return;
+            }
+            Space space;
+            if (volumes.TryGetValue(root, out space) && !force && !changedDrives.Contains(root))
+            {
+                if (space.TimedOut && root != displayedRoot) return;
+                int seconds = space.Free == null ? 120 : 15;
+                if (DateTime.UtcNow - space.ReadAt < TimeSpan.FromSeconds(seconds)) return;
+            }
+            changedDrives.Remove(root);
+            var read = new SpaceRead();
+            reads[root] = read;
+            if (space == null || space.Free == null) SetSpaceLabel(root, null);
+            var reader = CapacityReader;
+            var task = Task.Factory.StartNew(() => read.Run(root, reader), System.Threading.CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            if (await Task.WhenAny(task, Task.Delay(3000)) != task && !read.Stopped && !IsDisposed && !Disposing && !closing)
+            {
+                read.Stop();
+                PublishSpace(root, TimedOutSpace());
+            }
+            var sample = await task;
+            reads.Remove(root);
+            if (IsDisposed || Disposing || closing) return;
+            if (read.Stopped)
+            {
+                if (read.Reconnected && (root == displayedRoot || driveLetters.Enabled)) QuerySpace(root, false);
+                return;
+            }
+            if ((LetterMask() & bit) == 0) { SyncLetters(); return; }
+            PublishSpace(root, sample);
+        }
+        static Space TimedOutSpace()
+        {
+            return new Space { TimedOut = true, Unavailable = "応答なし", ReadAt = DateTime.UtcNow };
         }
         static string SpaceInfo(Space value)
         {
             if (value == null || value.ReadAt == default(DateTime)) return "空き容量を確認中…";
             return value.Free == null ? value.Unavailable : "空き " + value.Free + " / " + value.Total;
         }
+        internal bool ReadingSpace(string root) { return reads.ContainsKey(root); }
         internal void UpdateCapacity()
         {
             QuerySpace(DriveRoot(Active), true);

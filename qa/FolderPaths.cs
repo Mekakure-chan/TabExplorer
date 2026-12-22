@@ -43,6 +43,88 @@ namespace TabExplorer
             finally { SetKeyboardState(original); }
         }
 
+        // Simulate a driver that stays blocked even after a cancellation request.
+        static async Task CheckDelayedCapacity(MainWindow window, ToolStripDropDownButton menu, string rootDrive)
+        {
+            var original = window.CapacityReader;
+            var entered = new TaskCompletionSource<MainWindow.SpaceRead>();
+            var release = new System.Threading.ManualResetEventSlim();
+            int calls = 0;
+            Func<ToolStripMenuItem> item = () => menu.DropDownItems.OfType<ToolStripMenuItem>()
+                .Single(i => String.Equals(i.Tag as string, rootDrive, StringComparison.OrdinalIgnoreCase));
+            try
+            {
+                window.CapacityReader = (letter, read) => {
+                    if (letter != rootDrive) return original(letter, read);
+                    System.Threading.Interlocked.Increment(ref calls);
+                    entered.TrySetResult(read);
+                    release.Wait(8000);
+                    return new MainWindow.Space { Free = "STALE", Total = "STALE" };
+                };
+                window.UpdateCapacity();
+                await Until(() => entered.Task.IsCompleted, 2000, "capacity probe started");
+                for (int n = 0; n < 4; n++)
+                {
+                    menu.HideDropDown();
+                    Command(window, Keys.F4);
+                    window.UpdateCapacity();
+                }
+                await Until(() => item().ShortcutKeyDisplayString == "応答なし", 4800, "capacity deadline");
+                Assert(entered.Task.Result.Stopped && calls == 1 && item().Enabled,
+                    "timeout cancels once, no duplicate reads, drive still selectable");
+                window.UpdateCapacity();
+                menu.HideDropDown();
+                Command(window, Keys.F4);
+                Assert(calls == 1 && item().ShortcutKeyDisplayString == "応答なし",
+                    "reopening after timeout cannot pile up work");
+                release.Set();
+                await Until(() => !window.ReadingSpace(rootDrive), 2000, "capacity worker drained");
+                menu.HideDropDown();
+                Command(window, Keys.F4);
+                Assert(calls == 1 && item().ShortcutKeyDisplayString == "応答なし",
+                    "late result discarded and no passive retry");
+            }
+            finally
+            {
+                release.Set();
+                window.CapacityReader = original;
+            }
+            window.UpdateCapacity();
+            await Until(() => item().ShortcutKeyDisplayString.StartsWith("空き "), 3000, "explicit capacity retry");
+            Assert(!item().ShortcutKeyDisplayString.Contains("STALE"), "manual refresh recovers real capacity");
+
+            // Simulate volume notifications only inside this test window, never broadcast.
+            IntPtr volume = Marshal.AllocHGlobal(20);
+            entered = new TaskCompletionSource<MainWindow.SpaceRead>();
+            release.Reset();
+            try
+            {
+                Marshal.Copy(new[] { 20, 2, 0, 1 << (rootDrive[0] - 'A'), 0 }, 0, volume, 5);
+                window.CapacityReader = (letter, read) => {
+                    if (letter != rootDrive) return original(letter, read);
+                    entered.TrySetResult(read);
+                    release.Wait(5000);
+                    return new MainWindow.Space { Free = "STALE", Total = "STALE" };
+                };
+                window.UpdateCapacity();
+                await Until(() => entered.Task.IsCompleted, 2000, "pending read before removal");
+                SendMessage(window.Handle, 0x0219, (IntPtr)0x8004, volume);
+                Assert(entered.Task.Result.Stopped && !item().Enabled && item().ShortcutKeyDisplayString == "取り外し済み",
+                    "removing media invalidates pending read and disables stale choice");
+                window.CapacityReader = original;
+                SendMessage(window.Handle, 0x0219, (IntPtr)0x8000, volume);
+                release.Set();
+                await Until(() => item().Enabled && item().ShortcutKeyDisplayString.StartsWith("空き "), 4000, "reattached volume");
+                Assert(!item().ShortcutKeyDisplayString.Contains("STALE"), "same-letter replacement ignores old worker");
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(volume);
+                release.Set();
+                window.CapacityReader = original;
+            }
+        }
+
         static async Task CheckDriveMenu(MainWindow w)
         {
             var pane = w.Panes[1];
@@ -69,6 +151,8 @@ namespace TabExplorer
                 "zero and terabyte capacity formatting");
             Assert(footer.Width == w.ClientSize.Width && footer.Text.Contains(drive.Substring(0, 2) + " 空き "),
                 "active drive free space visible in the full width footer");
+            await CheckDelayedCapacity(w, menu, drive);
+            current = menu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Checked && i.Tag is string);
             current.PerformClick();
             menu.HideDropDown();
             Assert(pinned.Pinned && pane.Tab.Path == drive && !pane.Tab.Pinned &&
