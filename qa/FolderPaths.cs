@@ -164,6 +164,26 @@ namespace TabExplorer
             Assert(footer.Width == w.ClientSize.Width && footer.Text.Contains(drive.Substring(0, 2) + " 空き "),
                 "active drive free space visible in the full width footer");
             await CheckDelayedCapacity(w, menu, drive);
+            Assert(MainWindow.NetworkLoss(new IOException("share lost", unchecked((int)0x80070040))) &&
+                   MainWindow.NetworkLoss(new IOException("network unreachable", unchecked((int)0x800704CF))) &&
+                   !MainWindow.NetworkLoss(new DirectoryNotFoundException()) &&
+                   !MainWindow.NetworkLoss(new UnauthorizedAccessException()),
+                   "ordinary folder errors do not suspend a whole share");
+            var activePath = pane.Tab.Path;
+            w.ShareLost(activePath);
+            pane.Reload(false);
+            Assert(w.ShareOffline(activePath) && pane.Status.Text.Contains("F5") &&
+                   pane.List.VirtualListSize == 0 && pane.Tab == pinned,
+                   "reselecting an offline tab keeps it paused");
+            var disconnectedDrive = menu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Checked && i.Tag is string);
+            Assert(disconnectedDrive.ShortcutKeyDisplayString == "未接続" && !w.ReadingSpace(drive),
+                   "offline drive drops cached capacity");
+            pane.RefreshFolder();
+            await Until(() => !w.ShareOffline(activePath) && disconnectedDrive.ShortcutKeyDisplayString.StartsWith("空き ") &&
+                   w.Panes.Where(p => p.Live).All(p => !p.Status.Text.Contains("F5") && !p.Status.Text.Contains("読み込み中")),
+                   5000, "manual share recovery");
+            Assert(pane.Tab == pinned && originalPaths.SequenceEqual(w.Panes.Select(p => p.Tab.Path)),
+                   "manual reconnect refreshes visible folders in place");
             current = menu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Checked && i.Tag is string);
             current.PerformClick();
             menu.HideDropDown();

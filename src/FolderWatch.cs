@@ -11,6 +11,7 @@ namespace TabExplorer
         readonly Action<FolderWatch> notify;
         HashSet<string> paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool pending, all, restart;
+        internal volatile bool Failed;
 
         FileSystemWatcher contents, parent;
         public string Path { get; private set; }
@@ -58,7 +59,12 @@ namespace TabExplorer
             try
             {
                 watch = new FileSystemWatcher(directory, filter);
-                watch.Error += (s, e) => Record(null, null, true);
+                watch.Error += (s, e) => {
+                    // An unsupported provider may immediately fail every new watcher.
+                    // Buffer overflow, in contrast, needs a normal rescan and restart.
+                    if (!(e.GetException() is InternalBufferOverflowException)) Failed = true;
+                    Record(null, null, true);
+                };
                 if (watchName)
                 {
                     watch.NotifyFilter = NotifyFilters.DirectoryName;

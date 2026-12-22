@@ -104,6 +104,9 @@ namespace TabExplorer
                 changes.Stop();
                 if (watcher == null || !watcher.Pending) return;
                 bool restart;
+                // A provider that rejects change notifications must not trigger
+                // a cycle of re-decoding the image and registering the same watch.
+                if (watcher.Failed) { StopWatching(); return; }
                 var paths = watcher.Drain(out restart);
                 if (restart) StopWatching();
                 if (paths == null || paths.Contains(files[current])) RequestImage();

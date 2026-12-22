@@ -28,6 +28,60 @@ namespace TabExplorer
             string root = Path.GetPathRoot(pane.Tab.Path);
             return root != null && root.Length == 3 && root[1] == ':' ? root.ToUpperInvariant() : "";
         }
+        // Network mappings can outlive a lost connection. Share the failure across
+        // panes on the same drive letter (or UNC share), not across all network tabs.
+        readonly HashSet<string> offlineShares = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        internal static bool NetworkLoss(Exception error)
+        {
+            // Only Win32 network failures. A missing folder or denied access must
+            // not suspend the other tabs on a reachable drive.
+            if (!(error is IOException) || ((uint)error.HResult >> 16) != 0x8007) return false;
+            switch (error.HResult & 0xffff)
+            {
+                case 53: case 58: case 59: case 64: case 67: // bad path, server error, share dropped
+                case 1201: case 1222: case 1231: case 1232: case 1236: case 2250:
+                    return true;
+                default: return false;
+            }
+        }
+        internal bool ShareOffline(string path)
+        {
+            return offlineShares.Count != 0 && offlineShares.Contains(Path.GetPathRoot(path));
+        }
+        internal void ShareLost(string path)
+        {
+            string root = Path.GetPathRoot(path);
+            offlineShares.Add(root);
+            SpaceRead pending;
+            if (reads.TryGetValue(root, out pending)) pending.Stop();
+            volumes.Remove(root);
+            changedDrives.Remove(root);
+            SetSpaceLabel(root, OfflineSpace());
+            foreach (var pane in Panes)
+                if (pane.Live && String.Equals(Path.GetPathRoot(pane.Tab.Path), root, StringComparison.OrdinalIgnoreCase))
+                    pane.PauseShare();
+        }
+        internal void ShareRestored(string path, Pane source)
+        {
+            if (offlineShares.Count == 0) return;
+            string root = Path.GetPathRoot(path);
+            if (!offlineShares.Remove(root)) return;
+            foreach (var pane in Panes)
+                if (pane != source && pane.Live && String.Equals(Path.GetPathRoot(pane.Tab.Path), root, StringComparison.OrdinalIgnoreCase))
+                    pane.DriveChanged(true);
+            if (root.Length == 3 && (root == displayedRoot || driveMenuOpen))
+            {
+                SpaceRead pending;
+                if (reads.TryGetValue(root, out pending) && pending.Stopped) pending.Reconnected = true;
+                else QuerySpace(root, true);
+            }
+        }
+        static Space OfflineSpace()
+        {
+            return new Space { Unavailable = "未接続", ReadAt = DateTime.UtcNow };
+        }
+
         internal static string CapacityText(long bytes)
         {
             string[] units = { "B", "KB", "MB", "GB", "TB", "PB", "EB" };
@@ -207,6 +261,7 @@ namespace TabExplorer
                     read.Stop();
                     read.Reconnected = present;
                 }
+                offlineShares.Remove(root);
                 changedDrives.Remove(root);
                 volumes.Remove(root);
                 foreach (var pane in Panes)
@@ -247,6 +302,11 @@ namespace TabExplorer
             if ((removedMedia & bit) != 0)
             {
                 SetSpaceLabel(root, new Space { Unavailable = "取り外し済み" }, false);
+                return;
+            }
+            if (offlineShares.Contains(root))
+            {
+                SetSpaceLabel(root, OfflineSpace());
                 return;
             }
             SpaceRead running;

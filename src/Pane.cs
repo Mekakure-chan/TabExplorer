@@ -1674,7 +1674,14 @@ namespace TabExplorer
             PauseDrive();
         }
 
-        void PauseDrive()
+        internal void PauseShare()
+        {
+            if (IsDisposed || Disposing) return;
+            Remember();
+            PauseDrive(true);
+        }
+
+        void PauseDrive(bool network = false)
         {
             disconnected = true;
             Stop(disconnect: true);
@@ -1682,7 +1689,8 @@ namespace TabExplorer
             forcePaths = null;
             ClearRows();
             InvalidateThumbnails(null);
-            SetStatus(Tab.Path.Substring(0, 2) + " は未接続です。再接続すると自動更新します。", true);
+            SetStatus(network ? "ネットワーク未接続　復旧後に F5 で再読み込み" :
+                Tab.Path.Substring(0, 2) + " は未接続です。再接続すると自動更新します。", true);
         }
 
         HashSet<string> Stop(bool keepWatch = false, bool disconnect = false)
@@ -1711,7 +1719,7 @@ namespace TabExplorer
             {
                 var retired = watcher;
                 watcher = null;
-                if (disconnect) Task.Run(() => retired.Dispose());
+                if (disconnect || retired.Failed) Task.Run(() => retired.Dispose());
                 else retired.Dispose();
             }
             change.Stop();
@@ -1747,7 +1755,7 @@ namespace TabExplorer
             queued.Clear();
             pictureDirection = 0;
         }
-        public async void Reload(bool remember, bool background = false)
+        public async void Reload(bool remember, bool background = false, bool retryShare = false)
         {
             if (!live) return;
             UpdateFilterCaption();
@@ -1756,6 +1764,12 @@ namespace TabExplorer
             {
                 if (remember) Remember();
                 PauseDrive();
+                return;
+            }
+            if (!retryShare && host.ShareOffline(Tab.Path))
+            {
+                if (remember) Remember();
+                PauseDrive(true);
                 return;
             }
             disconnected = false;
@@ -1809,6 +1823,8 @@ namespace TabExplorer
         int lastScroll = unchecked(Environment.TickCount - 500);
         public void RefreshFolder(bool force = false)
         {
+            // Do not queue more explicit reconnect attempts while this one is blocked.
+            if (cancel != null && host.ShareOffline(Tab.Path)) return;
             if (force && Tab.Pictures && List.IsHandleCreated)
             {
                 // Tag just the current viewport. Never queue the entire directory.
@@ -1828,11 +1844,11 @@ namespace TabExplorer
                     if (List.ClientRectangle.IntersectsWith(rect)) forcePaths.Add(rows[i].Path);
                 }
             }
-            if (this == host.Active) host.UpdateCapacity();
+            if (this == host.Active && !host.ShareOffline(Tab.Path)) host.UpdateCapacity();
             Stop();
             ClearDetailIcons(false);
             InvalidateThumbnails(null);
-            Reload(true);
+            Reload(true, retryShare: true);
         }
         HashSet<string> forcePaths;
         void InvalidateThumbnails(HashSet<string> paths, bool coversOnly = false)
@@ -1859,6 +1875,9 @@ namespace TabExplorer
                 return;
             if (remember)
                 Remember();
+            // Rescan once after a watcher failure. Recreating it in the error
+            // callback can loop forever, even on a healthy WebDAV share.
+            bool failedWatch = background && watcher != null && watcher.Failed;
             var changes = Stop(remember && watcher != null && watcher.Path == Tab.Path);
             if (!remember) changes = null;
             if (watcher == null) listingVolume = null;
@@ -1881,7 +1900,7 @@ namespace TabExplorer
             FitDetailColumns();
             try
             {
-                if (watcher == null)
+                if (watcher == null && !failedWatch)
                 {
                     var next = await Task.Run(() => FolderWatch.TryOpen(path, Notify), token);
                     if (my != version || IsDisposed)
@@ -1966,6 +1985,7 @@ namespace TabExplorer
                     var same = data.FirstOrDefault(row => row.Key == focused.Key && row.Modified == focused.Modified);
                     if (same != null) same.Pixels = focused.Pixels;
                 }
+                host.ShareRestored(path, this);
                 suggestedFolderName = suggestion;
                 hiddenItems = hidden;
                 all = data;
@@ -1994,6 +2014,11 @@ namespace TabExplorer
                 if (my == version && !IsDisposed)
                 {
                     afterFilterLoad = FilterAction.None;
+                    if (MainWindow.NetworkLoss(e))
+                    {
+                        host.ShareLost(path);
+                        return;
+                    }
                     ClearRows();
                     SetStatus("開けません　" + e.Message, true);
                 }
