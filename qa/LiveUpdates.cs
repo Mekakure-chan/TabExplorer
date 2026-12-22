@@ -164,6 +164,36 @@ namespace TabExplorer
             }
         }
 
+        static async Task CheckRemovalNavigation(Pane pane, string dir)
+        {
+            pane.SetView(false);
+            pane.Filter("*.txt");
+            pane.SortRows(0, true);
+            pane.FocusFiles();
+            string removed = Path.Combine(dir, "step2.txt");
+            string following = Path.Combine(dir, "step1.txt");
+            File.WriteAllText(following, "next");
+            File.WriteAllText(removed, "delete");
+            File.WriteAllText(Path.Combine(dir, "step3.txt"), "previous");
+            File.WriteAllText(Path.Combine(dir, "step15.png"), "filtered out");
+            await Until(() => RowNamed(pane, "step2.txt") == 1 && RowNamed(pane, "step1.txt") == 2,
+                        5000, "filtered descending rows ready");
+            pane.List.SelectedIndices.Clear();
+            pane.List.Items[1].Selected = pane.List.Items[1].Focused = true;
+            File.Delete(removed);
+            await Until(() => RowNamed(pane, "step2.txt") < 0 && RowNamed(pane, "step1.txt") == 1,
+                        5000, "selected file removed");
+            Assert(pane.Selection().Length == 0, "removal does not arm another Delete");
+            File.WriteAllText(Path.Combine(dir, "step4.txt"), "insert before pressing Down");
+            await Until(() => RowNamed(pane, "step1.txt") == 2, 5000, "neighbour shifted by insertion");
+            SendMessage(pane.List.Handle, 0x0100, (IntPtr)Keys.Down, IntPtr.Zero);
+            Assert(pane.Selection().SequenceEqual(new[]{following}) && pane.List.FocusedItem.Index == 2,
+                   "Down follows the visible neighbour after deletion and insertion");
+            SendMessage(pane.List.Handle, 0x0100, (IntPtr)Keys.Down, IntPtr.Zero);
+            Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(dir, "marker.txt")}),
+                   "second Down continues normal navigation");
+        }
+
         static async Task CheckLiveUpdates(MainWindow window)
         {
             var pane = window.Panes[2];
@@ -256,6 +286,7 @@ namespace TabExplorer
                 clean.Activate();
                 await Until(() => RowNamed(clean.Panes[0], "paint.png") >= 0, 5000, "status fixture ready");
                 await CheckWritingStatus(clean, clean.Panes[0], dir);
+                await CheckRemovalNavigation(clean.Panes[0], dir);
                 clean.Close();
                 await Until(() => clean.IsDisposed, 5000, "status fixture closed");
             }

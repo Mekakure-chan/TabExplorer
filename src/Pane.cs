@@ -422,10 +422,17 @@ namespace TabExplorer
             List.RowFocusChanged += () => { if (host.Active == this && !host.IsDisposed) host.RefreshSummary(); };
             List.SelectedIndexChanged += (s, e) => { review = null; UpdateStatus(); };
             List.VirtualItemsSelectionRangeChanged += (s, e) => { review = null; UpdateStatus(); };
-            List.KeyDown += (s, e) => EndReview();
-            List.MouseDown += (s, e) => EndReview();
+            List.KeyDown += (s, e) => {
+                EndReview();
+                if ((e.KeyData == Keys.Down || e.KeyData == Keys.Up) && ResumeAfterRemoval(e.KeyData == Keys.Down))
+                    e.Handled = true;
+                else if (e.KeyCode >= Keys.PageUp && e.KeyCode <= Keys.Down)
+                    nextAfterRemoval = previousAfterRemoval = null;
+            };
             List.MouseDown += (s, e) =>
             {
+                EndReview();
+                nextAfterRemoval = previousAfterRemoval = null;
                 host.ActivatePane(this);
                 RevealTab();
                 if (e.Button == MouseButtons.Right)
@@ -1677,6 +1684,7 @@ namespace TabExplorer
         }
         void ClearRows()
         {
+            nextAfterRemoval = previousAfterRemoval = null;
             host.EndFileDrop(this);
             loaded = false;
             emptyMessage.Visible = false;
@@ -2018,13 +2026,37 @@ namespace TabExplorer
             return first == rows.Length || List.GetItemRect(first).Top >= 0;
         }
 
+        // Wait for an explicit arrow press: another Delete must never silently
+        // recycle the neighbour. Store paths so later writes cannot shift the target.
+        string nextAfterRemoval, previousAfterRemoval;
+
+        bool ResumeAfterRemoval(bool forward)
+        {
+            string target = forward ? nextAfterRemoval : previousAfterRemoval;
+            string alternate = forward ? previousAfterRemoval : nextAfterRemoval;
+            nextAfterRemoval = previousAfterRemoval = null;
+            if (!loaded || applyingRows || (target == null && alternate == null) ||
+                List.SelectedIndices.Count != 0 || List.VirtualListSize != rows.Length) return false;
+            int index = Array.FindIndex(rows, r => String.Equals(r.Path, target, StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
+                index = Array.FindIndex(rows, r => String.Equals(r.Path, alternate, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) return false;
+            List.Items[index].Selected = true;
+            List.Items[index].Focused = true;
+            SendMessage(List.Handle, SetSelectionMark, IntPtr.Zero, (IntPtr)index);
+            List.EnsureVisible(index);
+            return true;
+        }
+
+        const int GetSelectionMark = 0x1042, SetSelectionMark = 0x1043;
         void Apply(bool background = false)
         {
             resizeAnchor = resizeFocus = -1;
             host.EndFileDrop(this);
             ResetQueue();
             var t = Tab;
-            const int GetSelectionMark = 0x1042, SetSelectionMark = 0x1043;
+            if (!background || t.Selected.Length != 0)
+                nextAfterRemoval = previousAfterRemoval = null;
             int mark = background && List.IsHandleCreated ?
                 (int)SendMessage(List.Handle, GetSelectionMark, IntPtr.Zero, IntPtr.Zero) : -1;
             string origin = mark >= 0 && mark < rows.Length ? rows[mark].Path : null;
@@ -2043,6 +2075,8 @@ namespace TabExplorer
                 List.Invalidate();
                 return;
             }
+            var old = rows;
+            int removed = background && List.SelectedIndices.Count > 0 ? List.SelectedIndices[0] : -1;
             int anchor = -1, restoredMark = -1;
             review = null;
             applyingRows = true;
@@ -2076,6 +2110,17 @@ namespace TabExplorer
                 }
                 if (origin != null)
                     SendMessage(List.Handle, SetSelectionMark, IntPtr.Zero, (IntPtr)restoredMark);
+                if (rows.Length == 0)
+                    nextAfterRemoval = previousAfterRemoval = null;
+                else if (removed >= 0 && List.SelectedIndices.Count == 0)
+                {
+                    // Walk the old visible order, including filtering and descending sorts.
+                    int following = removed + 1;
+                    while (following < old.Length && selected.Contains(old[following].Path)) following++;
+                    nextAfterRemoval = following < old.Length ? old[following].Path : null;
+                    previousAfterRemoval = removed > 0 ? old[removed - 1].Path : null;
+                    if (anchor < 0) anchor = Math.Min(removed, rows.Length - 1);
+                }
             }
             finally
             {
