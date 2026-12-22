@@ -97,6 +97,19 @@ namespace TabExplorer
             SettingsEdit(w,dialog => {
                 Assert(Setting<RadioButton>(dialog,"コピーする（元を残す）").Checked &&
                     !((Button)dialog.AcceptButton).Enabled,"copy is default and unchanged save is disabled");
+                var badge = SettingControls(dialog).OfType<PictureBox>().Single(c => c.Visible && c.AccessibleRole == AccessibleRole.PushButton);
+                var author = Setting<RadioButton>(dialog,"作成者情報");
+                Assert(badge.Image != null && badge.Width > 0 && badge.Top >= author.Bottom &&
+                       badge.Bottom <= badge.Parent.ClientSize.Height && ((Bitmap)badge.Image).GetPixel(0,0).A == 0,
+                       "embedded badge fits under settings navigation and has a clear background");
+                author.PerformClick();
+                Assert(Setting<Label>(dialog,"ぷりん").Visible && !((Button)dialog.AcceptButton).Enabled,
+                       "author is visible without changing preferences");
+                Assert((string)Setting<LinkLabel>(dialog,"mekakure-works-portal.pages.dev").Links[0].LinkData ==
+                       "https://mekakure-works-portal.pages.dev/#top" &&
+                       (string)Setting<LinkLabel>(dialog,"@Pudding_tei").Links[0].LinkData == "https://x.com/Pudding_tei",
+                       "author links target the portal and X profile");
+                Setting<RadioButton>(dialog,"基本設定").PerformClick();
                 Setting<RadioButton>(dialog,"移動する（元を残さない）").PerformClick();
                 Setting<RadioButton>(dialog,"画像の高画質化").PerformClick();
                 Setting<RadioButton>(dialog,"4倍").PerformClick();

@@ -27,8 +27,9 @@ namespace TabExplorer
     sealed partial class SettingsDialog : Form
     {
         readonly MainWindow host;
-        readonly Panel[] pages = new Panel[4];
-        readonly RadioButton[] sections = new RadioButton[4];
+        static readonly string[] titles = {"基本設定","画像の高画質化","サムネイル","管理と診断","作成者情報"};
+        readonly Panel[] pages = new Panel[titles.Length];
+        readonly RadioButton[] sections = new RadioButton[titles.Length];
         readonly CheckBox help = new CheckBox(), monitor = new CheckBox();
         readonly Label hint = new Label(), dropTip = new Label(), methodTip = new Label();
         readonly Button save = new Button(), cancel = new Button();
@@ -109,7 +110,6 @@ namespace TabExplorer
             var footer = new Panel { Dock = DockStyle.Bottom, Width = 750, Height = 62, BackColor = ExplorerColors.Toolbar, TabIndex = 2 };
             var body = new Panel { Dock = DockStyle.Fill, TabIndex = 1 };
             Controls.AddRange(new Control[]{body,nav,footer});
-            var titles = new[]{"基本設定","画像の高画質化","サムネイル","管理と診断"};
             Caption(nav,"設定",20,13,128,36,true).Font = heading;
             for (int i=0;i<pages.Length;i++)
             {
@@ -130,6 +130,7 @@ namespace TabExplorer
                 Place(page,new Panel { BackColor = ExplorerColors.Line },24,54,534,1);
             }
 
+            BuildAuthorPage(nav, pages[4]);
             var basic = pages[0];
             drop = Choices(basic,"別ドライブへのドラッグ＆ドロップ",74,
                 new[]{"コピーする（元を残す）","移動する（元を残さない）"},model.MoveAcrossDrives ? 1 : 0);
