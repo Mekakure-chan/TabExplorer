@@ -109,6 +109,9 @@ namespace TabExplorer
             await Until(() => pane.FocusedImage() != null && pane.FocusedImage().Pixels == new Size(80,80),
                         5000, "focused image dimensions available");
             await Until(() => footer.Text.Contains("80 × 80 px"), 5000, "resolution shown before writes");
+            const int GetSelectionMark = 0x1042, SetSelectionMark = 0x1043;
+            int mark = videoRow().Index;
+            SendMessage(pane.List.Handle, SetSelectionMark, IntPtr.Zero, (IntPtr)mark);
             int width = footer.Width;
             bool shrank = false, loading = false, lostSize = false;
             EventHandler resized = (s,e) => shrank |= footer.Width < width;
@@ -132,11 +135,20 @@ namespace TabExplorer
                     long expected = 1024 * (i + 1);
                     await Until(() => pane.TransferListing.Any(row => row.Path == video && row.Size == expected),
                                 5000, "download size updated");
+                    Assert((int)SendMessage(pane.List.Handle, GetSelectionMark, IntPtr.Zero, IntPtr.Zero) == mark,
+                           "unrelated write retains the Shift selection anchor independently of focus");
                     Assert(pane.FocusedImage() != null && pane.FocusedImage().Pixels == new Size(80,80),
                            "unrelated writes retain focused image dimensions");
                 }
                 Assert(!lostSize && footer.Text.Contains("80 × 80 px"), "resolution never disappears during writes");
                 footer.TextChanged -= summary;
+                string earlier = Path.Combine(dir, "000-first.mp4");
+                File.WriteAllBytes(earlier, new byte[32]);
+                await Until(() => videoRow() != null && videoRow().Index > mark, 5000, "earlier row inserted");
+                Assert((int)SendMessage(pane.List.Handle, GetSelectionMark, IntPtr.Zero, IntPtr.Zero) == videoRow().Index,
+                       "Shift selection anchor follows its file across insertion");
+                Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(dir, "paint.png")}),
+                       "insertion preserves selected file independently of Shift anchor");
                 pane.List.SelectedIndices.Clear();
                 var item = videoRow();
                 item.Selected = item.Focused = true;

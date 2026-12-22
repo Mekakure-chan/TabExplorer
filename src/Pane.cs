@@ -1310,7 +1310,7 @@ namespace TabExplorer
         {
             return size.Height + List.Font.Height + LogicalToDeviceUnits(16);
         }
-        Size GridSize(out int pitch)
+        Size GridSize(out int pitch, int count)
         {
             // Use the outer width so showing a scrollbar cannot trigger a resize loop.
             // Predict whether the full-width grid needs a gutter, then fit it once.
@@ -1330,7 +1330,7 @@ namespace TabExplorer
                 int w = Math.Max(1, Math.Min(256, pitch - gap));
                 int h = Math.Max(1, (w * basis.Height + basis.Width / 2) / basis.Width);
                 var size = new Size(w, h);
-                if (pass != 0 || (long)((rows.Length + columns - 1) / columns) * TileHeight(size) <= List.Height)
+                if (pass != 0 || (long)((count + columns - 1) / columns) * TileHeight(size) <= List.Height)
                     return size;
                 width = Math.Max(1, width - reserve);
             }
@@ -1373,7 +1373,7 @@ namespace TabExplorer
                 focus = current.Index;
             resizeAnchor = resizeFocus = -1;
             int pitch;
-            var size = GridSize(out pitch);
+            var size = GridSize(out pitch, rows.Length);
             if (anchor < 0 && pitch == List.ThumbnailPitch && size == large.ImageSize) return;
             List.BeginUpdate();
             try
@@ -1397,7 +1397,7 @@ namespace TabExplorer
         {
             if (!Tab.Pictures) return;
             int pitch;
-            Size size = GridSize(out pitch);
+            Size size = GridSize(out pitch, rows.Length);
             List.ThumbnailPitch = pitch;
             if (size == large.ImageSize) return;
             ReplaceTiles(size);
@@ -1919,7 +1919,7 @@ namespace TabExplorer
                     forcePaths = null;
                 }
                 loaded = true;
-                Apply();
+                Apply(background && preserve);
                 var requested = afterFilterLoad;
                 afterFilterLoad = FilterAction.None;
                 if (requested != FilterAction.None && List.Focused)
@@ -1968,13 +1968,82 @@ namespace TabExplorer
             }
         }
         bool applyingRows;
-        void Apply()
+        Entry[] OrderedRows(FolderTab t)
+        {
+            var matches = String.IsNullOrEmpty(t.Filter) ? null : SearchTerms.NameFilter(t.Filter);
+            var q = all.Where(r => matches == null || matches(r.Name)).OrderByDescending(r => r.Folder);
+            Func<Entry, IComparable> key = r =>
+            {
+                switch (t.SortColumn)
+                {
+                case 1:
+                    return r.Date;
+                case 2:
+                    return r.Kind;
+                case 3:
+                    return r.Size;
+                default:
+                    return r.Name;
+                }
+            };
+            if (t.SortColumn == 0)
+                return (t.Descending ? q.ThenByDescending(r => r.Name, FileNames)
+                                     : q.ThenBy(r => r.Name, FileNames)).ToArray();
+            return (t.Descending ? q.ThenByDescending(key) : q.ThenBy(key))
+                       .ThenBy(r => r.Name, FileNames).ToArray();
+        }
+
+        // Preserve the native viewport and Shift range when a write only changes
+        // metadata or rows after the user's position. A changed grid needs reflow.
+        bool CanRefreshInPlace(Entry[] next, int mark)
+        {
+            if (rows.Length == 0 || rows.Length != List.VirtualListSize ||
+                List.View != (Tab.Pictures ? View.LargeIcon : View.Details)) return false;
+            if (Tab.Pictures)
+            {
+                int pitch;
+                if (GridSize(out pitch, next.Length) != large.ImageSize || pitch != List.ThumbnailPitch)
+                    return false;
+            }
+            int limit = Math.Min(rows.Length, next.Length);
+            int first = 0;
+            while (first < limit && rows[first].Path == next[first].Path && rows[first].Folder == next[first].Folder)
+                first++;
+            if (first == 0 || mark >= first) return false;
+            var focus = List.FocusedItem;
+            if (focus != null && focus.Index >= first) return false;
+            foreach (int i in List.SelectedIndices)
+                if (i >= first) return false;
+            // Keep the usual path-based restoration for insertions above the viewport.
+            return first == rows.Length || List.GetItemRect(first).Top >= 0;
+        }
+
+        void Apply(bool background = false)
         {
             resizeAnchor = resizeFocus = -1;
             host.EndFileDrop(this);
             ResetQueue();
             var t = Tab;
-            int anchor = -1;
+            const int GetSelectionMark = 0x1042, SetSelectionMark = 0x1043;
+            int mark = background && List.IsHandleCreated ?
+                (int)SendMessage(List.Handle, GetSelectionMark, IntPtr.Zero, IntPtr.Zero) : -1;
+            string origin = mark >= 0 && mark < rows.Length ? rows[mark].Path : null;
+            var next = OrderedRows(t);
+            if (background && CanRefreshInPlace(next, mark))
+            {
+                applyingRows = true;
+                try
+                {
+                    rows = next;
+                    if (List.VirtualListSize != rows.Length) List.VirtualListSize = rows.Length;
+                    FitDetailColumns();
+                }
+                finally { applyingRows = false; }
+                UpdateStatus();
+                List.Invalidate();
+                return;
+            }
+            int anchor = -1, restoredMark = -1;
             review = null;
             applyingRows = true;
             List.BeginUpdate();
@@ -1982,28 +2051,7 @@ namespace TabExplorer
             {
                 List.SelectedIndices.Clear();
                 List.VirtualListSize = 0;
-                var matches = String.IsNullOrEmpty(t.Filter) ? null : SearchTerms.NameFilter(t.Filter);
-                var q = all.Where(r => matches == null || matches(r.Name)).OrderByDescending(r => r.Folder);
-                Func<Entry, IComparable> key = r =>
-                {
-                    switch (t.SortColumn)
-                    {
-                    case 1:
-                        return r.Date;
-                    case 2:
-                        return r.Kind;
-                    case 3:
-                        return r.Size;
-                    default:
-                        return r.Name;
-                    }
-                };
-                if (t.SortColumn == 0)
-                    rows = (t.Descending ? q.ThenByDescending(r => r.Name, FileNames)
-                                         : q.ThenBy(r => r.Name, FileNames)).ToArray();
-                else
-                    rows = (t.Descending ? q.ThenByDescending(key) : q.ThenBy(key))
-                               .ThenBy(r => r.Name, FileNames).ToArray();
+                rows = next;
                 ConfigureTiles();
                 SetListView(t.Pictures);
                 FitDetailColumns();
@@ -2023,7 +2071,11 @@ namespace TabExplorer
                         List.Items[i].Focused = true;
                     if (String.Equals(rows[i].Path, t.Anchor, StringComparison.OrdinalIgnoreCase))
                         anchor = i;
+                    if (origin != null && String.Equals(rows[i].Path, origin, StringComparison.OrdinalIgnoreCase))
+                        restoredMark = i;
                 }
+                if (origin != null)
+                    SendMessage(List.Handle, SetSelectionMark, IntPtr.Zero, (IntPtr)restoredMark);
             }
             finally
             {
