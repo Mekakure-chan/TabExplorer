@@ -470,8 +470,8 @@ namespace TabExplorer
             drives.DropDownItems.Add("ドライブ");
             driveLetters.Tick += (s, e) => SyncLetters();
             drives.DropDownOpening += (s, e) => PopulateDrives();
-            drives.DropDownOpened += (s, e) => driveLetters.Start();
-            drives.DropDownClosed += (s, e) => driveLetters.Stop();
+            drives.DropDownOpened += (s, e) => { driveMenuOpen = true; UpdateLetterWatch(); };
+            drives.DropDownClosed += (s, e) => { driveMenuOpen = false; UpdateLetterWatch(); };
             trail = new FolderTrail((parent, child) => {
                 if (Active == null || Active.Tab.Path != trail.CurrentPath) return;
                 FlushFilter();

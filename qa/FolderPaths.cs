@@ -108,7 +108,15 @@ namespace TabExplorer
                 };
                 window.UpdateCapacity();
                 await Until(() => entered.Task.IsCompleted, 2000, "pending read before removal");
+                var originalTab = window.Active.Tab;
+                var paths = window.Panes.Select(p => p.Tab.Path).ToArray();
                 SendMessage(window.Handle, 0x0219, (IntPtr)0x8004, volume);
+                Assert(window.Panes.Where(p => p.Live && Path.GetPathRoot(p.Tab.Path) == rootDrive)
+                    .All(p => p.List.VirtualListSize == 0 && p.Status.Text.Contains("未接続")),
+                    "disconnected panes clear stale rows and show the reason");
+                window.Active.Reload(false);
+                Assert(window.Active.Tab == originalTab && window.Active.Status.Text.Contains("未接続"),
+                    "offline tab stays open without restarting a listing");
                 Assert(entered.Task.Result.Stopped && !item().Enabled && item().ShortcutKeyDisplayString == "取り外し済み",
                     "removing media invalidates pending read and disables stale choice");
                 window.CapacityReader = original;
@@ -116,6 +124,10 @@ namespace TabExplorer
                 release.Set();
                 await Until(() => item().Enabled && item().ShortcutKeyDisplayString.StartsWith("空き "), 4000, "reattached volume");
                 Assert(!item().ShortcutKeyDisplayString.Contains("STALE"), "same-letter replacement ignores old worker");
+                await Until(() => window.Panes.Where(p => p.Live).All(p => !p.Status.Text.Contains("未接続") &&
+                    !p.Status.Text.Contains("読み込み中")), 5000, "reconnected pane listings");
+                Assert(window.Active.Tab == originalTab && paths.SequenceEqual(window.Panes.Select(p => p.Tab.Path)),
+                    "reconnect preserves all pane paths and the active tab");
             }
             finally
             {

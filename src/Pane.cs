@@ -285,7 +285,15 @@ namespace TabExplorer
                 return live;
             }
         }
-        static readonly SemaphoreSlim readers = new SemaphoreSlim(2);
+        // A slow drive letter must not consume the read slots for other letters.
+        // UNC paths share the last lane. No handles are opened on the volumes.
+        static readonly SemaphoreSlim[] directoryReaders = Enumerable.Range(0, 27)
+            .Select(i => new SemaphoreSlim(2)).ToArray();
+        internal static SemaphoreSlim ReadersFor(string path)
+        {
+            int letter = path.Length > 1 && path[1] == ':' ? Char.ToUpperInvariant(path[0]) - 'A' : -1;
+            return directoryReaders[letter >= 0 && letter < 26 ? letter : 26];
+        }
         public Pane(MainWindow owner, PaneState state)
         {
             host = owner;
@@ -1648,9 +1656,36 @@ namespace TabExplorer
             {
                 Stop();
                 ClearRows();
+                host.UpdateLetterWatch();
             }
         }
-        HashSet<string> Stop(bool keepWatch = false)
+
+        bool disconnected;
+        internal void DriveChanged(bool present)
+        {
+            if (!live || IsDisposed || Disposing) return;
+            if (present)
+            {
+                if (disconnected) Reload(false);
+                return;
+            }
+            if (disconnected) return;
+            Remember();
+            PauseDrive();
+        }
+
+        void PauseDrive()
+        {
+            disconnected = true;
+            Stop(disconnect: true);
+            listingVolume = null;
+            forcePaths = null;
+            ClearRows();
+            InvalidateThumbnails(null);
+            SetStatus(Tab.Path.Substring(0, 2) + " は未接続です。再接続すると自動更新します。", true);
+        }
+
+        HashSet<string> Stop(bool keepWatch = false, bool disconnect = false)
         {
             HashSet<string> changes = null;
             resizeGrid.Stop();
@@ -1663,7 +1698,7 @@ namespace TabExplorer
                 cancel.Cancel();
                 cancel = null;
             }
-            if (watcher != null && watcher.Pending)
+            if (!disconnect && watcher != null && watcher.Pending)
             {
                 bool restart;
                 var changed = watcher.Drain(out restart);
@@ -1674,8 +1709,10 @@ namespace TabExplorer
             }
             if (!keepWatch && watcher != null)
             {
-                watcher.Dispose();
+                var retired = watcher;
                 watcher = null;
+                if (disconnect) Task.Run(() => retired.Dispose());
+                else retired.Dispose();
             }
             change.Stop();
             refreshAgain = false;
@@ -1714,6 +1751,14 @@ namespace TabExplorer
         {
             if (!live) return;
             UpdateFilterCaption();
+            host.UpdateLetterWatch();
+            if (host.DriveMissing(this))
+            {
+                if (remember) Remember();
+                PauseDrive();
+                return;
+            }
+            disconnected = false;
             string path = Tab.Path;
             if (host.ListingRenamePending(path))
             {
@@ -1851,13 +1896,16 @@ namespace TabExplorer
                 string currentVolume = null;
                 int hidden = 0;
                 string suggestion = FolderStem;
+                var readers = ReadersFor(path);
                 var data = await Task.Run(async delegate {
                     await readers.WaitAsync(token).ConfigureAwait(false);
                     try
                     {
                         var entries = new List<Entry>();
                         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        token.ThrowIfCancellationRequested();
                         currentVolume = ThumbnailCache.Volume(path);
+                        token.ThrowIfCancellationRequested();
                         var changedCovers = new List<string>();
                         foreach (var f in new DirectoryInfo(path).EnumerateFileSystemInfos())
                         {

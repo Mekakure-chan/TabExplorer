@@ -140,10 +140,40 @@ namespace TabExplorer
         static extern uint LetterMask();
         static uint LetterBit(string root) { return 1u << (Char.ToUpperInvariant(root[0]) - 'A'); }
 
-        // Virtual mappings need not broadcast device changes. Only while F4 is open,
-        // compare Windows' drive-letter bit mask, without opening a volume.
+        // Some mappings disappear without a volume notification. This reads only
+        // the local drive-letter mask, never a folder, network share or capacity.
         readonly Timer driveLetters = new Timer { Interval = 500 };
-        uint knownLetters;
+        readonly string systemDrive = Path.GetPathRoot(Environment.SystemDirectory);
+        uint knownLetters = LetterMask(), removedMedia;
+        bool driveMenuOpen;
+
+        internal void UpdateLetterWatch()
+        {
+            if (!ready || closing || Disposing || IsDisposed) return;
+            bool needed = driveMenuOpen;
+            if (!needed)
+                foreach (var pane in Panes)
+                {
+                    if (pane == null || !pane.Live) continue;
+                    string root = DriveRoot(pane);
+                    if (root.Length != 0 && !String.Equals(root, systemDrive, StringComparison.OrdinalIgnoreCase))
+                    {
+                        needed = true;
+                        break;
+                    }
+                }
+            driveLetters.Interval = driveMenuOpen ? 500 : 1200;
+            driveLetters.Enabled = needed;
+        }
+
+        internal bool DriveMissing(Pane pane)
+        {
+            string root = DriveRoot(pane);
+            if (root.Length == 0) return false;
+            uint bit = LetterBit(root);
+            uint mask = LetterMask();
+            return (removedMedia & bit) != 0 || (mask != 0 && (mask & bit) == 0);
+        }
         void DeviceChanged(IntPtr action, IntPtr data)
         {
             if (!ready || closing || IsDisposed || Disposing) return;
@@ -162,6 +192,8 @@ namespace TabExplorer
             removed |= knownLetters & ~mask;
             added |= mask & ~knownLetters;
             knownLetters = mask;
+            // A card reader can keep its letter while the medium is absent.
+            removedMedia = (removedMedia | removed) & mask & ~added;
             if ((removed | added) == 0) return;
             for (int index = 0; index < 26; index++)
             {
@@ -177,9 +209,11 @@ namespace TabExplorer
                 }
                 changedDrives.Remove(root);
                 volumes.Remove(root);
+                foreach (var pane in Panes)
+                    if (pane != null && pane.Live && DriveRoot(pane) == root) pane.DriveChanged(present);
                 if (root == displayedRoot) RefreshSummary();
                 bool listed = SetSpaceLabel(root, present ? null : new Space { Unavailable = "取り外し済み" }, present);
-                if (present && (root == displayedRoot || (listed && driveLetters.Enabled))) QuerySpace(root, false);
+                if (present && (root == displayedRoot || (listed && driveMenuOpen))) QuerySpace(root, false);
             }
         }
         bool SetSpaceLabel(string root, Space value, bool present = true)
@@ -210,7 +244,11 @@ namespace TabExplorer
             if (root.Length == 0 || closing || IsDisposed || !ready) return;
             uint bit = LetterBit(root);
             if ((LetterMask() & bit) == 0) { SyncLetters(); return; }
-            knownLetters |= bit;
+            if ((removedMedia & bit) != 0)
+            {
+                SetSpaceLabel(root, new Space { Unavailable = "取り外し済み" }, false);
+                return;
+            }
             SpaceRead running;
             if (reads.TryGetValue(root, out running))
             {
@@ -241,7 +279,7 @@ namespace TabExplorer
             if (IsDisposed || Disposing || closing) return;
             if (read.Stopped)
             {
-                if (read.Reconnected && (root == displayedRoot || driveLetters.Enabled)) QuerySpace(root, false);
+                if (read.Reconnected && (root == displayedRoot || driveMenuOpen)) QuerySpace(root, false);
                 return;
             }
             if ((LetterMask() & bit) == 0) { SyncLetters(); return; }

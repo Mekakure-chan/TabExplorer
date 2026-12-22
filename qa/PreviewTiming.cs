@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -67,7 +66,21 @@ namespace TabExplorer
             check(current() == null, "held closing Space does not reopen preview on return to list");
             if (current() != null) current().Close();
 
-            var readers = (SemaphoreSlim)typeof(Pane).GetField("readers", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            var readers = Pane.ReadersFor(pane.Tab.Path);
+            // Choose a different logical key without requiring a second physical disk.
+            char different = Enumerable.Range('A', 26).Select(i => (char)i)
+                .First(letter => letter != Char.ToUpperInvariant(pane.Tab.Path[0]));
+            var other = Pane.ReadersFor(String.Concat(different, System.IO.Path.VolumeSeparatorChar, System.IO.Path.DirectorySeparatorChar));
+            Assert(other != readers, "drive letters have independent listing limits");
+            await other.WaitAsync();
+            await other.WaitAsync();
+            try
+            {
+                pane.Reload(false);
+                await Until(() => pane.List.VirtualListSize > 0, 4000, "local read with both other slots stalled");
+                Assert(other.CurrentCount == 0, "local tab loaded while another drive was blocked");
+            }
+            finally { other.Release(2); }
             foreach (string scenario in new[]{"open", "switch focus", "Escape", "switch tab", "change filter", "no match"})
             {
                 await readers.WaitAsync();
