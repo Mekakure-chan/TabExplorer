@@ -229,62 +229,24 @@ namespace TabExplorer
             await Until(() => !window.IsTransferring, 6000, "inline name operation finished");
         }
 
-        static async Task NameDialog(Pane p, Keys shortcut, string title, string value,
-                                     Action<Form, TextBox> edit = null)
+        static async Task CreateInline(Pane p, string value, Action<FolderEntryBar, TextBox> edit = null)
         {
             p.List.Focus();
-            var result = new TaskCompletionSource<bool>();
-            using (var timer = new Timer { Interval = 40 })
+            var owner = (MainWindow)p.FindForm();
+            Command(owner, Keys.Control | Keys.Shift | Keys.N);
+            var bar = p.Controls.OfType<FolderEntryBar>().Single();
+            var box = bar.Input;
+            Assert(box.Focused && box.FindForm() == owner && bar.Bottom <= p.List.Top,
+                "folder input is focused inside the destination pane above the list");
+            if (edit != null) edit(bar, box);
+            if (value == null) bar.CancelButton.PerformClick();
+            else
             {
-                var elapsed = Stopwatch.StartNew();
-                timer.Tick += (s, e) =>
-                {
-                    var form = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Text == title);
-                    if (form != null)
-                    {
-                        timer.Stop();
-                        try
-                        {
-                            var box = form.Controls.OfType<TextBox>().Single();
-                            if (edit == null) box.Text = value;
-                            else edit(form, box);
-                            if (value == null) ((Button)form.CancelButton).PerformClick();
-                            else
-                            {
-                                Assert(((Button)form.AcceptButton).Enabled, "valid name can be confirmed");
-                                ((Button)form.AcceptButton).PerformClick();
-                            }
-                            result.TrySetResult(true);
-                        }
-                        catch (Exception ex)
-                        {
-                            form.Close();
-                            result.TrySetException(ex);
-                        }
-                    }
-                    else if (elapsed.ElapsedMilliseconds > 5000)
-                    {
-                        timer.Stop();
-                        result.TrySetException(new Exception("Dialog missing " + title));
-                    }
-                };
-                timer.Start();
-                var owner = (MainWindow)p.FindForm();
-                var returned = new TaskCompletionSource<bool>();
-                owner.BeginInvoke((Action)delegate {
-                    Message msg = new Message();
-                    var args = new object[] { msg, shortcut };
-                    typeof(MainWindow)
-                        .GetMethod("ProcessCmdKey", System.Reflection.BindingFlags.Instance |
-                                                        System.Reflection.BindingFlags.NonPublic)
-                        .Invoke(owner, args);
-                    returned.SetResult(true);
-                });
-                await result.Task;
-                // PerformClick runs inside ShowDialog. Wait for the owner to be
-                // enabled again before sending another command such as F2.
-                await returned.Task;
+                box.Text = value;
+                Assert(bar.CreateButton.Enabled, "valid name can be confirmed");
+                bar.CreateButton.PerformClick();
             }
+            await Until(() => bar.IsDisposed, 5000, "folder editor dismissed");
         }
         static void DropFiles(Pane pane, string[] paths, int keys, Control destination = null)
         {
@@ -405,7 +367,7 @@ namespace TabExplorer
             await Until(() => pane.List.VirtualListSize == 0, 8000, "move watcher");
             if (!offscreen)
             {
-                await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", "作業");
+                await CreateInline(pane, "作業");
                 await Until(() =>
                                 Directory.Exists(Path.Combine(target, "作業")) && pane.List.VirtualListSize == 1,
                             5000, "new folder");

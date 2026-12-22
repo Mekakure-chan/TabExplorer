@@ -1982,29 +1982,25 @@ async void Delete()
         void NewFolder()
         {
             FlushFilter();
-            var pane = Active;
-            var tab = pane.Tab;
-            string path = tab.Path;
+            Active.BeginFolder();
+        }
+
+        internal async Task CreateFolderAsync(string path, string name)
+        {
             operations++;
             try
             {
-                Actions.CreateFolderDialog(this, path, pane.SuggestedFolderName, name => Task.Run(() =>
-                {
+                await Task.Run(() => {
                     // Only CreateDirectory decides whether the name is still free.
                     if (!CreateDirectory(Path.Combine(path, name), IntPtr.Zero))
                         throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-                }), created: (name, keepSelection, openCreated) => {
-                    if (!pane.Live || pane.Tab != tab || tab.Path != path || Active != pane)return;
-                    string folder=Path.Combine(path,name);
-                    if(openCreated)pane.AddTab(folder,true);
-                    else pane.RevealCreatedFolder(folder,keepSelection);
                 });
             }
             finally { operations--; }
         }
 protected override bool ProcessCmdKey(ref Message msg, Keys key)
 {
-    if (Active == null || Active.EditingName)
+    if (Active == null || Active.EditingName || Active.EditingFolder)
         return base.ProcessCmdKey(ref msg, key);
     // Holding a shortcut must not close a whole group or start duplicate transfers.
     if ((msg.LParam.ToInt64() & 0x40000000L) != 0 &&

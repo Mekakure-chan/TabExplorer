@@ -159,8 +159,8 @@ namespace TabExplorer
                 if (sample[0] != "整理.v1")
                     Assert(File.ReadAllText(Path.Combine(names, sample[3])) == sample[0], "renamed file contents preserved");
             }
-            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", "仕分け先", (form, box) => {
-                var ok = (Button)form.AcceptButton;
+            await CreateInline(pane, "仕分け先", (form, box) => {
+                var ok = form.CreateButton;
                 var message = form.Controls.OfType<Label>().Single(label => label.Name == "nameHint");
                 foreach (var invalid in new[] { "", "仕分け?", "末尾 ", "末尾.", "NUL.txt", new string('a', 256) })
                 {
@@ -168,18 +168,30 @@ namespace TabExplorer
                     Assert(!ok.Enabled && message.Text.Length > 0 && box.Text == invalid, "invalid name remains editable");
                 }
                 box.Text = "仕分け先";
-                Assert(ok.Enabled && message.Text.Length == 0, "corrected name accepted in same dialog");
+                Assert(ok.Enabled && message.Text.Length == 0, "corrected name accepted inline");
             });
             await Until(() => RowNamed(pane, "仕分け先") >= 0, 5000, "corrected folder created");
             Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(names, "仕分け先")}) &&
                 pane.List.FocusedItem.Text == "仕分け先", "new folder is the only F2 target");
+            Command((MainWindow)pane.FindForm(), Keys.Control | Keys.Shift | Keys.N);
+            var retry = pane.Controls.OfType<FolderEntryBar>().Single();
+            retry.Input.Text = "仕分け先";
+            retry.CreateButton.PerformClick();
+            await Until(() => !retry.Busy, 5000, "duplicate folder check returned");
+            Assert(retry.Input.Focused && retry.Input.SelectedText == "仕分け先" &&
+                retry.Controls["nameHint"].Text.Contains("同じ名前") && retry.CreateButton.Enabled,
+                "duplicate folder stays selected for correction in the same input");
+            retry.Input.Text = "取り消す";
+            retry.CancelButton.PerformClick();
+            Assert(!Directory.Exists(Path.Combine(names, "取り消す")) && pane.List.Focused,
+                "cancel leaves no new folder and returns to the original list");
             pane.Filter("写真");
-            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", "新しいフォルダー", (form, box) => {
-                Assert(box.SelectedText == "新しいフォルダー" && form.AcceptButton is Button &&
-                    ((Button)form.AcceptButton).Text == "作成", "named create action and editable suggested name");
-                Assert(form.Controls.OfType<Label>().Any(label => label.Text.Contains(names)) &&
+            await CreateInline(pane, "新しいフォルダー", (form, box) => {
+                Assert(box.SelectedText == "新しいフォルダー" && form.OpenButton.Enabled &&
+                    form.CreateButton.Text == "作成", "named create action and editable suggested name");
+                Assert(form.AccessibleDescription == names &&
                     form.Controls.OfType<Label>().Any(label => label.Text.Contains("絞り込みを解除")),
-                    "dialog identifies destination and warns before clearing a filter");
+                    "editor identifies destination and warns before clearing a filter");
             });
             await Until(() => RowNamed(pane, "新しいフォルダー") >= 0, 5000, "filtered creation");
             Assert(pane.Tab.Filter == "" && pane.List.FocusedItem.Text == "新しいフォルダー",
@@ -188,7 +200,7 @@ namespace TabExplorer
             pane.List.SelectedIndices.Add(RowNamed(pane, "写真.完成.JPG"));
             pane.List.SelectedIndices.Add(RowNamed(pane, "案内"));
             var picks = pane.Selection();
-            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", "新しいフォルダー (2)", (form, box) => {
+            await CreateInline(pane, "新しいフォルダー (2)", (form, box) => {
                 var keep = form.Controls.OfType<CheckBox>().Single();
                 Assert(keep.Visible && keep.Checked && box.SelectedText == "新しいフォルダー (2)",
                     "next available name and explicit keep-selection option");
@@ -198,7 +210,7 @@ namespace TabExplorer
             pane.Filter("新しい");
             pane.List.SelectedIndices.Add(0);
             pane.List.SelectedIndices.Add(1);
-            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", "新しいフォルダー (3)", (form, box) => {
+            await CreateInline(pane, "新しいフォルダー (3)", (form, box) => {
                 Assert(box.SelectedText == "新しいフォルダー (3)", "numbered names advance");
                 form.Controls.OfType<CheckBox>().Single().Checked = false;
             });
@@ -255,7 +267,7 @@ namespace TabExplorer
             pane.AddTab(probe, false);
             var working = pane.Tab;
             await Until(() => pane.List.VirtualListSize == 3, 5000, "hidden naming conflicts");
-            await NameDialog(pane, Keys.Control | Keys.Shift | Keys.N, "新しいフォルダー", null, (form, box) => {
+            await CreateInline(pane, null, (form, box) => {
                 Assert(box.SelectedText == "新しいフォルダー (3)" && File.ReadAllText(systemFile) == "occupied",
                     "folder suggestion skips hidden and system entries without displaying them");
             });

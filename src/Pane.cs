@@ -1683,6 +1683,7 @@ namespace TabExplorer
         }
         void ClearRows()
         {
+            CloseFolderBar();
             CancelNameClick();
             CloseNameBox(EditingName);
             nextAfterRemoval = previousAfterRemoval = null;
