@@ -132,8 +132,9 @@ namespace TabExplorer
                     Assert(retry != IntPtr.Zero, "launch waits for the original session");
                     fileLock.Close();
                     PostMessage(dialog, 0x0111, (IntPtr)4, retry);
-                    await Until(() => { process.Refresh(); return process.MainWindowTitle == "タブ式エクスプローラー"; },
-                        7000, "retry starts release EXE");
+                    string expectedTitle = "TabExplorer v" + FileVersionInfo.GetVersionInfo(app).ProductVersion;
+                    await Until(() => { process.Refresh(); return process.MainWindowTitle == expectedTitle; },
+                        7000, "retry starts release EXE with its product version in the title");
                     process.CloseMainWindow();
                     await Until(() => process.HasExited, 7000, "release exits after startup retry");
                     Assert(process.ExitCode == 0 && beforeDiscard.SequenceEqual(File.ReadAllBytes(file)),

@@ -373,7 +373,7 @@ namespace TabExplorer
             SuspendLayout();
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Text = "タブ式エクスプローラー";
+            Text = "TabExplorer v" + Application.ProductVersion;
             Icon = applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Width = 1230;
             Height = 820;
