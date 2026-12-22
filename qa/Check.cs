@@ -214,6 +214,21 @@ namespace TabExplorer
         [DllImport("user32.dll")]
         static extern uint GetDpiForWindow(IntPtr window);
 
+        static async Task InlineName(Pane pane, string value, Action<Control, TextBox> edit = null)
+        {
+            pane.List.Focus();
+            var window = (MainWindow)pane.FindForm();
+            Command(window, Keys.F2);
+            var box = pane.List.Controls.OfType<TextBox>().Single(b => b.Name == "inlineRename");
+            Assert(box.Focused && box.FindForm() == window && !Application.OpenForms.Cast<Form>().Any(f => f.Text == "名前の変更"),
+                   "F2 edits the name inside the file list");
+            if (edit == null) box.Text = value;
+            else edit(pane.List, box);
+            if (value != null) Assert(Actions.NameError(box.Text).Length == 0, "valid name can be confirmed");
+            SendMessage(box.Handle, 0x0100, (IntPtr)(value == null ? Keys.Escape : Keys.Enter), IntPtr.Zero);
+            await Until(() => !window.IsTransferring, 6000, "inline name operation finished");
+        }
+
         static async Task NameDialog(Pane p, Keys shortcut, string title, string value,
                                      Action<Form, TextBox> edit = null)
         {
@@ -255,6 +270,7 @@ namespace TabExplorer
                 };
                 timer.Start();
                 var owner = (MainWindow)p.FindForm();
+                var returned = new TaskCompletionSource<bool>();
                 owner.BeginInvoke((Action)delegate {
                     Message msg = new Message();
                     var args = new object[] { msg, shortcut };
@@ -262,8 +278,12 @@ namespace TabExplorer
                         .GetMethod("ProcessCmdKey", System.Reflection.BindingFlags.Instance |
                                                         System.Reflection.BindingFlags.NonPublic)
                         .Invoke(owner, args);
+                    returned.SetResult(true);
                 });
                 await result.Task;
+                // PerformClick runs inside ShowDialog. Wait for the owner to be
+                // enabled again before sending another command such as F2.
+                await returned.Task;
             }
         }
         static void DropFiles(Pane pane, string[] paths, int keys, Control destination = null)
@@ -390,7 +410,7 @@ namespace TabExplorer
                                 Directory.Exists(Path.Combine(target, "作業")) && pane.List.VirtualListSize == 1,
                             5000, "new folder");
                 pane.List.SelectedIndices.Add(0);
-                await NameDialog(pane, Keys.F2, "名前の変更", "整理先");
+                await InlineName(pane, "整理先");
                 await Until(() => Directory.Exists(Path.Combine(target, "整理先")), 5000, "renamed folder");
                 Assert(!Directory.Exists(Path.Combine(target, "作業")), "new folder and F2 rename");
                 Assert(await w.TransferAsync(new[] { Path.Combine(target, "整理先") }, archiveDir, true, false),

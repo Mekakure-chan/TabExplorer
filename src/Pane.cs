@@ -117,6 +117,7 @@ namespace TabExplorer
         }
         protected override void WndProc(ref Message m)
         {
+            ObserveNamePress(ref m);
             if (m.Msg == 0x004E && PaintColumnHeader(ref m)) return;
             const int MouseWheel = 0x020A, ControlDown = 8;
             long data = m.WParam.ToInt64();
@@ -351,7 +352,9 @@ namespace TabExplorer
             };
             resizeGrid.Tick += (s, e) => FinishResize();
             releaseTiles.Tick += (s,e) => ReleaseUnusedTiles();
+            EnableNameEditing();
             List.BeforeScroll += () => {
+                if (EditingName) SubmitName(false);
                 if (resizeGrid.Enabled && !applyingRows) FinishResize();
                 if (Tab.Pictures)
                 {
@@ -1554,10 +1557,6 @@ namespace TabExplorer
             if (selected.Length > 0)
                 Open(selected[0]);
         }
-        public bool IsListedFile(string path)
-        {
-            return rows.Any(r => !r.Folder && r.Path == path);
-        }
         public void Open(string path)
         {
             var r = rows.FirstOrDefault(x => x.Path == path);
@@ -1684,6 +1683,8 @@ namespace TabExplorer
         }
         void ClearRows()
         {
+            CancelNameClick();
+            CloseNameBox(EditingName);
             nextAfterRemoval = previousAfterRemoval = null;
             host.EndFileDrop(this);
             loaded = false;
@@ -2142,6 +2143,7 @@ namespace TabExplorer
                         SendMessage(List.Handle, 0x1014, IntPtr.Zero, (IntPtr)delta);
                 }
             }
+            PositionNameBox();
             UpdateStatus();
             List.Invalidate();
         }
@@ -2441,6 +2443,8 @@ namespace TabExplorer
         {
             if (disposing)
             {
+                CloseNameBox(false);
+                renameDelay.Dispose();
                 Stop();
                 resizeGrid.Dispose();
                 releaseTiles.Dispose();

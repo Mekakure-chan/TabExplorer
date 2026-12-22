@@ -163,18 +163,17 @@ namespace TabExplorer
                 s.Position = 0;
             return s.ReadByte() == 2;
         }
-        public static void EditName(MainWindow owner, string directory, string value, Func<string, Task> apply,
-                                    bool keepExtension = false, Action<string, bool, bool> created = null)
+        public static void CreateFolderDialog(MainWindow owner, string directory, string value, Func<string, Task> apply,
+                                    Action<string, bool, bool> created)
         {
-            bool create = created != null;
             int count = owner.Active.List.SelectedIndices.Count;
-            bool offerKeep = create && count > 1;
+            bool offerKeep = count > 1;
             int commands = offerKeep ? 132 : 102;
             string filter = owner.Active.Tab.Filter;
             var matches = String.Equals(directory, owner.Active.Tab.Path, StringComparison.OrdinalIgnoreCase) &&
                           !String.IsNullOrEmpty(filter) ? SearchTerms.NameFilter(filter) : null;
             using (var tips = new ToolTip())
-            using (var f = new Form { Text = create ? "新しいフォルダー" : "名前の変更",
+            using (var f = new Form { Text = "新しいフォルダー",
                                       FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = ExplorerColors.Surface,
                                       StartPosition = FormStartPosition.CenterParent,
                                       ClientSize = new System.Drawing.Size(456, commands + 48), MaximizeBox = false,
@@ -186,16 +185,16 @@ namespace TabExplorer
                 f.AutoScaleMode = AutoScaleMode.Dpi;
                 var location = new LocationLabel { Left = 14, Top = 10, Width = 428, Height = 24,
                     ForeColor = ExplorerColors.SecondaryInk, UseMnemonic = false,
-                    Text = (create ? "作成先" : "場所") + "　枠 " + (owner.Model.Active + 1) + "　" + directory };
+                    Text = "作成先　枠 " + (owner.Model.Active + 1) + "　" + directory };
                 tips.SetToolTip(location, directory);
                 var box = new TextBox { Text = value, Left = 16, Top = 42, Width = 424,
-                    AccessibleName = create ? "フォルダー名" : "新しい名前", TabIndex = 0 };
+                    AccessibleName = "フォルダー名", TabIndex = 0 };
                 var hint = new Label { Name = "nameHint", Left = 14, Top = 73, Width = 428, Height = 25,
                     UseMnemonic = false, AutoEllipsis = true };
                 var keep = new CheckBox { Text = "現在の選択を維持する（" + count.ToString("N0") + " 件）",
                     Left = 16, Top = 97, AutoSize = true, Visible = offerKeep, Checked = offerKeep,
                     ForeColor = ExplorerColors.Ink, TabIndex = 1 };
-                var ok = new Button { Text = create ? "作成" : "変更", Left = 242, Top = commands,
+                var ok = new Button { Text = "作成", Left = 242, Top = commands,
                     Width = 94, Height = 32, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false,
                     BackColor = ExplorerColors.Accent, ForeColor = ExplorerColors.OnAccent, TabIndex = 2 };
                 ok.FlatAppearance.BorderSize = 0;
@@ -211,54 +210,23 @@ namespace TabExplorer
                 var open=new Button { Text="作成して別タブで開く", Left=16, Top=commands, Width=212, Height=32,
                     FlatStyle=FlatStyle.Flat, ForeColor=ExplorerColors.Accent, TabIndex=4 };
                 open.FlatAppearance.BorderColor=ExplorerColors.Line;
-                if(create)
-                {
-                    f.Controls.Add(open);
-                    tips.SetToolTip(open,"元のタブの選択を残し、右隣に新しいフォルダーを開きます。 Ctrl+Enter");
-                    if(offerKeep)keep.Text="「作成」時に現在の選択を維持する（"+count.ToString("N0")+" 件）";
-                }
-                else open.Dispose();
+                f.Controls.Add(open);
+                tips.SetToolTip(open,"元のタブの選択を残し、右隣に新しいフォルダーを開きます。 Ctrl+Enter");
+                if(offerKeep)keep.Text="「作成」時に現在の選択を維持する（"+count.ToString("N0")+" 件）";
                 f.AcceptButton = ok;
                 f.CancelButton = cancel;
-                string originalExtension=keepExtension && value.LastIndexOf('.')>0 ? Path.GetExtension(value) : "";
                 box.KeyDown += (s,e) => {
-                    if(create && e.KeyData==(Keys.Control|Keys.Enter))
-                    {
-                        e.SuppressKeyPress=true;
-                        if(!box.ReadOnly && open.Enabled)open.PerformClick();
-                        return;
-                    }
-                    if(create || e.KeyData!=Keys.F2 || box.ReadOnly)return;
-                    e.SuppressKeyPress=true;
-                    int dot=keepExtension ? box.Text.LastIndexOf('.') : -1;
-                    bool all=box.SelectionStart==0 && box.SelectionLength==box.TextLength;
-                    box.Select(0,all && dot>0 ? dot : box.TextLength);
+                    if (e.KeyData != (Keys.Control | Keys.Enter)) return;
+                    e.SuppressKeyPress = true;
+                    if (!box.ReadOnly && open.Enabled) open.PerformClick();
                 };
                 Action validate = () => {
                     string error = NameError(box.Text);
                     ok.Enabled = error.Length == 0;
-                    if(create)open.Enabled=ok.Enabled;
+                    open.Enabled=ok.Enabled;
                     hint.ForeColor = ok.Enabled ? ExplorerColors.SecondaryInk : ExplorerColors.ErrorInk;
-                    hint.Text = !ok.Enabled ? error : create && matches != null && !matches(box.Text)
+                    hint.Text = !ok.Enabled ? error : matches != null && !matches(box.Text)
                         ? "「作成」では絞り込みを解除します。別タブなら維持します。" : "";
-                    bool extensionWarning = false;
-                    if(ok.Enabled && originalExtension.Length>0)
-                    {
-                        string ext=box.Text.LastIndexOf('.')>0 ? Path.GetExtension(box.Text) : "";
-                        if(!String.Equals(originalExtension,ext,StringComparison.OrdinalIgnoreCase))
-                        {
-                            extensionWarning = true;
-                            hint.ForeColor=ExplorerColors.ErrorInk;
-                            hint.Text=ext.Length==0 ? "拡張子がなくなります。元の形式は "+originalExtension+" です。" :
-                                "拡張子を変更してもファイル形式は変わりません。 "+originalExtension+" → "+ext;
-                        }
-                        else hint.Text="F2 で名前部分とファイル名全体の選択を切り替え";
-                    }
-                    if (!create && ok.Enabled && !extensionWarning && matches != null && !matches(box.Text))
-                    {
-                        hint.ForeColor = ExplorerColors.DropEdge;
-                        hint.Text = "変更後は絞り込みで隠れます。一覧で Esc を押すと解除できます。";
-                    }
                     tips.SetToolTip(hint,hint.Text);
                 };
                 box.TextChanged += (s, e) => validate();
@@ -270,7 +238,7 @@ namespace TabExplorer
                     applying = true;
                     box.ReadOnly = true;
                     keep.Enabled = false;
-                    if(create)open.Enabled=false;
+                    open.Enabled=false;
                     ok.Enabled = cancel.Enabled = false;
                     try
                     {
@@ -283,8 +251,7 @@ namespace TabExplorer
                         hint.ForeColor = ExplorerColors.ErrorInk;
                         hint.Text = exists ? "同じ名前が既にあります。別の名前を入力してください。" : error.Message;
                         box.Focus();
-                        int dot = keepExtension ? box.Text.LastIndexOf('.') : -1;
-                        box.Select(0, dot > 0 ? dot : box.Text.Length);
+                        box.SelectAll();
                         return;
                     }
                     finally
@@ -292,23 +259,22 @@ namespace TabExplorer
                         applying = false;
                         box.ReadOnly = false;
                         keep.Enabled = ok.Enabled = cancel.Enabled = true;
-                        if(create)open.Enabled=true;
+                        open.Enabled=true;
                     }
                     openCreated=s==open;
                     f.DialogResult = DialogResult.OK;
                 };
                 ok.Click+=submit;
-                if(create)open.Click+=submit;
+                open.Click+=submit;
                 f.Shown += (s, e) => {
                     box.Focus();
-                    int dot = keepExtension ? value.LastIndexOf('.') : -1;
-                    box.Select(0, dot > 0 ? dot : value.Length);
+                    box.SelectAll();
                 };
                 f.ResumeLayout(true);
-                if (f.ShowDialog(owner) == DialogResult.OK && create) created(box.Text, keep.Checked, openCreated);
+                if (f.ShowDialog(owner) == DialogResult.OK) created(box.Text, keep.Checked, openCreated);
             }
         }
-        static string NameError(string name)
+        internal static string NameError(string name)
         {
             if (String.IsNullOrWhiteSpace(name)) return "名前を入力してください。";
             int invalid = name.IndexOfAny(Path.GetInvalidFileNameChars());

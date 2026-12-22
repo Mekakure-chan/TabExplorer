@@ -105,6 +105,9 @@ namespace TabExplorer
         bool IMessageFilter.PreFilterMessage(ref Message m)
         {
             const int KeyDownMessage = 0x0100;
+            if ((m.Msg == 0x0201 || m.Msg == 0x0204 || m.Msg == 0x0207) &&
+                Active != null && Active.EditingName && !(Control.FromHandle(m.HWnd) is TextBoxBase))
+                Active.SubmitName(false);
             if (pendingFavorite == placeRequest &&
                 (m.Msg == KeyDownMessage || m.Msg == 0x0201 || m.Msg == 0x0204 || m.Msg == 0x0207))
                 ++placeRequest;
@@ -1620,7 +1623,6 @@ namespace TabExplorer
         {
             var tab = pane.Tab;
             string origin = tab.Path;
-            bool file = paths.Length == 1 && pane.IsListedFile(paths[0]);
             var info = new ProcessStartInfo(Application.ExecutablePath,
                                             "--shell " + point.X + " " + point.Y +
                                                 (properties ? " properties" : archiveMenu != null ? " archive" : (ModifierKeys & Keys.Shift) != 0 ? " shift" : "")) {
@@ -1642,7 +1644,7 @@ namespace TabExplorer
             switch (proc.ExitCode)
             {
             case 2:
-                if (paths.Length == 1) Rename(paths[0], file);
+                if (paths.Length == 1 && pane == Active && pane.Tab == tab && tab.Path == origin && !restoring) pane.StartRename(paths[0]);
                 break;
             case 3:
                 Actions.ToClipboard(paths, false);
@@ -1891,29 +1893,15 @@ async void Delete()
                 return;
             }
             var paths = Active.Selection();
-            if (paths.Length == 1) Rename(paths[0], Active.IsListedFile(paths[0]));
+            if (!restoring && paths.Length == 1) Active.StartRename(paths[0]);
         }
-        void Rename(string src, bool file)
+        internal async Task ApplyNameAsync(Pane pane, FolderTab tab, string src, string updated)
         {
-            if (restoring) return;
-            var pane = Active;
-            var tab = pane.Tab;
-            string updated = null;
-            string original = Path.GetFileName(src);
+            if (restoring || closing) throw new InvalidOperationException("ファイル操作が終わってから変更してください。");
             operations++;
-            try
-            {
-                Actions.EditName(this, Path.GetDirectoryName(src), original, async name => {
-                    if (name == original) return;
-                    await RenameItemAsync(src, Path.Combine(Path.GetDirectoryName(src), name));
-                    updated = name;
-                }, file);
-            }
-            finally
-            {
-                operations--;
-            }
-            if (updated != null && Active == pane && pane.Tab == tab &&
+            try { await RenameItemAsync(src, Path.Combine(Path.GetDirectoryName(src), updated)); }
+            finally { operations--; }
+            if (Active == pane && pane.Tab == tab &&
                 String.Equals(Path.GetDirectoryName(src), tab.Path, StringComparison.OrdinalIgnoreCase) &&
                 !String.IsNullOrEmpty(tab.Filter) && !SearchTerms.NameFilter(tab.Filter)(updated))
             {
@@ -2000,7 +1988,7 @@ async void Delete()
             operations++;
             try
             {
-                Actions.EditName(this, path, pane.SuggestedFolderName, name => Task.Run(() =>
+                Actions.CreateFolderDialog(this, path, pane.SuggestedFolderName, name => Task.Run(() =>
                 {
                     // Only CreateDirectory decides whether the name is still free.
                     if (!CreateDirectory(Path.Combine(path, name), IntPtr.Zero))
@@ -2016,7 +2004,7 @@ async void Delete()
         }
 protected override bool ProcessCmdKey(ref Message msg, Keys key)
 {
-    if (Active == null)
+    if (Active == null || Active.EditingName)
         return base.ProcessCmdKey(ref msg, key);
     // Holding a shortcut must not close a whole group or start duplicate transfers.
     if ((msg.LParam.ToInt64() & 0x40000000L) != 0 &&

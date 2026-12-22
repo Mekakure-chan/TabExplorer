@@ -75,7 +75,7 @@ namespace TabExplorer
             pane.List.SelectedIndices.Add(RowNamed(pane, "Beta"));
             pane.List.Items[RowNamed(pane, "Beta")].Focused = true;
             Assert(window.Active == pane && pane.Selection().SequenceEqual(new[]{from}), "F2 fixture target");
-            await NameDialog(pane, Keys.F2, "名前の変更", "Renamed");
+            await InlineName(pane, "Renamed");
             await Until(() => RowNamed(pane, "Renamed") >= 0, 7000, "renamed row");
             observe(pane.Selection().SequenceEqual(new[]{to}), "F2 retains the renamed item selection");
             observe(other.Tab.Path == Path.Combine(to, "Inner") && pinned.Path == to && pinned.Pinned &&
@@ -141,7 +141,7 @@ namespace TabExplorer
             {
                 pane.List.SelectedIndices.Clear();
                 pane.List.SelectedIndices.Add(RowNamed(pane, sample[0]));
-                await NameDialog(pane, Keys.F2, "名前の変更", sample[2], (form, box) => {
+                await InlineName(pane, sample[2], (form, box) => {
                     Assert(box.Focused && box.SelectedText == sample[1], "initial rename selection for " + sample[0]);
                     if(sample[0]=="写真.原本.JPG")
                     {
@@ -208,23 +208,23 @@ namespace TabExplorer
             pane.Filter("");
             pane.List.SelectedIndices.Clear();
             pane.List.SelectedIndices.Add(RowNamed(pane, "写真.完成.JPG"));
-            await NameDialog(pane, Keys.F2, "名前の変更", null, (form, box) => box.Text = "無効?");
+            await InlineName(pane, null, (form, box) => box.Text = "無効?");
             Assert(File.Exists(Path.Combine(names, "写真.完成.JPG")), "cancel leaves original file");
-            await NameDialog(pane, Keys.F2, "名前の変更", "案内");
-            var editor = Application.OpenForms.Cast<Form>().Single(f => f.Text == "名前の変更");
+            await InlineName(pane, "案内");
+            var editor = pane.List;
             var input = editor.Controls.OfType<TextBox>().Single();
             await Until(() => !input.ReadOnly && editor.Controls.OfType<Label>().Single(label => label.Name == "nameHint").Text.Contains("既に"),
                         5000, "duplicate name shown in original editor");
             Assert(input.Text == "案内" && input.Focused, "duplicate rename keeps proposed name editable");
             input.Text = "写真.確定.JPG";
-            ((Button)editor.AcceptButton).PerformClick();
+            SendMessage(input.Handle, 0x0100, (IntPtr)Keys.Enter, IntPtr.Zero);
             await Until(() => RowNamed(pane, "写真.確定.JPG") >= 0, 5000, "retry rename from same editor");
             Assert(File.ReadAllText(Path.Combine(names, "写真.確定.JPG")) == "写真.原本.JPG" &&
                    File.ReadAllText(Path.Combine(names, "案内")) == "README", "retry preserves both file contents");
             pane.Filter("真");
             pane.List.SelectedIndices.Clear();
             pane.List.SelectedIndices.Add(RowNamed(pane,"写真.確定.JPG"));
-            await NameDialog(pane, Keys.F2, "名前の変更", "表紙.JPG", (form, box) => {
+            await InlineName(pane, "表紙.JPG", (form, box) => {
                 var hint = form.Controls.OfType<Label>().Single(l=>l.Name=="nameHint");
                 box.Text="表紙.png";
                 Assert(hint.Text.Contains("形式は変わりません"),"extension warning takes priority over filter hint");
@@ -238,7 +238,7 @@ namespace TabExplorer
             Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(names,"表紙.JPG")}),"filter clear reveals renamed file");
             pane.Filter("新しい");
             pane.List.SelectedIndices.Add(0);
-            await NameDialog(pane, Keys.F2, "名前の変更", "移動候補");
+            await InlineName(pane, "移動候補");
             await Until(() => pane.List.VirtualListSize == 2 && !window.IsTransferring,5000,"other filtered matches");
             Assert(pane.Selection().Length == 0 && pane.Tab.Filter == "新しい","rename does not select an unrelated match");
             window.ClearPaneFilter(pane);
@@ -261,7 +261,7 @@ namespace TabExplorer
             });
             pane.Filter("候補");
             pane.List.SelectedIndices.Add(RowNamed(pane, "候補A.txt"));
-            await NameDialog(pane, Keys.F2, "名前の変更", "確定A.txt");
+            await InlineName(pane, "確定A.txt");
             await Until(() => pane.List.VirtualListSize == 2 && working.PendingRenameReveal != null, 5000, "filtered rename pending");
             pane.AddTab(probe, true);
             var duplicate = pane.Tab;
@@ -273,7 +273,7 @@ namespace TabExplorer
                 working.PendingRenameReveal == null, "clearing filter after switching tabs reveals renamed item exactly once");
             pane.Filter("候補");
             pane.List.SelectedIndices.Add(RowNamed(pane, "候補B.txt"));
-            await NameDialog(pane, Keys.F2, "名前の変更", "確定B.txt");
+            await InlineName(pane, "確定B.txt");
             await Until(() => pane.List.VirtualListSize == 1 && working.PendingRenameReveal != null, 5000, "second filtered rename");
             pane.List.SelectedIndices.Add(0);
             window.ClearPaneFilter(pane);
