@@ -53,8 +53,19 @@ namespace TabExplorer
                        filterDelay = new Timer { Interval = 160 };
         readonly Button historyButton = new Button { Text = "移動履歴", FlatStyle = FlatStyle.Flat,
             Dock = DockStyle.Right, TabStop = false, Visible = false, AccessibleName = "移動履歴" };
+        sealed class FooterLabel : Label
+        {
+            protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
+            {
+                // Label can briefly restore its original width (100 px) on TextChanged.
+                // Keep the bottom dock's width even between layout passes.
+                if (Dock == DockStyle.Bottom && Parent != null)
+                    width = Parent.DisplayRectangle.Width;
+                base.SetBoundsCore(x, y, width, height, specified);
+            }
+        }
         readonly Label notice =
-            new Label { Dock = DockStyle.Bottom, Height = 22, Visible = false, AutoEllipsis = true,
+            new FooterLabel { Dock = DockStyle.Bottom, Height = 22, Visible = false, AutoEllipsis = true,
                         UseMnemonic = false, Padding = new Padding(6, 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft };
         bool updating, ready, closing, canClose, summaryQueued;
         // Accessed only by UI continuations. One ordinary reader, with a spare

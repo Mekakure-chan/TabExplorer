@@ -93,6 +93,65 @@ namespace TabExplorer
             pane.CloseTab(tab);
         }
 
+        static async Task CheckWritingStatus(MainWindow window, Pane pane, string dir)
+        {
+            string video = Path.Combine(dir, "video.mp4.crdownload");
+            File.WriteAllBytes(video, new byte[1024]);
+            // Thumbnail captions can be elided. The tooltip retains the complete name.
+            Func<ListViewItem> videoRow = () => Enumerable.Range(0, pane.List.VirtualListSize).Select(i => pane.List.Items[i]).FirstOrDefault(row =>
+                row.Text == Path.GetFileName(video) || row.ToolTipText.Split('\n')[0] == Path.GetFileName(video));
+            await Until(() => videoRow() != null, 5000, "download started");
+            pane.FocusFiles();
+            pane.List.SelectedIndices.Clear();
+            var image = pane.List.Items[RowNamed(pane, "paint.png")];
+            image.Selected = image.Focused = true;
+            var footer = window.Controls.OfType<Label>().Single();
+            await Until(() => pane.FocusedImage() != null && pane.FocusedImage().Pixels == new Size(80,80),
+                        5000, "focused image dimensions available");
+            await Until(() => footer.Text.Contains("80 × 80 px"), 5000, "resolution shown before writes");
+            int width = footer.Width;
+            bool shrank = false, loading = false, lostSize = false;
+            EventHandler resized = (s,e) => shrank |= footer.Width < width;
+            EventHandler status = (s,e) => loading |= pane.Status.Text.Contains("読み込み中");
+            EventHandler summary = (s,e) => {
+                if (!footer.Text.Contains("80 × 80 px"))
+                {
+                    Console.WriteLine("Unexpected status during write: " + footer.Text);
+                    lostSize = true;
+                }
+            };
+            footer.SizeChanged += resized;
+            pane.Status.TextChanged += status;
+            footer.TextChanged += summary;
+            try
+            {
+                for (int i = 1; i <= 2; ++i)
+                {
+                    using (var stream = File.Open(video, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                        stream.Write(new byte[1024], 0, 1024);
+                    long expected = 1024 * (i + 1);
+                    await Until(() => pane.TransferListing.Any(row => row.Path == video && row.Size == expected),
+                                5000, "download size updated");
+                    Assert(pane.FocusedImage() != null && pane.FocusedImage().Pixels == new Size(80,80),
+                           "unrelated writes retain focused image dimensions");
+                }
+                Assert(!lostSize && footer.Text.Contains("80 × 80 px"), "resolution never disappears during writes");
+                footer.TextChanged -= summary;
+                pane.List.SelectedIndices.Clear();
+                var item = videoRow();
+                item.Selected = item.Focused = true;
+                File.WriteAllBytes(video, new byte[4096]);
+                await Until(() => pane.Status.Text.Contains("4 KB"), 5000, "selected download size updated");
+                Assert(!loading && !shrank && footer.Width == width, "no loading flash or footer collapse on watcher refresh");
+            }
+            finally
+            {
+                footer.SizeChanged -= resized;
+                pane.Status.TextChanged -= status;
+                footer.TextChanged -= summary;
+            }
+        }
+
         static async Task CheckLiveUpdates(MainWindow window)
         {
             var pane = window.Panes[2];
@@ -167,6 +226,27 @@ namespace TabExplorer
             File.WriteAllText(marker, "in replacement");
             await check(() => RowNamed(pane, "marker.txt") >= 0 && pane.List.VirtualListSize == 2,
                         "subsequent changes in the replacement directory stay visible");
+            // Previous file operations can still occupy the shared status line.
+            // Start the continuous-write test with a clean window and the same folder.
+            string profile = Path.Combine(root, "writing-status.xml");
+            var state = Session.Load(profile);
+            foreach (var slot in state.Panes)
+            {
+                slot.Tabs.Clear();
+                slot.Tabs.Add(new FolderTab(dir) { Pictures = true });
+                slot.Index = 0;
+            }
+            state.Active = 0;
+            state.Save(profile);
+            using (var clean = new MainWindow(profile))
+            {
+                clean.Show();
+                clean.Activate();
+                await Until(() => RowNamed(clean.Panes[0], "paint.png") >= 0, 5000, "status fixture ready");
+                await CheckWritingStatus(clean, clean.Panes[0], dir);
+                clean.Close();
+                await Until(() => clean.IsDisposed, 5000, "status fixture closed");
+            }
             pane.CloseTab(current);
             pane.SelectTab(original);
             window.Panes[0].List.Focus();

@@ -469,7 +469,7 @@ namespace TabExplorer
                 if (cancel != null)
                     refreshAgain = true;
                 else
-                    Reload(true);
+                    Reload(true, background: true);
             };
             strip.SizeChanged += (s, e) => { FitStrip(); RevealTab(); };
             SizeChanged += (s, e) => { FitStrip(); RevealTab(); };
@@ -1700,7 +1700,7 @@ namespace TabExplorer
             queued.Clear();
             pictureDirection = 0;
         }
-        public async void Reload(bool remember)
+        public async void Reload(bool remember, bool background = false)
         {
             if (!live) return;
             UpdateFilterCaption();
@@ -1713,7 +1713,7 @@ namespace TabExplorer
                 SetStatus(host.MovePending(path) ? "移動中…" : "名前変更中…");
                 return;
             }
-            await host.TrackRead(path, ReadDirectory(remember));
+            await host.TrackRead(path, ReadDirectory(remember, background));
         }
         const string FolderStem = "新しいフォルダー";
         string suggestedFolderName = FolderStem;
@@ -1798,7 +1798,7 @@ namespace TabExplorer
                 else cached.Enqueue(key);
             }
         }
-        async Task ReadDirectory(bool remember)
+        async Task ReadDirectory(bool remember, bool background)
         {
             if (!live)
                 return;
@@ -1819,7 +1819,9 @@ namespace TabExplorer
             bool preserve = remember && loaded;
             if (!preserve)
                 ClearRows();
-            SetStatus("読み込み中…");
+            // A watcher refresh keeps the old rows on screen. Keep their summary
+            // until the new snapshot is ready, including during continuous writes.
+            if (!background || !preserve) SetStatus("読み込み中…");
             if (!Tab.Pictures) SetListView(false);
             FitDetailColumns();
             try
@@ -1897,6 +1899,15 @@ namespace TabExplorer
                     return;
                 if (preserve)
                     Remember();
+                // An unrelated write must not blank and re-read the focused image's
+                // dimensions. A direct notification invalidates even identical metadata.
+                var focused = background && preserve && changes != null ? FocusedImage() : null;
+                if (focused != null && focused.Pixels.HasValue && !focused.Pixels.Value.IsEmpty &&
+                    !changes.Contains(focused.Path) && listingVolume == currentVolume)
+                {
+                    var same = data.FirstOrDefault(row => row.Key == focused.Key && row.Modified == focused.Modified);
+                    if (same != null) same.Pixels = focused.Pixels;
+                }
                 suggestedFolderName = suggestion;
                 hiddenItems = hidden;
                 all = data;
