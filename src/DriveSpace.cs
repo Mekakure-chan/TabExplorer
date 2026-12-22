@@ -20,6 +20,20 @@ namespace TabExplorer
             internal string Free, Total, Unavailable = "取得できません";
             internal DateTime ReadAt;
             internal bool TimedOut;
+            internal DriveType Type;
+            internal string Used;
+            internal double Fraction;
+            internal int Percent { get { return (int)Math.Round(Fraction*100); } }
+            internal bool Low { get { return Fraction >= .9; } }
+            internal void SetCapacity(long total, long free)
+            {
+                if (total <= 0) return;
+                free = Math.Max(0, Math.Min(total, free));
+                Free = CapacityText(free);
+                Total = CapacityText(total);
+                Used = CapacityText(total-free);
+                Fraction = (double)(total-free)/total;
+            }
         }
         readonly Dictionary<string,Space> volumes = new Dictionary<string,Space>(StringComparer.OrdinalIgnoreCase);
         static string DriveRoot(Pane pane)
@@ -70,7 +84,7 @@ namespace TabExplorer
             foreach (var pane in Panes)
                 if (pane != source && pane.Live && String.Equals(Path.GetPathRoot(pane.Tab.Path), root, StringComparison.OrdinalIgnoreCase))
                     pane.DriveChanged(true);
-            if (root.Length == 3 && (root == displayedRoot || driveMenuOpen))
+            if (root.Length == 3 && (root == displayedRoot || driveMenuOpen || overview != null))
             {
                 SpaceRead pending;
                 if (reads.TryGetValue(root, out pending) && pending.Stopped) pending.Reconnected = true;
@@ -131,9 +145,10 @@ namespace TabExplorer
                 var disk = new DriveInfo(root);
                 bool ready = disk.IsReady;
                 if (read.Stopped) return null;
+                var type = result.Type = disk.DriveType;
+                if (read.Stopped) return null;
                 if (!ready)
                 {
-                    var type = disk.DriveType;
                     if (type == DriveType.CDRom) result.Unavailable = "ディスクなし";
                     else if (type == DriveType.Removable) result.Unavailable = "メディアなし";
                     else if (type == DriveType.Network) result.Unavailable = "未接続";
@@ -144,8 +159,7 @@ namespace TabExplorer
                     if (read.Stopped) return null;
                     if (total > 0)
                     {
-                        result.Total = CapacityText(total);
-                        result.Free = CapacityText(disk.AvailableFreeSpace);
+                        result.SetCapacity(total, disk.AvailableFreeSpace);
                     }
                 }
             }
@@ -182,13 +196,17 @@ namespace TabExplorer
                         MarkDriveChanged(path);
                     }
             }
-            if (!changedDrives.Contains(displayedRoot)) return;
+            if (changedDrives.Count == 0 || (overview == null && !changedDrives.Contains(displayedRoot))) return;
             transferSpace.Stop();
             transferSpace.Start();
         }
         void RefreshChangedDrive()
         {
-            if (changedDrives.Contains(displayedRoot)) UpdateCapacity();
+            if (overview != null)
+            {
+                foreach (string root in new List<string>(changedDrives)) QuerySpace(root, true);
+            }
+            else if (changedDrives.Contains(displayedRoot)) UpdateCapacity();
         }
         [DllImport("kernel32.dll", EntryPoint = "GetLogicalDrives")]
         static extern uint LetterMask();
@@ -204,7 +222,7 @@ namespace TabExplorer
         internal void UpdateLetterWatch()
         {
             if (!ready || closing || Disposing || IsDisposed) return;
-            bool needed = driveMenuOpen;
+            bool needed = driveMenuOpen || overview != null;
             if (!needed)
                 foreach (var pane in Panes)
                 {
@@ -267,12 +285,14 @@ namespace TabExplorer
                 foreach (var pane in Panes)
                     if (pane != null && pane.Live && DriveRoot(pane) == root) pane.DriveChanged(present);
                 if (root == displayedRoot) RefreshSummary();
-                bool listed = SetSpaceLabel(root, present ? null : new Space { Unavailable = "取り外し済み" }, present);
-                if (present && (root == displayedRoot || (listed && driveMenuOpen))) QuerySpace(root, false);
+                bool listed = SetSpaceLabel(root, present ? null : new Space { Unavailable = "取り外し済み", ReadAt = DateTime.UtcNow }, present);
+                if (present && (root == displayedRoot || (listed && driveMenuOpen) || overview != null)) QuerySpace(root, false);
             }
+            if (overview != null) overview.Sync(mask);
         }
         bool SetSpaceLabel(string root, Space value, bool present = true)
         {
+            if (overview != null) overview.Report(root, value);
             foreach (ToolStripItem item in drives.DropDownItems)
             {
                 var choice = item as ToolStripMenuItem;
@@ -288,8 +308,8 @@ namespace TabExplorer
             sample.ReadAt = DateTime.UtcNow;
             volumes[root] = sample;
             SetSpaceLabel(root, sample);
-            if (DriveRoot(Active) != root) return;
-            RefreshSummary();
+            if (DriveRoot(Active) == root) RefreshSummary();
+            else if (overview == null) return;
             if (sample.Free != null && changedDrives.Contains(root) && !transferSpace.Enabled) transferSpace.Start();
         }
         // The deadline bounds the display even when a driver ignores cancellation.
@@ -301,7 +321,7 @@ namespace TabExplorer
             if ((LetterMask() & bit) == 0) { SyncLetters(); return; }
             if ((removedMedia & bit) != 0)
             {
-                SetSpaceLabel(root, new Space { Unavailable = "取り外し済み" }, false);
+                SetSpaceLabel(root, new Space { Unavailable = "取り外し済み", ReadAt = DateTime.UtcNow }, false);
                 return;
             }
             if (offlineShares.Contains(root))
@@ -339,7 +359,7 @@ namespace TabExplorer
             if (IsDisposed || Disposing || closing) return;
             if (read.Stopped)
             {
-                if (read.Reconnected && (root == displayedRoot || driveMenuOpen)) QuerySpace(root, false);
+                if (read.Reconnected && (root == displayedRoot || driveMenuOpen || overview != null)) QuerySpace(root, false);
                 return;
             }
             if ((LetterMask() & bit) == 0) { SyncLetters(); return; }

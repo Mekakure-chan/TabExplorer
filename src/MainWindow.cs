@@ -425,6 +425,10 @@ namespace TabExplorer
                 };
                 notice.Controls.Add(toggle);
             }
+            driveListButton.FlatAppearance.BorderSize = 0;
+            driveListButton.Click += (s,e) => ToggleDriveList();
+            viewTips.SetToolTip(driveListButton, "ドライブの使用量と空き容量を一覧表示  F8");
+            notice.Controls.Add(driveListButton);
             historyButton.FlatAppearance.BorderSize = 0;
             historyButton.Click += (s, e) => ShowMoveHistory(this);
             viewTips.SetToolTip(historyButton, "移動した項目を探す  Ctrl+Shift+H");
@@ -1164,7 +1168,12 @@ namespace TabExplorer
         void ToggleExpandedPane()
         {
             if (Active == null || Model.Layout == 1 || dropPane != null) return;
-            expanded = expanded == null ? Active : null;
+            if (overview != null)
+            {
+                HideDriveList();
+                expanded = null;
+            }
+            else expanded = expanded == null ? Active : null;
             Place();
             Active.FocusFiles();
         }
@@ -1173,6 +1182,7 @@ namespace TabExplorer
             int n = PaneLayout.VisibleCount(mode);
             if (n == 0) return;
             FlushFilter();
+            HideDriveList();
             expanded = null;
             Model.Layout = mode;
             bar.Invalidate();
@@ -1237,13 +1247,19 @@ namespace TabExplorer
             area.SuspendLayout();
             try
             {
+                var focusBounds = area.ClientRectangle;
+                if (overview != null)
+                {
+                    focusBounds.Width /= 2;
+                    overview.Bounds = new Rectangle(focusBounds.Width, 0, area.ClientSize.Width-focusBounds.Width, focusBounds.Height);
+                }
                 for (int i = 0; i < Panes.Length; i++)
                 {
                     var p = Panes[i];
                     bool show = expanded == null ? i < grid.Count : p == expanded;
                     p.Visible = show;
                     if (!show) continue;
-                    var bounds = expanded == null ? grid.Bounds(i) : area.ClientRectangle;
+                    var bounds = expanded == null ? grid.Bounds(i) : focusBounds;
                     if (p.Size != bounds.Size) p.BeforeGridResize();
                     p.Bounds = bounds;
                     if (p.HasPendingPictures) WakePictures();
@@ -1290,6 +1306,7 @@ namespace TabExplorer
             }
             finally { updating = false; }
             ShowDriveSpace(p);
+            if (overview != null) overview.Highlight(DriveRoot(p));
             RefreshSummary();
             if (changed)
                 Dirty();
@@ -1338,6 +1355,11 @@ namespace TabExplorer
                 button.FlatAppearance.MouseDownBackColor = button.FlatAppearance.MouseOverBackColor;
                 button.AccessibleDescription = selected ? "現在の表示形式" : "このタブの表示形式を変更";
             }
+            driveListButton.Visible = dropPane == null;
+            driveListButton.Width = LogicalToDeviceUnits(96);
+            driveListButton.BackColor = overview == null ? ExplorerColors.Surface : ExplorerColors.Badge;
+            driveListButton.ForeColor = overview == null ? ExplorerColors.Ink : ExplorerColors.BadgeInk;
+            driveListButton.FlatAppearance.MouseOverBackColor = overview == null ? ExplorerColors.ToolbarHover : ExplorerColors.Badge;
             bool canExpand = dropPane == null && Model.Layout != 1;
             expandButton.Visible = canExpand;
             string caption = expanded == null ? "枠を広げる" : "分割に戻す";
@@ -1360,7 +1382,7 @@ namespace TabExplorer
             helpButton.Width = LogicalToDeviceUnits(32);
             helpButton.BackColor = ExplorerColors.Surface;
             helpButton.ForeColor = ExplorerColors.Accent;
-            int inset = dropPane != null ? 10 : detailsButton.Width + picturesButton.Width +
+            int inset = dropPane != null ? 10 : detailsButton.Width + picturesButton.Width + driveListButton.Width +
                         (canExpand ? expandButton.Width : 0) + (showHistory ? historyButton.Width : 0) +
                         (showHelp ? helpButton.Width : 0) + 8;
             if (notice.Padding.Right != inset)
@@ -2007,6 +2029,20 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
 {
     if (Active == null || Active.EditingName || Active.EditingFolder)
         return base.ProcessCmdKey(ref msg, key);
+    if (key == Keys.F8 || (key == Keys.Escape && overview != null && !address.Focused && !filter.Focused))
+    {
+        if ((msg.LParam.ToInt64() & 0x40000000L) == 0) ToggleDriveList();
+        return true;
+    }
+    if (overview != null && overview.ContainsFocus)
+    {
+        if (overview.HandleKey(key)) return true;
+        // List shortcuts such as Delete must not target files behind a focused drive.
+        if (key != Keys.F6 && key != (Keys.Shift | Keys.F6) && key != Keys.F11 && key != Keys.F4 &&
+            key != (Keys.Control | Keys.L) && key != (Keys.Control | Keys.F) && key != (Keys.Control | Keys.Tab) &&
+            key != (Keys.Control | Keys.Shift | Keys.Tab))
+            return base.ProcessCmdKey(ref msg, key);
+    }
     // Holding a shortcut must not close a whole group or start duplicate transfers.
     if ((msg.LParam.ToInt64() & 0x40000000L) != 0 &&
         (key == (Keys.Control | Keys.W) || key == (Keys.Control | Keys.T) ||

@@ -163,6 +163,23 @@ namespace TabExplorer
                 "zero and terabyte capacity formatting");
             Assert(footer.Width == w.ClientSize.Width && footer.Text.Contains(drive.Substring(0, 2) + " 空き "),
                 "active drive free space visible in the full width footer");
+            var meter = new MainWindow.Space();
+            meter.SetCapacity(1000, 250);
+            Assert(meter.Used == "750 B" && meter.Percent == 75 && !meter.Low, "used capacity and fraction");
+            meter.SetCapacity(1000, 100);
+            Assert(meter.Low && meter.Percent == 90, "low space starts at ninety percent used");
+            menu.HideDropDown();
+            var bounds = pane.Bounds;
+            var layout = w.Model.Layout;
+            Command(w, Keys.F8);
+            Assert(pane.Visible && w.Panes.Count(p => p.Visible) == 1 && w.Active == pane &&
+                   Math.Abs(pane.Width * 2 - pane.Parent.ClientSize.Width) <= 1,
+                   "F8 keeps the active pane on the left");
+            Assert(!w.ReadingSpace(drive), "overview reuses the drive menu capacity");
+            Command(w, Keys.Escape);
+            Assert(pane.Bounds == bounds && pane.Tab == pinned && w.Model.Layout == layout && pane.List.Focused,
+                   "closing the overview restores the original pane and focus");
+            Command(w, Keys.F4);
             await CheckDelayedCapacity(w, menu, drive);
             Assert(MainWindow.NetworkLoss(new IOException("share lost", unchecked((int)0x80070040))) &&
                    MainWindow.NetworkLoss(new IOException("network unreachable", unchecked((int)0x800704CF))) &&
@@ -178,6 +195,15 @@ namespace TabExplorer
             var disconnectedDrive = menu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Checked && i.Tag is string);
             Assert(disconnectedDrive.ShortcutKeyDisplayString == "未接続" && !w.ReadingSpace(drive),
                    "offline drive drops cached capacity");
+            menu.HideDropDown();
+            Command(w, Keys.F8);
+            var board = pane.Parent.Controls.OfType<Panel>().Single(x => x.AccessibleName == "ドライブの容量");
+            var row = board.Controls.OfType<Panel>().SelectMany(x => x.Controls.OfType<Button>())
+                .Single(x => x.AccessibleName == drive + " を新しいタブで開く");
+            Command(w, Keys.F5);
+            Assert(row.AccessibleDescription == "未接続" && !w.ReadingSpace(drive) && w.ShareOffline(activePath),
+                   "overview refresh does not probe an offline drive");
+            Command(w, Keys.Escape);
             pane.RefreshFolder();
             await Until(() => !w.ShareOffline(activePath) && disconnectedDrive.ShortcutKeyDisplayString.StartsWith("空き ") &&
                    w.Panes.Where(p => p.Live).All(p => !p.Status.Text.Contains("F5") && !p.Status.Text.Contains("読み込み中")),
