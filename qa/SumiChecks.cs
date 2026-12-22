@@ -10,6 +10,14 @@ namespace TabExplorer
     {
         static void CheckSumiSave()
         {
+            Assert(WebViewSetup.Official(new Uri("https://go.microsoft.com/fwlink/")) &&
+                !WebViewSetup.Official(new Uri("http://go.microsoft.com/fwlink/")) &&
+                !WebViewSetup.Official(new Uri("https://fake-microsoft.com/")) &&
+                !WebViewSetup.Official(new Uri("https://go.microsoft.com.example.org/")) &&
+                !WebViewSetup.Official(new Uri("https://go.microsoft.com:8888/")),
+                "SUMI accepts only Microsoft HTTPS distribution hosts and default ports");
+            Assert(!WebViewSetup.Trusted(typeof(Check).Assembly.Location),
+                "SUMI rejects the unsigned test application as an installer");
             var dir=Directory.CreateDirectory(Path.Combine(root,"sumi")).FullName;
             var input=Path.Combine(dir,"朝.png");
             var temp=Path.Combine(dir,"output.tmp");

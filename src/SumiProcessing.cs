@@ -6,6 +6,7 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 
 namespace TabExplorer
 {
@@ -53,6 +54,46 @@ namespace TabExplorer
             }
             catch(Exception ex){job.ReadError=ex;}
         }
+        Task<Exception> setupTask;
+        void SetupStatus(string text)
+        {
+            sumiMessage=text;
+            enhance.Preparing=true;
+            SumiProgress(0);
+        }
+        async Task<bool> PrepareSumi(CancellationToken token)
+        {
+            SetupStatus("WebView2 を確認中…");
+            if(await Task.Run(()=>WebViewSetup.Available(),token))return true;
+            token.ThrowIfCancellationRequested();
+            if(setupTask==null || setupTask.IsCompleted)
+            {
+                if(MessageBox.Show(this,
+                    "高画質化には Microsoft Edge WebView2 Runtime が必要です。\n"+
+                    "Microsoft からダウンロードしてインストールしますか？\n\n"+
+                    "完了後に高画質化を開始します。画像は送信しません。",
+                    "高画質化の準備",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
+                token.ThrowIfCancellationRequested();
+                SetupStatus("WebView2 をダウンロード中…");
+                var progress=new Progress<string>(s=>{
+                    if(!token.IsCancellationRequested && enhance.Preparing && !IsDisposed && sumiStop!=null && token==sumiStop.Token)SetupStatus(s);
+                });
+                setupTask=Task.Run<Exception>(()=>{
+                    try {WebViewSetup.Install(token,progress);return null;}
+                    catch(Exception ex){return ex;}
+                });
+            }
+            else SetupStatus("WebView2 のインストール完了を待機中…");
+            // Cancelling the images does not interrupt a running system installer.
+            var cancelled=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using(token.Register(()=>cancelled.TrySetResult(true)))
+                await Task.WhenAny(setupTask,cancelled.Task);
+            token.ThrowIfCancellationRequested();
+            var error=await setupTask;
+            if(error!=null)throw error;
+            return true;
+        }
         void SumiProgress(int percent)
         {
             int done=sumiDone+sumiFailed;
@@ -61,7 +102,7 @@ namespace TabExplorer
             enhance.Total=done+queue.Count;
             enhance.Invalidate();
             if(refreshSumiPopup!=null)refreshSumiPopup();
-            sumiMessage=String.Format("高画質化　{0}/{1} 枚　{2}%　{3}",done+1,done+queue.Count,percent,Path.GetFileName(queue[0].Path));
+            if(!enhance.Preparing)sumiMessage=String.Format("高画質化　{0}/{1} 枚　{2}%　{3}",done+1,done+queue.Count,percent,Path.GetFileName(queue[0].Path));
             RefreshSummary();
         }
         void RecordCancelled(SumiJob job,bool started)
@@ -79,8 +120,26 @@ namespace TabExplorer
             sumiResults.Clear();
             lastOutput=null;
             string error=null;
+            bool setupFailed=false;
             try
             {
+                try
+                {
+                    if(!await PrepareSumi(token))sumiStop.Cancel();
+                }
+                catch(Exception ex)
+                {
+                    if(!token.IsCancellationRequested)
+                    {
+                        setupFailed=true;
+                        error=ex is IOException ? ex.Message :
+                            "WebView2 を準備できませんでした。インターネット接続と Sumi フォルダーを確認してください。";
+                        sumiStop.Cancel();
+                        MessageBox.Show(this,error+"\n\n高画質化メニューから再試行できます。",
+                            "高画質化の準備",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                    }
+                }
+                finally {enhance.Preparing=false;}
                 while(queue.Count!=0 && !token.IsCancellationRequested)
                 {
                     var job=queue[0];
@@ -120,7 +179,15 @@ namespace TabExplorer
             finally
             {
                 if(token.IsCancellationRequested)
-                    foreach(var waiting in queue)RecordCancelled(waiting,false);
+                    foreach(var waiting in queue)
+                    {
+                        if(!setupFailed)RecordCancelled(waiting,false);
+                        else
+                        {
+                            sumiFailed++;
+                            sumiResults.Add(new SumiResult{Input=waiting.Path,Detail=error});
+                        }
+                    }
                 if(sumiResults.Count>10)sumiResults.RemoveRange(0,sumiResults.Count-10);
                 queue.Clear();
                 bool stopped=sumiCancelled>0;

@@ -93,8 +93,8 @@ namespace TabExplorer
             menu.Items.Add(retry);
             Action update=()=>{
                 bool busy=sumiStop!=null && queue.Count>0;
-                head.Meter=busy ? (int)(((enhance.Number-1)+enhance.Progress/100.0)*100/enhance.Total) : -1;
-                string title=busy ? "高画質化　"+enhance.Number+" / "+enhance.Total+" 枚目　　待機 "+(queue.Count-1)+" 枚"
+                head.Meter=busy && !enhance.Preparing ? (int)(((enhance.Number-1)+enhance.Progress/100.0)*100/enhance.Total) : -1;
+                string title=busy && enhance.Preparing ? sumiMessage : busy ? "高画質化　"+enhance.Number+" / "+enhance.Total+" 枚目　　待機 "+(queue.Count-1)+" 枚"
                     : sumiMessage??"画像をここにドロップ";
                 bool recent=sumiDone+sumiFailed+sumiCancelled+queue.Count>count;
                 head.ShowLine("",title,count==0 ? "元画像と同じ場所に別名で保存　｜　"+SumiSettings :
@@ -126,7 +126,7 @@ namespace TabExplorer
                     {
                         var job=queue[j];
                         string mode=methodNames[Array.IndexOf(modes,job.Mode)]+"　"+job.Scale+"倍　"+job.Type.ToUpperInvariant();
-                        line.ShowLine(j==0?enhance.Progress+"%":"待機",Path.GetFileName(job.Path),mode,
+                        line.ShowLine(j==0 && !enhance.Preparing?enhance.Progress+"%":"待機",Path.GetFileName(job.Path),mode,
                             j==0?ExplorerColors.Accent:ExplorerColors.SecondaryInk,job.Path,job.Path);
                     }
                     else line.Available=false;

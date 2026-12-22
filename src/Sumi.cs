@@ -13,7 +13,7 @@ namespace TabExplorer
 {
     sealed class SumiButton : Button
     {
-        internal bool Hot, Busy;
+        internal bool Hot, Busy, Preparing;
         internal int Progress, Number, Total;
         public SumiButton()
         {
@@ -45,8 +45,8 @@ namespace TabExplorer
                 g.FillPolygon(b,new[]{new Point(14,0),new Point(16,4),new Point(20,6),new Point(16,7),new Point(14,11),new Point(13,7),new Point(9,6),new Point(13,4)});
             }
             g.Restore(saved);
-            string caption=Busy ? Progress+"%" : Text;
-            if(Busy && Total>1)
+            string caption=Preparing ? "準備中" : Busy ? Progress+"%" : Text;
+            if(Busy && !Preparing && Total>1)
             {
                 string count=Number+"/"+Total;
                 string both=count+" "+caption;
