@@ -5,6 +5,30 @@ using System.Windows.Forms;
 
 namespace TabExplorer
 {
+    // During IME composition Text can be just the unselected suffix (or empty).
+    // Recheck after the native edit has processed the result or cancellation.
+    sealed class NameInputBox : TextBox
+    {
+        internal bool Composing { get; private set; }
+        internal event Action CompositionChanged;
+
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_IME_STARTCOMPOSITION = 0x010D, WM_IME_ENDCOMPOSITION = 0x010E;
+            if (m.Msg == WM_IME_STARTCOMPOSITION)
+            {
+                Composing = true;
+                if (CompositionChanged != null) CompositionChanged();
+            }
+            base.WndProc(ref m);
+            if (m.Msg == WM_IME_ENDCOMPOSITION && !IsDisposed && !Disposing)
+            {
+                Composing = false;
+                if (CompositionChanged != null) CompositionChanged();
+            }
+        }
+    }
+
     sealed partial class FileList
     {
         // Native selection has already changed by the time MouseDown runs.
@@ -25,7 +49,7 @@ namespace TabExplorer
         readonly Timer renameDelay = new Timer();
         string pressedName;
         Point pressPoint;
-        TextBox nameBox;
+        NameInputBox nameBox;
         Label nameHint;
         Entry editing;
         int editingIndex;
@@ -97,7 +121,7 @@ namespace TabExplorer
             editingIndex = index;
             editing = rows[index];
             editingTab = Tab;
-            var box = nameBox = new TextBox {
+            var box = nameBox = new NameInputBox {
                 Name = "inlineRename", AccessibleName = "新しい名前", Text = editing.Name,
                 Font = List.Font, BorderStyle = BorderStyle.FixedSingle, HideSelection = false
             };
@@ -109,11 +133,13 @@ namespace TabExplorer
             nameHint.BringToFront();
             box.BringToFront();
             box.TextChanged += (s,e) => ShowNameHint();
+            box.CompositionChanged += () => { if (nameBox == box) ShowNameHint(); };
             box.PreviewKeyDown += (s,e) => {
                 if (e.KeyData == Keys.Enter || e.KeyData == Keys.Escape || e.KeyData == Keys.F2)
                     e.IsInputKey = true;
             };
             box.KeyDown += (s,e) => {
+                if (box.Composing) return;
                 if (e.KeyData != Keys.Enter && e.KeyData != Keys.Escape && e.KeyData != Keys.F2) return;
                 e.SuppressKeyPress = true;
                 if (box.ReadOnly) return;
@@ -161,6 +187,7 @@ namespace TabExplorer
 
         void ShowNameHint(string error = null)
         {
+            if (nameBox.Composing) { nameHint.Visible = false; return; }
             string name = nameBox.Text;
             string hint = error ?? Actions.NameError(name);
             nameHint.ForeColor = ExplorerColors.ErrorInk;
@@ -199,6 +226,11 @@ namespace TabExplorer
         {
             var box = nameBox;
             if (box == null || box.ReadOnly || Disposing || host.IsDisposed || host.Disposing) return;
+            if (box.Composing)
+            {
+                if (!enter) CloseNameBox(false);
+                return;
+            }
             string value = box.Text;
             if (editingTab != Tab || value == editing.Name) { CloseNameBox(enter); return; }
             string error = Actions.NameError(value);

@@ -69,7 +69,7 @@ namespace TabExplorer
 
     sealed class FolderEntryBar : Panel
     {
-        internal readonly TextBox Input = new TextBox { AccessibleName = "新しいフォルダーの名前", TabIndex = 0 };
+        internal readonly NameInputBox Input = new NameInputBox { AccessibleName = "新しいフォルダーの名前", TabIndex = 0 };
         internal readonly CheckBox KeepSelection = new CheckBox { AutoSize = true, TabIndex = 1 };
         internal readonly Button CreateButton = Command("作成", 2);
         internal readonly Button OpenButton = Command("別タブで開く", 3);
@@ -109,6 +109,7 @@ namespace TabExplorer
             Controls.AddRange(new Control[] { Input, CreateButton, OpenButton, CancelButton, KeepSelection, hint });
             Input.Text = suggestion;
             Input.TextChanged += (s, e) => ValidateName();
+            Input.CompositionChanged += ValidateName;
             Resize += (s, e) => Arrange();
             FontChanged += (s, e) => Arrange();
             ValidateName();
@@ -116,6 +117,7 @@ namespace TabExplorer
 
         protected override bool ProcessCmdKey(ref Message msg, Keys key)
         {
+            if (Input.Composing) return base.ProcessCmdKey(ref msg, key);
             if (key == Keys.Escape) CancelButton.PerformClick();
             else if (key == (Keys.Control | Keys.Enter)) OpenButton.PerformClick();
             else if (key == Keys.Enter && (Input.Focused || KeepSelection.Focused)) CreateButton.PerformClick();
@@ -141,8 +143,8 @@ namespace TabExplorer
 
         void ValidateName()
         {
-            string error = Actions.NameError(Input.Text);
-            bool valid = error.Length == 0;
+            string error = Input.Composing ? "" : Actions.NameError(Input.Text);
+            bool valid = !Input.Composing && error.Length == 0;
             CreateButton.Enabled = OpenButton.Enabled = valid;
             CreateButton.BackColor = valid ? ExplorerColors.Accent : ExplorerColors.Rail;
             Message(!valid ? error : matches != null && !matches(Input.Text)

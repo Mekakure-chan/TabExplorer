@@ -146,6 +146,13 @@ namespace TabExplorer
                     if(sample[0]=="写真.原本.JPG")
                     {
                         var warning=form.Controls.OfType<Label>().Single(l=>l.Name=="nameHint");
+                        // Simulate a native edit exposing only the suffix until conversion ends.
+                        SendMessage(box.Handle, 0x010D, IntPtr.Zero, IntPtr.Zero);
+                        box.Text=".JPG";
+                        Assert(!warning.Visible, "no missing extension warning during IME composition");
+                        box.Text=sample[0];
+                        SendMessage(box.Handle, 0x010E, IntPtr.Zero, IntPtr.Zero);
+                        Assert(!warning.Visible, "unchanged extension after IME commit");
                         box.Text="写真.png";
                         Assert(warning.Text.Contains("形式は変わりません"),"extension change warning");
                         box.Text="写真";
@@ -162,6 +169,12 @@ namespace TabExplorer
             await CreateInline(pane, "仕分け先", (form, box) => {
                 var ok = form.CreateButton;
                 var message = form.Controls.OfType<Label>().Single(label => label.Name == "nameHint");
+                SendMessage(box.Handle, 0x010D, IntPtr.Zero, IntPtr.Zero);
+                box.Text="";
+                Assert(!ok.Enabled && !form.OpenButton.Enabled && !message.Visible,
+                    "incomplete IME name is neither submitted nor marked invalid");
+                SendMessage(box.Handle, 0x010E, IntPtr.Zero, IntPtr.Zero);
+                Assert(!ok.Enabled && message.Visible, "blank folder name checked again after IME cancellation");
                 foreach (var invalid in new[] { "", "仕分け?", "末尾 ", "末尾.", "NUL.txt", new string('a', 256) })
                 {
                     box.Text = invalid;
