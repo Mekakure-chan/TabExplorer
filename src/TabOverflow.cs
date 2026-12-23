@@ -160,6 +160,8 @@ namespace TabExplorer
                 strip.RowHeight = row;
                 int space = ClientSize.Height - Padding.Vertical - (Status.Visible ? Status.Height : 0);
                 int maxRows = Math.Max(1, Math.Min(4, (space * 2 / 5 - strip.Padding.Vertical) / row));
+                // Reserve usable file rows in short split panes, including at high DPI.
+                if (space < LogicalToDeviceUnits(270)) maxRows = Math.Min(maxRows, 2);
                 int gap = LogicalToDeviceUnits(3), side = LogicalToDeviceUnits(38);
                 int width = strip.Width - 2 * gap;
                 var buttons = strip.Controls.OfType<FolderButton>().ToArray();
@@ -180,7 +182,7 @@ namespace TabExplorer
                     {
                         var b = buttons[i];
                         int body = b.PreferredTabWidth - b.PreferredFilterWidth;
-                        if (compact)
+                        if (compact && !b.HasContextTitle)
                         {
                             int cap = Math.Min(LogicalToDeviceUnits(91) + b.Padding.Left, fitWidth);
                             body = Math.Min(body, Math.Max(LogicalToDeviceUnits(76) + b.Padding.Left, cap));

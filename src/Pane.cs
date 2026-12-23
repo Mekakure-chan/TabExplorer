@@ -422,6 +422,7 @@ namespace TabExplorer
                 if (e.IsTextSearch && loaded && !applyingRows && rows.Length == List.VirtualListSize)
                     e.Index = PrefixIndex(rows, e.Text, e.StartIndex);
             };
+            List.IsCutRow = i => i >= 0 && i < rows.Length && host.IsCut(rows[i].Path);
             List.RetrieveVirtualItem += (s, e) =>
             {
                 if (e.ItemIndex >= rows.Length)
@@ -818,6 +819,22 @@ namespace TabExplorer
             if (previous == null) host.TabHint("この枠でほかのタブを開くと、Alt+Q で交互に切り替えられます");
             else SelectTab(previous);
         }
+        internal void UpdateContextTitle(string title)
+        {
+            bool changed = false;
+            foreach (var button in strip.Controls.OfType<FolderButton>())
+            {
+                var t = (FolderTab)button.Tag;
+                bool context = t == Tab && title != t.Title;
+                string caption = context ? title : button.LocalTitle;
+                if (caption == null || (button.Text == caption && button.HasContextTitle == context)) continue;
+                button.HasContextTitle = context;
+                SetTabCaption(button, t, caption);
+                changed = true;
+            }
+            if (changed) { FitStrip(); RevealTab(); }
+        }
+
         public void RenderTabs()
         {
             strip.SuspendLayout();
@@ -846,6 +863,9 @@ namespace TabExplorer
                     }
                     string place;
                     string caption = places.TryGetValue(tab, out place) ? tab.Title + " · " + place : tab.Title;
+                    var folderButton = (FolderButton)button;
+                    folderButton.LocalTitle = caption;
+                    folderButton.HasContextTitle = false;
                     if (button.AccessibleName != tab.Path || button.Text != caption ||
                         button.AccessibleDescription != TabDescription(tab))
                         SetTabCaption(button, tab, caption);
@@ -854,6 +874,7 @@ namespace TabExplorer
                 }
             }
             finally { strip.ResumeLayout(true); }
+            host.UpdatePaneTitles();
             FitStrip();
             RevealTab();
         }
@@ -1072,6 +1093,7 @@ namespace TabExplorer
         void Switched(bool rebuild = true)
         {
             if (rebuild) RenderTabs();
+            else host.UpdatePaneTitles();
             Reload(false);
             FocusFiles();
             host.Dirty();

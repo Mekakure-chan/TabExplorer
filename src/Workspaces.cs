@@ -447,9 +447,11 @@ namespace TabExplorer
             var targets = Panes.Where(p => p.Live && SamePlace(p.Tab.Path, path)).ToArray();
             var listings = targets.Select(p => p.TransferListing).ToArray();
             var entries = new TransferItems(snapshot, listings);
-            string from = PanePosition(Array.IndexOf(Panes, source)) + "　" + tab.Title;
-            string to = copyTarget == null ? "お気に入り" :
-                PanePosition(Array.IndexOf(Panes, copyTarget)) + "　" + copyTarget.Tab.Title;
+            var targetTab = copyTarget == null ? new FolderTab(path) : copyTarget.Tab;
+            var visible = Panes.Where(p => p.Live).Select(p => p.Tab).Concat(new[] {targetTab}).Distinct().ToArray();
+            string from = PanePosition(Array.IndexOf(Panes, source)) + "　" + ContextTitle(tab, visible);
+            string to = (copyTarget == null ? "お気に入り" : PanePosition(Array.IndexOf(Panes, copyTarget))) +
+                "　" + ContextTitle(targetTab, visible);
             using (var dialog = new TransferReview(Font, Emphasis, entries, copy, from, tab.Path, to, path))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || closing || IsDisposed) return;

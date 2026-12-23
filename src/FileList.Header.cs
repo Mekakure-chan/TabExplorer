@@ -33,6 +33,18 @@ namespace TabExplorer
             new System.Collections.Generic.Dictionary<int, Size>();
 
         // Reuse the bounded ImageList. Never decode an image or allocate a copy on the UI thread.
+        internal Func<int,bool> IsCutRow;
+        void PaintCut(Graphics g, Rectangle icon)
+        {
+            if (icon.Width <= 0 || icon.Height <= 0) return;
+            using (var shade = new SolidBrush(Color.FromArgb(158, BackColor)))
+                g.FillRectangle(shade, icon);
+            int side = Math.Min(LogicalToDeviceUnits(22), Math.Min(icon.Width, icon.Height));
+            var mark = new Rectangle(icon.Right - side, icon.Bottom - side, side, side);
+            TextRenderer.DrawText(g, "✂", Font, mark, ExplorerColors.Accent,
+                TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+
         void PaintFileItem(ref Message message)
         {
             var header = (NoticeHeader)Marshal.PtrToStructure(message.LParam, typeof(NoticeHeader));
@@ -55,6 +67,8 @@ namespace TabExplorer
                     using (var edge = new Pen(ExplorerColors.Rail))
                     {
                         g.DrawLine(edge, draw.Left, draw.Bottom - 1, draw.Right, draw.Bottom - 1);
+                        if (IsCutRow != null && IsCutRow(index))
+                            PaintCut(g, GetItemRect(index, ItemBoundsPortion.Icon));
                         if (!SystemInformation.HighContrast && SelectedIndices.Contains(index))
                         {
                             bool current = Focused && FocusIndex == index;
@@ -110,6 +124,7 @@ namespace TabExplorer
             {
                 using (var bg = new SolidBrush(BackColor)) g.FillRectangle(bg, tile);
                 LargeImageList.Draw(g, x, y, slot);
+                if (IsCutRow != null && IsCutRow(index)) PaintCut(g, frame);
                 if (selected)
                 {
                     int border = outline;

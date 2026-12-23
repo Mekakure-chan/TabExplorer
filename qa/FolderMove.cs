@@ -56,6 +56,11 @@ namespace TabExplorer
                 var pane = w.Panes[2];
                 await Until(() => RowNamed(pane,"記録.txt") >= 0 && RowNamed(w.Panes[0],"写真") >= 0, 7000,"folder move fixture");
                 w.Size = new System.Drawing.Size(880,570);
+                var shortStrip = w.Panes[0].Controls.OfType<TabStrip>().Single();
+                Assert(shortStrip.Height <= shortStrip.RowHeight * 2 + shortStrip.Padding.Vertical &&
+                    shortStrip.ClientRectangle.Contains(shortStrip.Controls.OfType<FolderButton>().Single(b => b.Current).Bounds) &&
+                    w.Panes[0].Controls.OfType<Button>().Any(b => b.Visible && b.AccessibleName == "この枠のタブ一覧"),
+                    "short split limits the tab rows and keeps the current tab and tab list visible");
                 w.Size = new System.Drawing.Size(1220,688);
                 // Some desktops cap the window at the screen width. Reproduce the same
                 // 600 px pane by widening the left column, keeping all four panes live.

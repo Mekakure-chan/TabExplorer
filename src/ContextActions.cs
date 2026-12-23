@@ -115,7 +115,7 @@ namespace TabExplorer
             PopupAction(menu, "コピー", guarded(() => Copy(false)), "Ctrl+C");
             PopupAction(menu, "切り取り", guarded(() => Copy(true)), "Ctrl+X");
             if (folders && single && CanPasteFiles())
-                PopupAction(menu, "この中に貼り付け", guarded(MenuPaste(pane, tab, paths[0])));
+                PopupAction(menu, PasteLabel("この中に貼り付け"), guarded(MenuPaste(pane, tab, paths[0])));
             if (single) PopupAction(menu, "名前の変更", guarded(RenameSelection), "F2");
             PopupAction(menu, RecycleReview.Required(items) ? "ごみ箱へ…" : "ごみ箱へ", guarded(Delete), "Delete");
             menu.Items.Add(new ToolStripSeparator());
@@ -161,7 +161,7 @@ namespace TabExplorer
         {
             if (!CanPasteFiles()) return;
             menu.Items.Add(new ToolStripSeparator());
-            var paste = PopupAction(menu, "このタブに貼り付け", MenuPaste(pane, tab, tab.Path, true));
+            var paste = PopupAction(menu, PasteLabel("このタブに貼り付け"), MenuPaste(pane, tab, tab.Path, true));
             paste.Enabled = !IsTransferring;
             paste.ToolTipText = tab.Path;
         }
@@ -171,7 +171,7 @@ namespace TabExplorer
             var menu = CreatePopupMenu(true);
             var folder = pane.Tab.Path;
             PopupAction(menu, "新しいフォルダー", NewFolder, "Ctrl+Shift+N");
-            if (CanPasteFiles()) PopupAction(menu, "貼り付け", MenuPaste(pane, pane.Tab, folder), "Ctrl+V");
+            if (CanPasteFiles()) PopupAction(menu, PasteLabel("貼り付け"), MenuPaste(pane, pane.Tab, folder), "Ctrl+V");
             menu.Items.Add(new ToolStripSeparator());
             PopupAction(menu, pane.Tab.Pictures ? "詳細一覧" : "画像サムネイル",
                 () => pane.SetView(!pane.Tab.Pictures), pane.Tab.Pictures ? "Ctrl+Shift+4" : null);

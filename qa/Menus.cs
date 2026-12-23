@@ -187,6 +187,27 @@ namespace TabExplorer
 
         static void CheckTransferPreview(MainWindow owner)
         {
+            var inbox = new FolderTab(Path.Combine(root, "受信", "作業中"));
+            var outbox = new FolderTab(Path.Combine(root, "納品先", "作業中"));
+            var peer = new FolderTab(Path.Combine(root, "受信", "作業中"));
+            Assert(MainWindow.ContextTitle(inbox, new[] { peer, inbox }) == "作業中" &&
+                MainWindow.ContextTitle(outbox, new[] { inbox, outbox, peer }) == "納品先 › 作業中",
+                "context appears only for distinct paths with the same visible title");
+            var deep = new FolderTab(Path.Combine(root, "冬", "受信", "作業中"));
+            var other = new FolderTab(Path.Combine(root, "春", "受信", "作業中"));
+            Assert(MainWindow.ContextTitle(deep, new[] { deep, other }) == @"冬\受信 › 作業中",
+                "matching immediate parents use enough path segments to distinguish them");
+            var receipt = new MoveReceipt(4);
+            receipt.Record(0, Path.Combine(outbox.Path, "renamed.txt"));
+            receipt.BeginMerge(1);
+            receipt.Record(1, Path.Combine(outbox.Path, "combined", "child.txt"));
+            receipt.Record(3, Path.Combine(outbox.Path, "next.txt"));
+            var visit = MainWindow.MovedVisit(receipt, 4, outbox.Path);
+            Assert(visit.Selected.SequenceEqual(new[] { receipt.DestinationAt(0), receipt.DestinationAt(3) }) &&
+                visit.Anchor == visit.Selected[0] && visit.FocusedPath == visit.Anchor,
+                "move reveal uses actual destinations and excludes skipped and merged items");
+            Assert(MainWindow.MovedVisit(receipt, 4, inbox.Path) == null, "no reveal in a different folder");
+
             var plain = new Entry { Name = "new", Folder = true };
             var merge = new Entry { Name = "Travel", Folder = true };
             var file = new Entry { Name = "notes.txt" };
@@ -735,11 +756,18 @@ namespace TabExplorer
                         var target = w.Panes[2];
                         target.FocusFiles();
                         target.ContextAt(target.List.PointToScreen(new Point(20, 30)));
-                        await ClickPopupCommand(w, "貼り付け");
+                        Assert(w.IsCut(copy) && !w.IsCut(path), "cut mark follows the exact path across panes");
+                        await ClickPopupCommand(w, "1件をここに移動");
                         var moved = Path.Combine(target.Tab.Path, Path.GetFileName(path));
                         await Until(() => !w.IsTransferring && File.Exists(moved) && !File.Exists(copy), 8000, "background paste move");
+                        await Until(() => !w.IsCut(copy), 2000, "cut mark cleared after move");
                         Assert(!enabled("貼り付け") && File.ReadAllBytes(moved).SequenceEqual(File.ReadAllBytes(path)),
                             "cut and background paste move file and retire clipboard command");
+                        var showMoved = SettingControls(w).OfType<Button>().Single(b => b.Visible && b.Text == "移動した1件を表示");
+                        Assert(target.Selection().Length == 0, "move never selects the transferred item automatically");
+                        showMoved.PerformClick();
+                        await Until(() => target.Selection().SequenceEqual(new[] { moved }), 4000, "explicit move reveal");
+                        Assert(w.Active == target && showMoved.Text == "移動履歴", "reveal reuses destination pane and restores history");
                         op("移動を元に戻す");
                         await Until(() => !w.IsTransferring && File.Exists(copy), 8000, "undo background paste");
                         Assert(!File.Exists(moved) && File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(path)),

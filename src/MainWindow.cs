@@ -246,12 +246,7 @@ namespace TabExplorer
             }
             if (message.Msg == 0x0219) DeviceChanged(message.WParam, message.LParam);
             base.WndProc(ref message);
-            if (message.Msg == ClipboardUpdated && retrySequence.HasValue &&
-                retrySequence.Value != Actions.GetClipboardSequenceNumber())
-            {
-                retrySequence = null;
-                RefreshSummary();
-            }
+            if (message.Msg == ClipboardUpdated) ClipboardChanged();
         }
 
         readonly Timer resultTimeout = new Timer { Interval = 10000 };
@@ -274,6 +269,7 @@ namespace TabExplorer
         void SetResult(string message, string compact)
         {
             resultTimeout.Stop();
+            recentMove = null;
             tabHintVisible = false;
             renameHintVisible = false;
             resultTimeout.Interval = 10000;
@@ -430,7 +426,7 @@ namespace TabExplorer
             viewTips.SetToolTip(driveListButton, "ドライブの使用量と空き容量を一覧表示  F8");
             notice.Controls.Add(driveListButton);
             historyButton.FlatAppearance.BorderSize = 0;
-            historyButton.Click += (s, e) => ShowMoveHistory(this);
+            historyButton.Click += (s, e) => RevealRecentMove();
             viewTips.SetToolTip(historyButton, "移動した項目を探す  Ctrl+Shift+H");
             notice.Controls.Add(historyButton);
             expandButton.FlatAppearance.BorderSize = 0;
@@ -744,6 +740,7 @@ namespace TabExplorer
                 selection.Available = selection.Enabled = Active.List.VirtualListSize > 0;
                 nextSelection.Enabled = prevSelection.Enabled = selected > 0;
                 invertCommand.Enabled=Active.List.VirtualListSize>0;
+                pasteCommand.Text = PasteLabel("貼り付け");
                 pasteCommand.Enabled = CanPasteFiles();
                 pasteFromMenu = pasteCommand.Enabled ? MenuPaste(Active, Active.Tab, Active.Tab.Path) : null;
                 renameCommand.Available = renameCommand.Enabled = selected == 1;
@@ -1274,6 +1271,7 @@ namespace TabExplorer
                 area.ResumeLayout();
                 placing = false;
             }
+            UpdatePaneTitles();
         }
         public void ActivatePane(Pane p)
         {
@@ -1374,7 +1372,16 @@ namespace TabExplorer
             if (expandButton.Width != buttonWidth) expandButton.Width = buttonWidth;
             bool showHistory = dropPane == null && HasMoveHistory;
             historyButton.Visible = showHistory;
-            historyButton.Width = LogicalToDeviceUnits(80);
+            string historyLabel = recentMove == null ? "移動履歴" :
+                "移動した" + recentMove.Selected.Length.ToString("N0") + "件を表示";
+            if (historyButton.Text != historyLabel)
+            {
+                historyButton.Text = historyButton.AccessibleName = historyLabel;
+                viewTips.SetToolTip(historyButton, recentMove == null ? "移動した項目を探す  Ctrl+Shift+H" :
+                    "移動先で選択します。移動履歴は Ctrl+Shift+H");
+            }
+            historyButton.Width = recentMove == null ? LogicalToDeviceUnits(80) :
+                TextRenderer.MeasureText(historyLabel, Font).Width + LogicalToDeviceUnits(18);
             historyButton.BackColor = ExplorerColors.Surface;
             historyButton.ForeColor = ExplorerColors.Accent;
             bool showHelp = !Model.HideHelp && dropPane == null;
@@ -1435,18 +1442,20 @@ namespace TabExplorer
                 }
                 summary = line;
             }
+            string pending = cutPaths == null || IsTransferring ? "" : cutPaths.Count.ToString("N0") + "件を移動待ち　｜　";
             if (retrySequence.HasValue)
-                notice.Text = operationMessage + "　｜　残りは移動先で Ctrl+V　｜　" + summary;
+                notice.Text = pending + operationMessage + "　｜　残りは移動先で Ctrl+V　｜　" + summary;
             else if (compactResult != null)
             {
-                string line = ResultLine(operationMessage, compactResult, summary, Font,
+                string line = ResultLine(pending + operationMessage, pending + compactResult, summary, Font,
                     notice.ClientSize.Width - inset - notice.Padding.Left, Active == null ? 0 : Active.List.SelectedIndices.Count);
                 notice.Text = WithCapacity(line, inset);
                 notice.ForeColor = ExplorerColors.Accent;
             }
             else
             {
-                string line = WithCapacity(String.IsNullOrEmpty(operationMessage) ? summary : operationMessage + "　｜　" + summary, inset);
+                if (pending.Length > 0) notice.ForeColor = ExplorerColors.Accent;
+                string line = WithCapacity(pending + (String.IsNullOrEmpty(operationMessage) ? summary : operationMessage + "　｜　" + summary), inset);
                 // Show whole names only. The selection count, total and cached free space take priority.
                 if (!String.IsNullOrEmpty(names))
                 {
@@ -1674,10 +1683,10 @@ namespace TabExplorer
                 if (paths.Length == 1 && pane == Active && pane.Tab == tab && tab.Path == origin && !restoring) pane.StartRename(paths[0]);
                 break;
             case 3:
-                Actions.ToClipboard(paths, false);
+                PublishFiles(paths, false);
                 break;
             case 4:
-                Actions.ToClipboard(paths, true);
+                PublishFiles(paths, true);
                 break;
             case 5:
                 if (pane.Tab == tab && tab.Path == origin)
@@ -1753,10 +1762,11 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         else
         {
             string action = move ? String.Format("{0:N0} 件移動", files.Length) : "コピー処理終了";
-            string leaf = FolderAddress.Suffixes(FolderAddress.TrimEndSeparators(dest)).First();
+            string leaf = ResultDestination(dest, files);
             string hint = completedMove != null ?
                 (completedMove.Unavailable > 0 ? "　結合など一部は取り消し対象外" : "　Ctrl+Z で戻す") : "";
             SetResult(action + " → " + dest + hint, action + " → " + leaf + hint);
+            if (move) recentMove = MovedVisit(receipt, files.Length, dest);
         }
         return ok;
     }
@@ -1813,7 +1823,7 @@ void Copy(bool cut)
 {
     try
     {
-        Actions.ToClipboard(Active.Selection(), cut);
+        PublishFiles(Active.Selection(), cut);
     }
     catch (Exception e)
     {
@@ -1873,7 +1883,7 @@ async void PasteInto(string destination, uint? expectedSequence = null)
             else
             {
                 if (receipt.Completed > 0)
-                    Actions.ToClipboard(receipt.Remaining(paths), true);
+                    PublishFiles(receipt.Remaining(paths), true);
                 if (finished || receipt.Completed > 0 || receipt.WasInterrupted)
                 {
                     retrySequence = Actions.GetClipboardSequenceNumber();

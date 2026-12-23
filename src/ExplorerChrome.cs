@@ -237,6 +237,8 @@ namespace TabExplorer
     sealed partial class FolderButton : Button
     {
         public bool Current, Operating;
+        internal bool HasContextTitle;
+        internal string LocalTitle;
         internal int PreferredTabWidth;
         internal int InsertEdge;
         internal Action CloseTab;

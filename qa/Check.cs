@@ -101,6 +101,8 @@ namespace TabExplorer
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
                 string profile = Path.Combine(root, "profile", "session.xml");
                 SetUp(profile);
+                bool feedbackOnly = offscreen && !Environment.UserInteractive &&
+                    Environment.GetEnvironmentVariable("TABEXPLORER_QA_FEEDBACK_ONLY") == "1";
                 bool moveOnly = !offscreen && Environment.GetEnvironmentVariable("TABEXPLORER_QA_MOVE_ONLY") == "1";
                 bool tabsOnly = !offscreen && Environment.GetEnvironmentVariable("TABEXPLORER_QA_MANY_TABS_ONLY") == "1";
                 if (!tabsOnly && !moveOnly) { CheckWebP(); CheckSumiSave(); }
@@ -120,6 +122,12 @@ namespace TabExplorer
                             if (tabsOnly || moveOnly)
                             {
                                 if (moveOnly) await CheckFolderMove(); else await CheckManyTabs();
+                                window.Close();
+                                return;
+                            }
+                            if (feedbackOnly)
+                            {
+                                await CheckMoveFeedback();
                                 window.Close();
                                 return;
                             }
@@ -154,6 +162,7 @@ namespace TabExplorer
                 }
                 if (failure != null)
                     throw failure;
+                if (feedbackOnly) { Console.WriteLine("COMPLETE feedback only"); return 0; }
                 if (moveOnly) { Console.WriteLine("COMPLETE move only"); return 0; }
                 if (tabsOnly) { Console.WriteLine("COMPLETE many tabs only"); return 0; }
                 if (!offscreen)
