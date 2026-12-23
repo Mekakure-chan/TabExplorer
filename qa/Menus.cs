@@ -93,10 +93,23 @@ namespace TabExplorer
                 drop(same,0,both)==DragDropEffects.Move,"legacy default copy across drives and move within drive");
             Assert(drop(other,4,both)==DragDropEffects.Move && drop(other,4,DragDropEffects.Copy)==DragDropEffects.None,
                 "explicit Shift cannot bypass source restrictions");
+            Assert(w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>().Any(i => i.Text == "場所") &&
+                Setting<Button>(w, "ドライブ容量").Visible, "location and capacity use different labels");
+            var prompt = w.Controls.OfType<Button>().Single(b => b.Text == "ここで高画質化");
+            w.BeginImageDrag(new[] { "notes.txt" });
+            Assert(!prompt.Visible, "no enhancement on unrelated file drag");
+            w.BeginImageDrag(new[] { "example.WEBP" });
+            Assert(prompt.Visible && w.ClientRectangle.Contains(prompt.Bounds), "image drag reveals the enhancement target");
+            w.EndImageDrag();
+            Assert(!prompt.Visible, "image hint disappears on drag end");
+            Assert(ThumbnailCache.UsageSize(512) == "512 B" &&
+                   ThumbnailCache.UsageSize(4096).EndsWith(" KB") &&
+                   ThumbnailCache.UsageSize(1048576).EndsWith(" MB"), "small cache usage stays visible");
             var oldCache = w.Model.Cache;
             SettingsEdit(w,dialog => {
                 Assert(Setting<RadioButton>(dialog,"コピーする（元を残す）").Checked &&
                     !((Button)dialog.AcceptButton).Enabled,"copy is default and unchanged save is disabled");
+                Assert(Setting<Button>(dialog, "基本の使い方").Visible, "guide remains reachable from settings");
                 var badge = SettingControls(dialog).OfType<PictureBox>().Single(c => c.Visible && c.AccessibleRole == AccessibleRole.PushButton);
                 var author = Setting<RadioButton>(dialog,"作成者情報");
                 Assert(badge.Image != null && badge.Width > 0 && badge.Top >= author.Bottom &&
@@ -114,6 +127,9 @@ namespace TabExplorer
                 Setting<RadioButton>(dialog,"画像の高画質化").PerformClick();
                 Setting<RadioButton>(dialog,"4倍").PerformClick();
                 Setting<RadioButton>(dialog,"WebP").PerformClick();
+                Setting<RadioButton>(dialog,"管理と診断").PerformClick();
+                Assert(SettingControls(dialog).OfType<LocationLabel>().Single(c => c.Visible).Text == w.Active.Tab.Path &&
+                    Setting<Button>(dialog,"基本の使い方").Visible, "maintenance identifies the target and keeps guide access");
                 Setting<RadioButton>(dialog,"サムネイル").PerformClick();
                 Setting<Button>(dialog,"現在の場所を追加").PerformClick();
                 Setting<Button>(dialog,"現在の場所を追加").PerformClick();

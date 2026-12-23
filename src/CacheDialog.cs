@@ -53,7 +53,8 @@ namespace TabExplorer
                 else AddExclusion(d.SelectedPath);
             }
         }
-        Label pathInfo;
+        Label pathInfo, diskUse, memoryUse;
+        readonly LocationLabel clearTarget = new LocationLabel { AccessibleName = "消去対象のフォルダー", UseMnemonic = false };
         Button here;
         CacheSettings savingOptions;
         internal void FollowPaths(PathRename change)
@@ -75,23 +76,26 @@ namespace TabExplorer
             }
             here.AccessibleDescription = change.Map(here.AccessibleDescription);
             pathInfo.Text = "現在の場所　" + here.AccessibleDescription;
+            clearTarget.Text = here.AccessibleDescription;
         }
         void BuildCache()
         {
             var page = pages[2];
             var options = host.Model.Cache;
             disk.Checked = options.Disk;
-            Place(page,disk,24,72,534,30);
-            Caption(page,"ディスク上限（MB）",24,110,145,26);
-            Place(page,limit,172,110,105,28).Value = options.DiskMB;
-            Caption(page,"メモリ上限（MB）",308,110,136,26);
-            Place(page,ram,450,110,108,28).Value = options.MemoryMB;
-            Caption(page,"保存先",24,158,56,24);
-            Place(page,location,82,158,312,28);
+            Place(page,disk,24,64,534,30);
+            Caption(page,"ディスク上限（MB）",24,101,145,26);
+            Place(page,limit,172,101,105,28).Value = options.DiskMB;
+            Caption(page,"メモリ上限（MB）",308,101,136,26);
+            Place(page,ram,450,101,108,28).Value = options.MemoryMB;
+            diskUse = Caption(page,"使用量を確認中…",24,129,253,24);
+            memoryUse = Caption(page,"使用量を確認中…",308,129,250,24);
+            Caption(page,"保存先",24,168,56,24);
+            Place(page,location,82,168,312,28);
             root = options.Location;
             ShowLocation();
-            var choose = ActionButton(page,"変更…",402,154,76,() => Browse(false));
-            var reset = ActionButton(page,"標準",484,154,74,() => { root = ""; ShowLocation(); Changed(); });
+            var choose = ActionButton(page,"変更…",402,164,76,() => Browse(false));
+            var reset = ActionButton(page,"標準",484,164,74,() => { root = ""; ShowLocation(); Changed(); });
             Action enable = () => limit.Enabled = location.Enabled = choose.Enabled = reset.Enabled = disk.Checked;
             disk.CheckedChanged += (s,e) => { enable(); Changed(); };
             limit.TextChanged += (s,e) => Changed();
@@ -116,26 +120,37 @@ namespace TabExplorer
             pathInfo.AutoEllipsis = true;
 
             page = pages[3];
-            Caption(page,"サムネイルキャッシュの使用状況",24,69,528,24,true);
+            Caption(page,"サムネイルキャッシュの使用状況",24,62,528,24,true);
             status.BackColor = ExplorerColors.Heading;
             status.Padding = new Padding(8,5,4,2);
-            Place(page,status,24,99,534,87);
-            ActionButton(page,"使用状況を更新",24,196,128,RefreshUsage);
-            ActionButton(page,"今すぐ整理",159,196,104,() => Run(host.Cache.Clean, false));
-            ActionButton(page,"この場所の分を消去…",284,196,150,() => {
-                string path = host.Active.Tab.Path;
+            Place(page,status,24,90,534,86);
+            Caption(page,"この場所",24,181,76,26,true);
+            Place(page,clearTarget,102,181,456,26).Text = current;
+            ActionButton(page,"使用状況を更新",24,212,128,RefreshUsage);
+            ActionButton(page,"今すぐ整理",159,212,104,() => Run(host.Cache.Clean, false));
+            ActionButton(page,"この場所の分を消去…",284,212,150,() => {
+                string path = clearTarget.Text;
                 if (MessageBox.Show(this, "このフォルダー直下のキャッシュだけを削除しますか？\n" + path +
                     "\n画像ファイルやフォルダーは削除されません。", Text, MessageBoxButtons.OKCancel,
                     MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK)
-                    Run(() => host.Cache.ClearFolder(path), false);
+                {
+                    if (path == clearTarget.Text) Run(() => host.Cache.ClearFolder(path), false);
+                    else MessageBox.Show(this,"対象の場所が変わりました。確認してからもう一度お試しください。",Text);
+                }
             });
-            ActionButton(page,"全件を消去…",441,196,117,() => {
+            ActionButton(page,"全件を消去…",441,212,117,() => {
                 if (MessageBox.Show(this, "現在の保存先のキャッシュをすべて削除しますか？\n元画像とタブ設定は残ります。", Text,
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK)
                     Run(host.Cache.Clear, false);
             });
-            Caption(page,"整理・消去は現在のキャッシュだけにすぐ反映されます。元画像は残ります。",24,234,534,30);
+            Caption(page,"「この場所」は直下のみ、「全件」は全フォルダーが対象です。元画像は残ります。",24,246,534,29);
             Place(page,new Panel { BackColor = ExplorerColors.Line },24,277,534,1);
+        }
+        void DisplayUsage(ThumbnailCache.Usage usage)
+        {
+            diskUse.Text = "現在の使用量　" + usage.Disk;
+            memoryUse.Text = "現在の使用量　" + usage.Memory;
+            status.Text = usage.Details;
         }
         async void RefreshUsage()
         {
@@ -144,10 +159,17 @@ namespace TabExplorer
             int request = ++statusRequest;
             try
             {
-                string usage = await Task.Run(() => host.Cache.Status());
-                if (!IsDisposed && request == statusRequest) status.Text = usage;
+                var usage = await Task.Run(() => host.Cache.ReadUsage());
+                if (!IsDisposed && request == statusRequest) DisplayUsage(usage);
             }
-            catch (Exception ex) { if (!IsDisposed && request == statusRequest) status.Text = ex.Message; }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && request == statusRequest)
+                {
+                    diskUse.Text = memoryUse.Text = "使用量を取得できません";
+                    status.Text = ex.Message;
+                }
+            }
             finally { reading = false; }
         }
         bool reading;
@@ -193,7 +215,7 @@ namespace TabExplorer
             try
             {
                 await Task.Run(work);
-                if (!save) status.Text = await Task.Run(() => host.Cache.Status());
+                if (!save) DisplayUsage(await Task.Run(() => host.Cache.ReadUsage()));
                 if (save)
                 {
                     host.Model.Cache = next;

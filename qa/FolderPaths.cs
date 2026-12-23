@@ -156,7 +156,7 @@ namespace TabExplorer
                             if (shortcut != Keys.F1 || !opened) return;
                             var controls = SettingControls(dialog).ToArray();
                             var search = controls.OfType<SearchField>().Single();
-                            var drive = controls.OfType<Label>().Single(l => l.Text.StartsWith("ドライブ一覧"));
+                            var drive = controls.OfType<Label>().Single(l => l.Text.StartsWith("ドライブ容量"));
                             Assert(drive.Top == drive.Parent.Controls.OfType<Label>().Where(l => l.Visible).Min(l => l.Top),
                                 "contextual drive instructions come first");
                             foreach (string query in new[]{"Ｆ８", "Ctrl+,", "ctrl+shift+a", "作成者", "高画質化　4倍"})

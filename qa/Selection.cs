@@ -201,7 +201,7 @@ namespace TabExplorer
             pane.Filter("写真");
             await CreateInline(pane, "新しいフォルダー", (form, box) => {
                 Assert(box.SelectedText == "新しいフォルダー" && form.OpenButton.Enabled &&
-                    form.CreateButton.Text == "作成", "named create action and editable suggested name");
+                    form.CreateButton.Text == "作成" && form.OpenButton.Text == "作成して開く", "named create action and editable suggested name");
                 Assert(form.AccessibleDescription == names &&
                     form.Controls.OfType<Label>().Any(label => label.Text.Contains("絞り込みを解除")),
                     "editor identifies destination and warns before clearing a filter");

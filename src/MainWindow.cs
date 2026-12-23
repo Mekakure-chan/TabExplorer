@@ -464,7 +464,7 @@ namespace TabExplorer
             }
             bar.Renderer = new NavigationRenderer(Symbols);
             bar.Items.Add(new ToolStripSeparator());
-            drives = Drop("ドライブ");
+            drives = Drop("場所");
             drives.AccessibleName = "場所・ドライブ";
             drives.ToolTipText = "ダウンロード、デスクトップ、ドライブなどを開く  F4";
             drives.DropDownItems.Add("ドライブ");
@@ -786,7 +786,6 @@ namespace TabExplorer
                     enhanceHost.Size = new Size(LogicalToDeviceUnits(width >= 1350 ? 94 : narrow ? 30 : 34), LogicalToDeviceUnits(26));
                     foreach (var item in new[] { back, forward, up, refresh })
                         item.Padding = compact ? new Padding(0, 3, 0, 3) : new Padding(3);
-                    drives.Text = narrow ? "場所" : width < 1260 ? "ドライブ" : "場所・ドライブ";
                     findTabs.Text = narrow ? (HasSymbols ? "⌕" : "検索") : "タブ検索";
                     findTabs.Tag = narrow && HasSymbols ? "\uE721" : null;
                     findTabs.Padding = HasSymbols && width >= 1150 ? icon : Padding.Empty;

@@ -72,7 +72,7 @@ namespace TabExplorer
         internal readonly NameInputBox Input = new NameInputBox { AccessibleName = "新しいフォルダーの名前", TabIndex = 0 };
         internal readonly CheckBox KeepSelection = new CheckBox { AutoSize = true, TabIndex = 1 };
         internal readonly Button CreateButton = Command("作成", 2);
-        internal readonly Button OpenButton = Command("別タブで開く", 3);
+        internal readonly Button OpenButton = Command("作成して開く", 3);
         internal readonly Button CancelButton = Command("×", 4);
         readonly Label hint = new Label { Name = "nameHint", UseMnemonic = false };
         readonly ToolTip tips = new ToolTip();
@@ -148,7 +148,7 @@ namespace TabExplorer
             CreateButton.Enabled = OpenButton.Enabled = valid;
             CreateButton.BackColor = valid ? ExplorerColors.Accent : ExplorerColors.Rail;
             Message(!valid ? error : matches != null && !matches(Input.Text)
-                ? "「作成」では絞り込みを解除します。別タブなら維持します。" : "", !valid);
+                ? "「作成」では絞り込みを解除します。「作成して開く」なら維持します。" : "", !valid);
         }
 
         void Message(string text, bool error)

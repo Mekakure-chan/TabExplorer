@@ -506,8 +506,12 @@ namespace TabExplorer
                 if (files.Length > 0)
                 {
                     var data = new DataObject(DataFormats.FileDrop, files);
-                    try { List.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move); }
-                    finally { host.EndFileDrop(null); }
+                    try
+                    {
+                        host.BeginImageDrag(files);
+                        List.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move);
+                    }
+                    finally { host.EndImageDrag(); host.EndFileDrop(null); }
                 }
             };
             RegisterTabTarget(List);

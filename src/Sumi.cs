@@ -93,6 +93,38 @@ namespace TabExplorer
             return !String.IsNullOrEmpty(path) && path.IndexOfAny(Path.GetInvalidPathChars())<0 &&
                 new[]{".png",".jpg",".jpeg",".webp"}.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
         }
+        // A separate, temporary drop surface leaves the toolbar and the original
+        // button in place even at the minimum window width.
+        readonly Button sumiDropHint = new Button { Text = "ここで高画質化", AccessibleName = "ここで高画質化",
+            Visible = false, AllowDrop = true, TabStop = false, FlatStyle = FlatStyle.Flat };
+        bool draggingImages;
+        internal void BeginImageDrag(string[] files)
+        {
+            draggingImages = files.Any(AcceptSumi);
+            ShowImageHint(draggingImages);
+        }
+        internal void EndImageDrag()
+        {
+            draggingImages = false;
+            ShowImageHint(false);
+        }
+        void ShowImageHint(bool show)
+        {
+            if (closing || IsDisposed) return;
+            if (!show) { sumiDropHint.Visible = false; return; }
+            sumiDropHint.BackColor = enhance.Hot ? ExplorerColors.Drop : ExplorerColors.Accent;
+            sumiDropHint.ForeColor = enhance.Hot ? ExplorerColors.OnDrop : ExplorerColors.OnAccent;
+            if (sumiDropHint.Visible || !enhance.Visible) return;
+            var icon = PointToClient(enhance.PointToScreen(Point.Empty));
+            int width = TextRenderer.MeasureText(sumiDropHint.Text, Emphasis).Width + LogicalToDeviceUnits(18);
+            // Keep the temporary edge between commands, never through their text.
+            var edge = bar.PointToClient(PointToScreen(new Point(icon.X - width, icon.Y + enhance.Height / 2)));
+            var item = bar.GetItemAt(edge);
+            if (item != null) width += edge.X - item.Bounds.Left;
+            sumiDropHint.SetBounds(icon.X - width, icon.Y, width, enhance.Height);
+            sumiDropHint.BringToFront();
+            sumiDropHint.Visible = true;
+        }
         void SumiTip()
         {
             viewTips.SetToolTip(enhance,"画像をドロップして高画質化　"+SumiSettings+
@@ -105,27 +137,43 @@ namespace TabExplorer
             if (Model.SumiScale<2 || Model.SumiScale>4) Model.SumiScale=2;
             var host=new ToolStripControlHost(enhance){AutoSize=false,Margin=new Padding(2,0,2,0),AccessibleName="高画質化"};
             bar.Items.Add(host);
-            enhance.DragEnter += (s,e)=>{
+            sumiDropHint.Font = Emphasis;
+            sumiDropHint.FlatAppearance.BorderSize = 0;
+            Controls.Add(sumiDropHint);
+            InstallImageTarget(enhance);
+            InstallImageTarget(sumiDropHint);
+            enhance.Click+=(s,e)=>SumiMenu();
+            enhance.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Right)ShowSettings(true);};
+            SumiTip();
+            return host;
+        }
+        void InstallImageTarget(Control target)
+        {
+            target.DragEnter += (s,e)=>{
                 var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
                 enhance.Hot=!closing && !cancelClosing && paths!=null && paths.Any(AcceptSumi) && (e.AllowedEffect&DragDropEffects.Copy)!=0;
                 e.Effect=enhance.Hot?DragDropEffects.Copy:DragDropEffects.None;
+                if (enhance.Hot) ShowImageHint(true);
                 enhance.Invalidate();
             };
-            enhance.DragOver += (s,e)=>e.Effect=enhance.Hot?DragDropEffects.Copy:DragDropEffects.None;
-            enhance.DragLeave += (s,e)=>{enhance.Hot=false;enhance.Invalidate();};
-            enhance.DragDrop += (s,e)=>{
+            target.DragOver += (s,e)=>e.Effect=enhance.Hot?DragDropEffects.Copy:DragDropEffects.None;
+            target.DragLeave += (s,e)=>{
+                enhance.Hot=false;
+                enhance.Invalidate();
+                if (draggingImages) ShowImageHint(true);
+                else if (!closing && IsHandleCreated)
+                    BeginInvoke((Action)(() => { if (!draggingImages && !enhance.Hot) ShowImageHint(false); }));
+            };
+            target.DragDrop += (s,e)=>{
                 e.Effect=DragDropEffects.None;
                 if(!enhance.Hot)return;
                 enhance.Hot=false; enhance.Invalidate();
+                ShowImageHint(false);
                 var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
                 if(paths==null)return;
                 e.Effect=DragDropEffects.Copy;
                 BeginInvoke((Action)(()=>OfferSumi(paths)));
             };
-            enhance.Click+=(s,e)=>SumiMenu();
-            enhance.MouseUp+=(s,e)=>{if(e.Button==MouseButtons.Right)ShowSettings(true);};
-            SumiTip();
-            return host;
         }
         void SumiMenu()
         {

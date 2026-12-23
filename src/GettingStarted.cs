@@ -87,7 +87,8 @@ namespace TabExplorer
             drives.DropDownItems.Add(item);
         }
 
-        void ShowGuide()
+        void ShowGuide() { ShowGuide(this); }
+        internal void ShowGuide(Form owner)
         {
             if (closing || Active == null) return;
             using (var guide = new Form { Text = "基本の使い方", ShowInTaskbar = false,
@@ -155,8 +156,8 @@ namespace TabExplorer
                     });
                 };
                 Action<string,string> row = (title,info) => topic(title,info,"");
-                Action drivesHelp = () => topic("ドライブ一覧で空き容量を確認する",
-                    "右側で使用率と空き容量を比べられます。「更新」か一覧上の F5 で再取得します。\nドライブをクリックすると新しいタブで開きます。閉じるだけなら Esc を押します。", "F8");
+                Action drivesHelp = () => topic("ドライブ容量で空き容量を確認する",
+                    "下部の「ドライブ容量」で使用率と空き容量を比べられます。「更新」か一覧上の F5 で再取得します。\nドライブをクリックすると新しいタブで開きます。閉じるだけなら Esc を押します。", "F8");
                 if (overview != null) drivesHelp();
                 topic("操作中の" + ActivePosition(),
                     "青地のタブが操作中です。F6 で次の枠、Shift+F6 で前の枠に移ります。", "F6");
@@ -170,7 +171,7 @@ namespace TabExplorer
                 topic("設定と作成者情報",
                     "右上の歯車で設定を開きます。変更は「保存」で反映します。\n左下のロゴか「作成者情報」からポータルと X を開けます。\n表示形式や隠し項目は、メイン画面の「表示」でタブごとに変更できます。", "Ctrl+,");
                 row("画像の高画質化・AI拡大",
-                    "星付きの画像アイコンにドロップすると、元の画像と同じ場所に別名で保存します。複数枚のときは開始前に確認します。\nアイコンを右クリックして倍率（2倍・3倍・4倍）や保存形式を選べます。");
+                    "「ここで高画質化」か星付きの画像アイコンにドロップすると、元の画像と同じ場所に別名で保存します。複数枚のときは開始前に確認します。\n左クリックで状況を確認でき、右クリックで倍率（2倍・3倍・4倍）や保存形式を選べます。");
                 row("タブを見分ける",
                     "ほかの枠で開いているタブには青い下線が付きます。長い名前は中央を省略します。\n漏斗は絞り込み中の印です。絞り込みは上部の入力欄の×か一覧で Esc、タブを閉じるにはタブ右端の×を使います。");
                 row("画像の解像度を確認する",
@@ -184,7 +185,7 @@ namespace TabExplorer
                 row("編集とファイル操作",
                     "「操作」→「編集」でコピー・切り取り・貼り付け・パスのコピー・名前の変更・ごみ箱を使えます。\n別の枠への移動・コピーは、項目を選ぶと「操作」の先頭に表示されます。");
                 row("新しいフォルダー",
-                    "Ctrl+Shift+N でタブの下に名前を入力します。Enter で作成、Esc でキャンセル。\nCtrl+Enter で作成すると、右隣のタブに開きます。");
+                    "Ctrl+Shift+N でタブの下に名前を入力します。Enter で作成、Esc でキャンセル。\n「作成して開く」か Ctrl+Enter なら、作成して右隣のタブで開きます。");
                 row("名前の変更",
                     "項目を選び、少し待ってから名前をもう一度クリックするか、F2 を押します。\nEnter で確定、Esc でキャンセル。編集中に F2 を押すと拡張子も選べます。");
                 row("削除と取り消し",
@@ -245,7 +246,7 @@ namespace TabExplorer
                 refresh();
                 guide.ClientSize = new Size(width, Math.Min(LogicalToDeviceUnits(620), work.Height - 4 * pad));
                 guide.Shown += (s,e) => search.Focus();
-                guide.ShowDialog(this);
+                guide.ShowDialog(owner);
             }
         }
     }

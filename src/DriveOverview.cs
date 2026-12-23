@@ -9,7 +9,7 @@ namespace TabExplorer
 {
     sealed partial class MainWindow
     {
-        readonly Button driveListButton = new Button { Text = "ドライブ一覧", AccessibleName = "ドライブ一覧",
+        readonly Button driveListButton = new Button { Text = "ドライブ容量", AccessibleName = "ドライブ容量",
             FlatStyle = FlatStyle.Flat, Dock = DockStyle.Right, TabStop = false };
         DriveOverview overview;
         bool restoreExpanded;
@@ -66,7 +66,7 @@ namespace TabExplorer
             readonly Panel header = new Panel { Dock = DockStyle.Top };
             readonly Label title = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
             readonly Button refresh = new Button { Text = "更新", AccessibleName = "ドライブの容量を更新" };
-            readonly Button close = new Button { Text = "×", AccessibleName = "ドライブ一覧を閉じる" };
+            readonly Button close = new Button { Text = "×", AccessibleName = "ドライブ容量を閉じる" };
             readonly Dictionary<string,DriveRow> rows = new Dictionary<string,DriveRow>(StringComparer.OrdinalIgnoreCase);
             string current;
             public DriveOverview(MainWindow owner)
@@ -173,7 +173,7 @@ namespace TabExplorer
                         row.MarkCurrent(root == current);
                         row.BringToFront();
                     }
-                    title.Text = "ドライブ一覧　" + rows.Count + " 件";
+                    title.Text = "ドライブ容量　" + rows.Count + " 件";
                 }
                 finally { list.ResumeLayout(); }
                 if (refocus) FocusCurrent();

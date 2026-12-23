@@ -139,7 +139,7 @@ namespace TabExplorer
             Place(basic,new Panel { BackColor = ExplorerColors.Line },24,219,534,1);
             Caption(basic,"画面に表示する項目",24,237,534,24,true);
             Toggle(basic,help,"下部に「使い方」を表示",267,!model.HideHelp);
-            Caption(basic,"非表示でも F1 で使い方を開けます。",24,306,534,26);
+            Caption(basic,"非表示でも下の「基本の使い方」か F1 で開けます。",24,306,534,26);
 
             var photo = pages[1];
             scale = Choices(photo,"拡大倍率",71,new[]{"2倍","3倍","4倍"},model.SumiScale-2);
@@ -165,7 +165,10 @@ namespace TabExplorer
             Place(footer,cancel,622,13,104,36).Anchor = AnchorStyles.Right | AnchorStyles.Top;
             hint.TextAlign = ContentAlignment.MiddleLeft;
             hint.AutoEllipsis = true;
-            Place(footer,hint,20,10,471,42).Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            var guide = Place(footer,new Button { Text = "基本の使い方", UseVisualStyleBackColor = true },360,13,132,36);
+            guide.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+            guide.Click += (s,e) => host.ShowGuide(this);
+            Place(footer,hint,20,10,328,42).Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             AcceptButton = save;
             CancelButton = cancel;
             FormClosing += (s,e) => { if (busy) e.Cancel = true; };
@@ -183,10 +186,11 @@ namespace TabExplorer
         {
             index = n;
             for(int i=0;i<pages.Length;i++) pages[i].Visible = n==i;
-            if (n == 3 && ready && !requestedStatus) RefreshUsage();
+            if ((n == 2 || n == 3) && ready && !requestedStatus) RefreshUsage();
         }
         protected override bool ProcessCmdKey(ref Message msg, Keys key)
         {
+            if (key == Keys.F1) { if (!busy) host.ShowGuide(this); return true; }
             if (key == (Keys.Control|Keys.Tab) || key == (Keys.Control|Keys.Shift|Keys.Tab))
             {
                 int n = (index + ((key & Keys.Shift) == 0 ? 1 : pages.Length-1)) % pages.Length;

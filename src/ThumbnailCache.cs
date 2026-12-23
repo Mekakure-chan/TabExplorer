@@ -691,21 +691,44 @@ namespace TabExplorer
                 unreadable.Remove(key);
         }
         void ForgetMemory() { generation++; memory.Clear(); unreadable.Clear(); lru.Clear(); used = 0; }
-        public string Status()
+        internal sealed class Usage
+        {
+            internal string Disk, Memory, Details;
+        }
+
+        internal static string UsageSize(long bytes)
+        {
+            if (bytes < 1024) return bytes + " B";
+            if (bytes < 1048576) return (bytes / 1024.0).ToString("N1") + " KB";
+            return (bytes / 1048576.0).ToString("N1") + " MB";
+        }
+
+        public string Status() { return ReadUsage().Details; }
+        internal Usage ReadUsage()
         {
             lock (gate)
             {
                 string disk = settings.Disk ? "未作成" : "オフ";
+                string amount = disk;
                 try
                 {
-                    if ((db != null || File.Exists(file)) && Open())
-                        disk = String.Format("{0:N1} MB 使用（ファイル {1:N1} MB）　{2:N0} 件",
-                            db.Used / 1048576.0, db.FileBytes / 1048576.0, db.Count);
+                    if (settings.Disk && (db != null || File.Exists(file)))
+                    {
+                        if (Open())
+                        {
+                            amount = UsageSize(db.Used);
+                            disk = String.Format("{0} 使用（ファイル {1}）　{2:N0} 件",
+                                amount, UsageSize(db.FileBytes), db.Count);
+                        }
+                        else disk = amount = "取得できません";
+                    }
                 }
-                catch (Exception e) { Error(e); }
-                return String.Format("ディスク　{0}\r\nメモリ　{1:N1} MB　　再利用　メモリ {2:N0} 回 ／ ディスク {3:N0} 回\r\n元画像の読み込み {4:N0} 回　　表紙のフォルダー走査 {5:N0} 回\r\n{6}",
-                    disk, used / 1048576.0, MemoryHits, DiskHits, Originals, Scans,
+                catch (Exception e) { Error(e); disk = amount = "取得できません"; }
+                var usage = new Usage { Disk = amount, Memory = UsageSize(used) };
+                usage.Details = String.Format("ディスク　{0}\r\nメモリ　{1}　　再利用　メモリ {2:N0} 回 ／ ディスク {3:N0} 回\r\n元画像の読み込み {4:N0} 回　　表紙のフォルダー走査 {5:N0} 回\r\n{6}",
+                    disk, usage.Memory, MemoryHits, DiskHits, Originals, Scans,
                     lowSpace ? "空き容量が 1 GB 未満のため保存を休止中です。" : problem);
+                return usage;
             }
         }
         internal string Problem { get { return problem; } }
