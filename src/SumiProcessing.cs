@@ -248,7 +248,7 @@ namespace TabExplorer
                 limit.CancelAfter(TimeSpan.FromMinutes(3));
                 decimal previous=-1;
                 IProgress<decimal> progress=new Progress<decimal>(n=>{
-                    if(!IsDisposed && queue.Count>0 && queue[0]==job) SumiProgress(n,backend=="cpu");
+                    if(!IsDisposed && queue.Count>0 && queue[0]==job) SumiProgress(n,(backend=="cpu" || backend=="cpu-simd"));
                 });
                 p.OutputDataReceived+=(s,e)=>{
                     string line=e.Data;
@@ -265,7 +265,7 @@ namespace TabExplorer
                     else if(line.StartsWith("BACKEND "))
                     {
                         backend=line.Substring(8);
-                        if(backend=="cpu" && previous>=0) progress.Report(previous);
+                        if((backend=="cpu" || backend=="cpu-simd") && previous>=0) progress.Report(previous);
                     }
                     else if(line.StartsWith("DONE "))size=line.Substring(5);
                     else if(line.StartsWith("ERR "))

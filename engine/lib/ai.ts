@@ -1,3 +1,4 @@
+import {enableCpu} from './cpu.js';
 import {blendPatch} from './quality.js';
 import Upscaler from 'upscaler';
 import * as tf from '@tensorflow/tfjs';
@@ -21,6 +22,7 @@ export async function upscale(source: HTMLCanvasElement, pixels: Uint8ClampedArr
   const definition = (definitions as Record<number,typeof x2>)[scale];
   if (!definition) throw new Error('対応していない倍率です。');
   const engine = new Upscaler({model:{...definition,path}});
+  const restore=gpu?null:await enableCpu(tf,()=>window.chrome.webview.postMessage("BACKEND cpu-simd"));
   try {
     await engine.getModel();
     // Fixed tensor shapes let WebGL reuse the same textures at image edges.
@@ -57,6 +59,7 @@ export async function upscale(source: HTMLCanvasElement, pixels: Uint8ClampedArr
       progress(++done/(xs.length*ys.length));
     }
   } finally {
+    if(restore)restore();
     await engine.dispose();
     // Each worker owns one image. Drop cached textures before encoding it.
     if(gpu)tf.removeBackend('webgl');
