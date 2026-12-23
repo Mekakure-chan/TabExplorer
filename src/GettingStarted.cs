@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -110,7 +111,7 @@ namespace TabExplorer
                                                                       (footer.Height - close.Height) / 2);
                 guide.Controls.Add(body);
                 guide.Controls.Add(footer);
-                var search = new SearchField("使い方を検索　例　ピン留め、Ctrl+Enter", "使い方を検索", "使い方の検索をクリア")
+                var search = new SearchField("使い方を検索　例　ドライブ、画像、Ctrl+Z", "使い方を検索", "使い方の検索をクリア")
                     { Dock = DockStyle.Top, TabIndex = 0, AccessibleName = "使い方を検索" };
                 var header = new Panel { Dock = DockStyle.Top, Height = search.Height + pad, TabIndex = 0,
                     Padding = new Padding(pad, pad / 2, pad, 0), BackColor = ExplorerColors.Toolbar };
@@ -123,9 +124,18 @@ namespace TabExplorer
                 var entries = new List<Action<string[]>>();
                 int y = pad, matches = 0;
                 int textWidth = width - 2 * pad - SystemInformation.VerticalScrollBarWidth;
-                Action<string,string> row = (title, info) => {
+                var compare = CultureInfo.CurrentCulture.CompareInfo;
+                const CompareOptions options = CompareOptions.IgnoreCase | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType;
+                Action<string,string,string> topic = (title, info, shortcut) => {
                     var heading = new Label { Text = title, UseMnemonic = false, Font = Emphasis,
                         ForeColor = ExplorerColors.Accent, TextAlign = ContentAlignment.MiddleLeft };
+                    if (shortcut.Length != 0)
+                    {
+                        var key = new Label { Text = shortcut, Font = Font, UseMnemonic = false,
+                            ForeColor = ExplorerColors.SecondaryInk, TextAlign = ContentAlignment.MiddleRight,
+                            Width = TextRenderer.MeasureText(shortcut,Font).Width + pad, Dock = DockStyle.Right };
+                        heading.Controls.Add(key);
+                    }
                     heading.SetBounds(pad,0,textWidth,line);
                     body.Controls.Add(heading);
                     int height = TextRenderer.MeasureText(info,Font,new Size(textWidth,Int32.MaxValue),
@@ -133,9 +143,9 @@ namespace TabExplorer
                     var description = new Label { Text = info, UseMnemonic = false };
                     description.SetBounds(pad,0,textWidth,height);
                     body.Controls.Add(description);
-                    string text = title + " " + info;
+                    string text = title + " " + info + " " + shortcut;
                     entries.Add(words => {
-                        bool hit = words.All(word => text.IndexOf(word, StringComparison.CurrentCultureIgnoreCase) >= 0);
+                        bool hit = words.All(word => compare.IndexOf(text, word, options) >= 0);
                         heading.Visible = description.Visible = hit;
                         if (!hit) return;
                         heading.Top = y;
@@ -144,14 +154,23 @@ namespace TabExplorer
                         matches++;
                     });
                 };
-                row("操作中の枠　" + ActivePosition(),
-                    "青地のタブが操作中です。枠の中をクリックすると、アドレスと絞り込みも切り替わります。");
-                row("フォルダーを開く",
-                    "左上の「" + drives.Text + "」からダウンロードなどへ移動できます。\n一覧のフォルダーはダブルクリックで開きます。");
+                Action<string,string> row = (title,info) => topic(title,info,"");
+                Action drivesHelp = () => topic("ドライブ一覧で空き容量を確認する",
+                    "右側で使用率と空き容量を比べられます。「更新」か一覧上の F5 で再取得します。\nドライブをクリックすると新しいタブで開きます。閉じるだけなら Esc を押します。", "F8");
+                if (overview != null) drivesHelp();
+                topic("操作中の" + ActivePosition(),
+                    "青地のタブが操作中です。F6 で次の枠、Shift+F6 で前の枠に移ります。", "F6");
+                topic("フォルダーを開く",
+                    "左上の「" + drives.Text + "」でドライブやダウンロードを選べます。\n一覧のフォルダーはダブルクリックで開きます。", "F4");
+                if (overview == null) drivesHelp();
+                topic("タブ検索とファイルの絞り込み",
+                    "Ctrl+F で今のタブのファイルを絞り込みます。Esc で解除できます。\n全枠のタブを探すときは「タブ検索」を使います。", "Ctrl+Shift+A");
                 row("今の場所を残して別の場所を開く",
-                    "「＋」でタブを追加します。タブの右クリックで別の枠に移動・複製できます。タブが多いときは「16 ﹀」などの数字で、その枠のタブ一覧を開けます。\n閉じたタブは「操作」→「タブの操作」→「閉じたタブを戻す」で開き直せます。");
-                row("設定をまとめて変更する",
-                    "右上の歯車か Ctrl＋, で開きます。基本設定・高画質化・サムネイル・管理と診断を切り替えて「保存」で反映します。\n一覧の表示形式や隠し項目は「表示」でタブごとに変更できます。");
+                    "「＋」で新しいタブを開きます。右クリックで別の枠に移動・複製できます。\n枠の右端の数字でタブ一覧を開けます。閉じたタブは Ctrl+Shift+T で戻せます。");
+                topic("設定と作成者情報",
+                    "右上の歯車で設定を開きます。変更は「保存」で反映します。\n左下のロゴか「作成者情報」からポータルと X を開けます。\n表示形式や隠し項目は、メイン画面の「表示」でタブごとに変更できます。", "Ctrl+,");
+                row("画像の高画質化・AI拡大",
+                    "星付きの画像アイコンにドロップすると、元の画像と同じ場所に別名で保存します。複数枚のときは開始前に確認します。\nアイコンを右クリックして倍率（2倍・3倍・4倍）や保存形式を選べます。");
                 row("タブを見分ける",
                     "ほかの枠で開いているタブには青い下線が付きます。長い名前は中央を省略します。\n漏斗は絞り込み中の印です。絞り込みは上部の入力欄の×か一覧で Esc、タブを閉じるにはタブ右端の×を使います。");
                 row("画像の解像度を確認する",
@@ -170,14 +189,12 @@ namespace TabExplorer
                     "項目を選び、少し待ってから名前をもう一度クリックするか、F2 を押します。\nEnter で確定、Esc でキャンセル。編集中に F2 を押すと拡張子も選べます。");
                 row("削除と取り消し",
                     "ファイルを1件だけ選んで Delete を押すと、そのままごみ箱へ移動します。\n複数やフォルダーは確認後に削除します。一覧で Ctrl+Z を押すと移動・名前変更・削除を戻せます。");
-                row("タブの配置を保存する",
-                    "Ctrl+Shift+S で名前を付けて保存し、Ctrl+Shift+O で呼び出せます。\n同じ場所を開いたタブの整理は Ctrl+Shift+D です。");
+                topic("重複タブを整理する",
+                    "同じ場所を開いたタブを探して、残すタブを確認できます。", "Ctrl+Shift+D");
                 row("画像を見比べる",
                     "右下の「サムネイル」（狭いときは四角が4つのボタン）で画像を並べ、Ctrl を押しながら複数枚を選びます。\nSpace でプレビュー、Ctrl+Shift+P で選んだ画像だけを見比べられます。");
                 row("下部の表示と選択件数",
                     "右下の青いボタンが現在の表示です。狭いときは四角が4つでサムネイル、横線が3本で詳細一覧です。\nサムネイルで複数選んだときは、左下の件数にマウスを置くと先頭3件までの名前を確認できます。");
-                row("ファイルとタブを探し分ける",
-                    "「絞り込み」は今のタブの中だけが対象です。Esc で解除できます。\n「タブ検索」（狭いときは虫眼鏡か「検索」）はすべての枠のタブを探します。");
                 row("作業する枠を広げる",
                     "「分割」で枠の数と配置を選べます。\n分割中は F11 で今の枠だけを広げ、もう一度押すと元に戻ります。");
                 row("複数のフォルダーをまとめて開く",

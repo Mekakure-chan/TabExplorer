@@ -137,6 +137,47 @@ namespace TabExplorer
             }
         }
 
+        static void CheckOverviewCommands(MainWindow window)
+        {
+            foreach (var shortcut in new[] { Keys.F1, Keys.Control | Keys.Oemcomma, Keys.Control | Keys.Shift | Keys.A })
+            {
+                bool opened = false;
+                Exception fault = null;
+                using (var timer = new System.Windows.Forms.Timer { Interval = 60 })
+                {
+                    timer.Tick += (s,e) => {
+                        var dialog = window.OwnedForms.FirstOrDefault(f => f.Visible && f.Modal);
+                        if (dialog == null) return;
+                        timer.Stop();
+                        try
+                        {
+                            opened = shortcut == Keys.F1 ? dialog.Text == "基本の使い方" :
+                                shortcut == (Keys.Control | Keys.Oemcomma) ? dialog is SettingsDialog : dialog is TabSearch;
+                            if (shortcut != Keys.F1 || !opened) return;
+                            var controls = SettingControls(dialog).ToArray();
+                            var search = controls.OfType<SearchField>().Single();
+                            var drive = controls.OfType<Label>().Single(l => l.Text.StartsWith("ドライブ一覧"));
+                            Assert(drive.Top == drive.Parent.Controls.OfType<Label>().Where(l => l.Visible).Min(l => l.Top),
+                                "contextual drive instructions come first");
+                            foreach (string query in new[]{"Ｆ８", "Ctrl+,", "ctrl+shift+a", "作成者", "高画質化　4倍"})
+                            {
+                                search.Text = query;
+                                Assert(controls.OfType<Label>().Any(l => l.Visible && l.Text.StartsWith("1 / ")),
+                                    "guide finds " + query);
+                            }
+                        }
+                        catch (Exception error) { fault = error; }
+                        finally { dialog.Close(); }
+                    };
+                    timer.Start();
+                    Command(window, shortcut);
+                }
+                if (fault != null) throw fault;
+                Assert(opened && window.Panes.Count(p => p.Visible) == 1,
+                    "drive overview keeps global shortcut " + shortcut);
+            }
+        }
+
         static async Task CheckDriveMenu(MainWindow w)
         {
             var pane = w.Panes[1];
@@ -168,6 +209,15 @@ namespace TabExplorer
             Assert(meter.Used == "750 B" && meter.Percent == 75 && !meter.Low, "used capacity and fraction");
             meter.SetCapacity(1000, 100);
             Assert(meter.Low && meter.Percent == 90, "low space starts at ninety percent used");
+            meter.Type = DriveType.CDRom;
+            meter.SetCapacity(1000, 0);
+            Assert(meter.DiscSizeOnly && !meter.Low && meter.CapacityLabel == "容量 " + meter.Total,
+                   "mounted image reports size without a low space alarm");
+            meter.SetCapacity(1000, 400);
+            Assert(!meter.DiscSizeOnly && meter.CapacityLabel == "空き 400 B", "writable disc retains free space");
+            meter.Type = DriveType.Fixed;
+            meter.SetCapacity(1000, 0);
+            Assert(!meter.DiscSizeOnly && meter.Low && meter.CapacityLabel == "空き 0 B", "full local drive still warns");
             menu.HideDropDown();
             var bounds = pane.Bounds;
             var layout = w.Model.Layout;
@@ -176,6 +226,7 @@ namespace TabExplorer
                    Math.Abs(pane.Width * 2 - pane.Parent.ClientSize.Width) <= 1,
                    "F8 keeps the active pane on the left");
             Assert(!w.ReadingSpace(drive), "overview reuses the drive menu capacity");
+            CheckOverviewCommands(w);
             Command(w, Keys.Escape);
             Assert(pane.Bounds == bounds && pane.Tab == pinned && w.Model.Layout == layout && pane.List.Focused,
                    "closing the overview restores the original pane and focus");
@@ -468,8 +519,24 @@ namespace TabExplorer
                 pane.AddTab(parent, false);
                 var pinned = pane.Tab;
                 pinned.Pinned = true;
-                await Until(() => RowNamed(pane, token) >= 0, 5000, "literal folder listed");
-                pane.List.Items[RowNamed(pane, token)].Selected = true;
+                // In a narrow pane the GUID in the middle is elided. Require the exact name
+                // in the full caption or tooltip, and check the actual selected path as well.
+                ListViewItem folder = null;
+                await Until(() => {
+                    for (int i = 0; i < pane.List.VirtualListSize; i++)
+                    {
+                        var item = pane.List.Items[i];
+                        if (item.Text == token || (item.Text.Contains("…") && item.ToolTipText.Split('\n')[0] == token))
+                        {
+                            folder = item;
+                            return true;
+                        }
+                    }
+                    return false;
+                }, 5000, "literal folder listed");
+                folder.Selected = true;
+                check(pane.Selection().SequenceEqual(new[]{literal}), "literal path selected via " +
+                      (folder.Text == token ? "full caption" : "ellipsized caption and exact tooltip"));
                 pane.OpenSelection();
                 await Until(() => pane.List.VirtualListSize == 1, 5000, "open selected folder");
                 check(pane.Tab.Path == literal && RowNamed(pane, "literal.txt") == 0 &&

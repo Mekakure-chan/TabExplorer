@@ -24,7 +24,10 @@ namespace TabExplorer
             internal string Used;
             internal double Fraction;
             internal int Percent { get { return (int)Math.Round(Fraction*100); } }
-            internal bool Low { get { return Fraction >= .9; } }
+            // Mounted ISO images normally report zero free bytes. Show their size without a low-space warning.
+            internal bool DiscSizeOnly { get { return Type == DriveType.CDRom && Free != null && Fraction == 1; } }
+            internal bool Low { get { return !DiscSizeOnly && Fraction >= .9; } }
+            internal string CapacityLabel { get { return DiscSizeOnly ? "容量 " + Total : "空き " + Free; } }
             internal void SetCapacity(long total, long free)
             {
                 if (total <= 0) return;
@@ -372,7 +375,8 @@ namespace TabExplorer
         static string SpaceInfo(Space value)
         {
             if (value == null || value.ReadAt == default(DateTime)) return "空き容量を確認中…";
-            return value.Free == null ? value.Unavailable : "空き " + value.Free + " / " + value.Total;
+            if (value.Free == null) return value.Unavailable;
+            return value.CapacityLabel + (value.DiscSizeOnly ? "" : " / " + value.Total);
         }
         internal bool ReadingSpace(string root) { return reads.ContainsKey(root); }
         internal void UpdateCapacity()
@@ -385,7 +389,7 @@ namespace TabExplorer
             Space value;
             if (root.Length == 0 || !volumes.TryGetValue(root, out value) || value.Free == null)
                 return summary;
-            string text = summary + "　｜　" + root.Substring(0, 2) + " 空き " + value.Free;
+            string text = summary + "　｜　" + root.Substring(0, 2) + " " + value.CapacityLabel;
             if (text.Length > 180 || TextRenderer.MeasureText(text, Font).Width + inset + notice.Padding.Left >
                 notice.ClientSize.Width) return summary;
             return text;

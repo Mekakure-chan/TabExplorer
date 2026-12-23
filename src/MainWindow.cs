@@ -2034,6 +2034,15 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         if ((msg.LParam.ToInt64() & 0x40000000L) == 0) ToggleDriveList();
         return true;
     }
+    // These commands are independent of the focused drive or file selection.
+    if (key == Keys.F1 || key == (Keys.Control | Keys.Oemcomma) || key == (Keys.Control | Keys.Shift | Keys.A))
+    {
+        if ((msg.LParam.ToInt64() & 0x40000000L) != 0) return true;
+        if (key == Keys.F1) ShowGuide();
+        else if (key == (Keys.Control | Keys.Oemcomma)) ShowSettings();
+        else FindTab();
+        return true;
+    }
     if (overview != null && overview.ContainsFocus)
     {
         if (overview.HandleKey(key)) return true;
@@ -2064,12 +2073,6 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         }
         return true;
     }
-    if (key == (Keys.Control | Keys.Oemcomma))
-    {
-        if ((msg.LParam.ToInt64() & 0x40000000L) == 0) ShowSettings();
-        return true;
-    }
-    if (key == Keys.F1) { ShowGuide(); return true; }
     if (key == (Keys.Control | Keys.Shift | Keys.B)) { BrowseFavorites(); return true; }
     if (key == (Keys.Control | Keys.D)) { ToggleFavorite(); return true; }
     if (key == (Keys.Control | Keys.Shift | Keys.S)) { SaveSetDialog(); return true; }
@@ -2097,11 +2100,6 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         var choices = drives.DropDownItems.OfType<ToolStripMenuItem>();
         var current = choices.FirstOrDefault(item => item.Checked) ?? choices.FirstOrDefault();
         if (current != null) current.Select();
-        return true;
-    }
-    if (key == (Keys.Control | Keys.Shift | Keys.A))
-    {
-        FindTab();
         return true;
     }
     if (key == (Keys.Control | Keys.L) || key == (Keys.Alt | Keys.D))

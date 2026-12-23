@@ -2,7 +2,7 @@
 
 最大4つのフォルダーを並べて、ドラッグで整理できるタブ式ファイル管理アプリです。
 
-Windows 10（64ビット）で動作確認済みです。Windows 11でも使える見込みですが、実機では未確認です。
+Windows 10・11（64ビット）で基本操作を確認しています。
 
 **[最新版をダウンロード](https://github.com/Mekakure-chan/TabExplorer/releases/latest)**　｜　[使い方](使い方.md)　｜　[更新履歴](https://github.com/Mekakure-chan/TabExplorer/releases)
 
@@ -37,7 +37,7 @@ Windows 10（64ビット）で動作確認済みです。Windows 11でも使え�
 <details>
 <summary>動作環境とアップデート方法</summary>
 
-Windows 10（64ビット）、.NET Framework 4.7 以降に対応しています。
+Windows 10 は実機、Windows 11 は Hyper-V 上の Enterprise 26H2 評価版で、4分割・64タブの復元やフォルダー作成、名前の変更、元に戻す操作を確認しました。.NET Framework 4.7 以降を使用します。
 
 処理が終わったらアプリを閉じ、新しいZIPを別のフォルダーにすべて展開してください。同じWindowsユーザーで新しい `TabExplorer.exe` を起動すると、タブと設定を引き継ぎます。
 

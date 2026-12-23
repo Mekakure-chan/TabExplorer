@@ -217,12 +217,12 @@ namespace TabExplorer
                 sample = value;
                 if (value != null)
                 {
-                    Height = value.Free == null ? Math.Max(D(46), Font.Height+D(18)) : Math.Max(D(84), Font.Height*3+D(28));
+                    Height = value.Free == null || value.DiscSizeOnly ? Math.Max(D(46), Font.Height+D(18)) : Math.Max(D(84), Font.Height*3+D(28));
                     Enabled = value.Free != null || (value.Type != DriveType.CDRom && value.Type != DriveType.Removable &&
                         value.Unavailable != "取り外し済み");
                 }
                 AccessibleDescription = SpaceInfo(value) +
-                    (value != null && value.Free != null ? "　使用率 " + value.Percent + "%" : "");
+                    (value != null && value.Free != null && !value.DiscSizeOnly ? "　使用率 " + value.Percent + "%" : "");
                 Invalidate();
             }
             static string Kind(DriveType type)
@@ -256,14 +256,14 @@ namespace TabExplorer
                 var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
                     TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
                 var value = sample;
-                bool ready = value != null && value.Free != null;
-                if (!ready) y = (Height-line)/2;
+                bool showMeter = value != null && value.Free != null && !value.DiscSizeOnly;
+                if (!showMeter) y = (Height-line)/2;
                 var first = new Rectangle(left, y, right-left, line);
-                string free = ready ? "空き " + value.Free : SpaceInfo(value);
+                string free = showMeter ? value.CapacityLabel : SpaceInfo(value);
                 int freeWidth = TextRenderer.MeasureText(g,free,host.Emphasis,Size.Empty,flags).Width + D(6);
-                var meter = ready && value.Low ? ExplorerColors.ErrorInk : ExplorerColors.Accent;
+                var meter = showMeter && value.Low ? ExplorerColors.ErrorInk : ExplorerColors.Accent;
                 if (contrast) meter = ink;
-                TextRenderer.DrawText(g, free, host.Emphasis, first, ready ? meter : muted, flags | TextFormatFlags.Right);
+                TextRenderer.DrawText(g, free, host.Emphasis, first, showMeter ? meter : muted, flags | TextFormatFlags.Right);
                 var name = first;
                 int icon = first.Width >= D(310) ? D(26) : 0;
                 if (icon > 0)
@@ -293,7 +293,7 @@ namespace TabExplorer
                 var desc = new Rectangle(name.X+D(30), y, Math.Max(0, name.Width-freeWidth-D(30)), line);
                 if (desc.Width > D(40)) TextRenderer.DrawText(g, kind, Font, desc, muted, flags);
                 int top = first.Bottom+D(6);
-                if (ready)
+                if (showMeter)
                 {
                     int h = D(7);
                     var track = new Rectangle(left, top, first.Width, h);

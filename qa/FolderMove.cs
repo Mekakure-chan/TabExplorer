@@ -57,6 +57,13 @@ namespace TabExplorer
                 await Until(() => RowNamed(pane,"記録.txt") >= 0 && RowNamed(w.Panes[0],"写真") >= 0, 7000,"folder move fixture");
                 w.Size = new System.Drawing.Size(880,570);
                 w.Size = new System.Drawing.Size(1220,688);
+                // Some desktops cap the window at the screen width. Reproduce the same
+                // 600 px pane by widening the left column, keeping all four panes live.
+                if (w.ClientSize.Width < 1200)
+                {
+                    w.Model.Across = 600.0 / (w.ClientSize.Width - 5);
+                    w.LayoutMode(4);
+                }
                 await Task.Delay(270);
                 var strip = w.Panes[0].Controls.OfType<TabStrip>().Single();
                 var shownTabs = strip.Controls.OfType<FolderButton>().ToArray();
@@ -67,7 +74,8 @@ namespace TabExplorer
                     tools.Length == 2 && tools.All(t => t.Visible && w.Panes[0].ClientRectangle.Contains(t.Bounds) &&
                         shownTabs.All(b => !t.Bounds.IntersectsWith(new System.Drawing.Rectangle(strip.Left+b.Left,
                             strip.Top+b.Top, b.Width, b.Height)))) && !tools[0].Bounds.IntersectsWith(tools[1].Bounds),
-                    "three fitting rows retain all 16 tabs and separate add and list buttons after widening");
+                    "three fitting rows retain all 16 tabs and separate add and list buttons after widening" +
+                    " (client " + w.ClientSize + ", pane " + w.Panes[0].ClientSize + ", strip " + strip.ClientSize + ")");
                 pane.AddTab(nested,false);
                 pane.CloseTab(pane.Tab);
                 pane.Navigate(nested);
