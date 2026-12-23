@@ -67,6 +67,8 @@ namespace TabExplorer
             internal int Scale;
             internal Task Snapshot;
             internal SumiStamp Stamp;
+            internal decimal Percent;
+            internal bool Cpu;
             internal Exception ReadError;
         }
         internal static readonly string[] modes = {"fast","quality","resize"};
@@ -223,7 +225,7 @@ namespace TabExplorer
                 job.Snapshot=CaptureSumi(job,sumiStop.Token);
             }
             if(start)sumiTask=RunSumi();
-            else SumiProgress(enhance.Progress);
+            else SumiProgress();
         }
     }
 }

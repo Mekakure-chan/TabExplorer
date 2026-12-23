@@ -10,6 +10,14 @@ namespace TabExplorer
     {
         static void CheckSumiSave()
         {
+            decimal last=-1;
+            Assert(MainWindow.AdvanceSumi("12",ref last) && MainWindow.AdvanceSumi("12.39",ref last) &&
+                MainWindow.AdvanceSumi("12.79",ref last) && last==12.79m,
+                "completed tiles count as progress within one percent");
+            Assert(!MainWindow.AdvanceSumi("12.79",ref last) && !MainWindow.AdvanceSumi("12",ref last) &&
+                !MainWindow.AdvanceSumi("78,9",ref last) && !MainWindow.AdvanceSumi("101",ref last) &&
+                last==12.79m && MainWindow.AdvanceSumi("95",ref last),
+                "stale or invalid updates do not keep the worker alive");
             Assert(WebViewSetup.Official(new Uri("https://go.microsoft.com/fwlink/")) &&
                 !WebViewSetup.Official(new Uri("http://go.microsoft.com/fwlink/")) &&
                 !WebViewSetup.Official(new Uri("https://fake-microsoft.com/")) &&

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Security.Cryptography;
@@ -94,15 +95,30 @@ namespace TabExplorer
             if(error!=null)throw error;
             return true;
         }
-        void SumiProgress(int percent)
+        internal static bool AdvanceSumi(string value, ref decimal previous)
         {
+            decimal next;
+            if (!Decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out next) ||
+                next <= previous || next > 100 || next < 0) return false;
+            previous = next;
+            return true;
+        }
+        void SumiProgress(decimal percent, bool cpu=false)
+        {
+            queue[0].Percent=percent;
+            queue[0].Cpu=cpu;
+            SumiProgress();
+        }
+        void SumiProgress()
+        {
+            var job=queue[0];
             int done=sumiDone+sumiFailed;
-            enhance.Progress=percent;
+            enhance.Progress=(int)job.Percent;
             enhance.Number=done+1;
             enhance.Total=done+queue.Count;
             enhance.Invalidate();
             if(refreshSumiPopup!=null)refreshSumiPopup();
-            if(!enhance.Preparing)sumiMessage=String.Format("高画質化　{0}/{1} 枚　{2}%　{3}",done+1,done+queue.Count,percent,Path.GetFileName(queue[0].Path));
+            if(!enhance.Preparing)sumiMessage=String.Format("高画質化　{0}/{1} 枚　{2}{3:0.##}%　{4}",done+1,done+queue.Count,job.Cpu?"CPU ":"",job.Percent,Path.GetFileName(job.Path));
             RefreshSummary();
         }
         void RecordCancelled(SumiJob job,bool started)
@@ -230,21 +246,27 @@ namespace TabExplorer
                 var read=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 string backend="",size="",reason=null;
                 limit.CancelAfter(TimeSpan.FromMinutes(3));
-                IProgress<int> progress=new Progress<int>(n=>{if(!IsDisposed && queue.Count>0 && queue[0]==job)SumiProgress(n);});
+                decimal previous=-1;
+                IProgress<decimal> progress=new Progress<decimal>(n=>{
+                    if(!IsDisposed && queue.Count>0 && queue[0]==job) SumiProgress(n,backend=="cpu");
+                });
                 p.OutputDataReceived+=(s,e)=>{
                     string line=e.Data;
                     if(line==null){done.TrySetResult(true);return;}
                     if(line=="READ")read.TrySetResult(true);
                     else if(line.StartsWith("P "))
                     {
-                        int n;
-                        if(Int32.TryParse(line.Substring(2),out n) && n>=0 && n<=100)
+                        if(AdvanceSumi(line.Substring(2),ref previous))
                         {
                             limit.CancelAfter(TimeSpan.FromMinutes(3));
-                            progress.Report(n);
+                            progress.Report(previous);
                         }
                     }
-                    else if(line.StartsWith("BACKEND "))backend=line.Substring(8);
+                    else if(line.StartsWith("BACKEND "))
+                    {
+                        backend=line.Substring(8);
+                        if(backend=="cpu" && previous>=0) progress.Report(previous);
+                    }
                     else if(line.StartsWith("DONE "))size=line.Substring(5);
                     else if(line.StartsWith("ERR "))
                     {

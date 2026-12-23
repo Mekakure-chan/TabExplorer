@@ -126,6 +126,7 @@ namespace TabExplorer
                     {
                         var job=queue[j];
                         string mode=methodNames[Array.IndexOf(modes,job.Mode)]+"　"+job.Scale+"倍　"+job.Type.ToUpperInvariant();
+                        if(j==0 && job.Cpu) mode+="　CPUで処理中　"+job.Percent.ToString("0.##")+"%";
                         line.ShowLine(j==0 && !enhance.Preparing?enhance.Progress+"%":"待機",Path.GetFileName(job.Path),mode,
                             j==0?ExplorerColors.Accent:ExplorerColors.SecondaryInk,job.Path,job.Path);
                     }

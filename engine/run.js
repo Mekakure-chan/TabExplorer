@@ -2,8 +2,16 @@
 import {detectImageType,validateInput,outputDimensions} from './lib/core';
 import {reconstruct} from './lib/quality';
 const send=s=>window.chrome.webview.postMessage(s);
-let last=-1;
-function progress(n){n=Math.floor(n);if(n>last){send('P '+n);last=n}}
+let last=-1, lastSent=0;
+// A slow AI tile is real progress even if the whole percentage hasn't changed.
+// Keep the existing update rate for quick tiles and the non-AI stages.
+function progress(n, tile=false){
+ const value=tile?Math.floor(n*100)/100:Math.floor(n);
+ if(value<=last)return;
+ const now=performance.now();
+ if(Math.floor(value)===Math.floor(last) && now-lastSent<1000)return;
+ send('P '+value);last=value;lastSent=now;
+}
 async function run(){
  const params=new URLSearchParams(location.search), mode=params.get('mode'), scale=Number(params.get('scale')), type='image/'+params.get('type');
  let input=await new Promise(resolve=>{
@@ -31,7 +39,7 @@ async function run(){
  const signal=new AbortController().signal;
  const ai=mode!=='resize';
  const base=await reconstruct(pixels,w,h,scale,signal,n=>progress(n*(ai?12:90)));
- if(ai)await upscale(source,pixels,base,scale,signal,n=>progress(12+76*n),mode);
+ if(ai)await upscale(source,pixels,base,scale,signal,n=>progress(12+76*n,true),mode);
  source.width=source.height=0;
  const output=document.createElement('canvas');
  output.width=size.width;output.height=size.height;

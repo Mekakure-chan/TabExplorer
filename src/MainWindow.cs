@@ -1963,7 +1963,7 @@ async void Delete()
                 result.Input=change.Map(result.Input);
                 result.Output=change.Map(result.Output);
             }
-            if(queue.Count>0)SumiProgress(enhance.Progress);
+            if(queue.Count>0)SumiProgress();
             else if(refreshSumiPopup!=null)refreshSumiPopup();
             string displayed = Active.Tab.Path;
             // Publish the new exclusions before any pane starts reading the new paths.
