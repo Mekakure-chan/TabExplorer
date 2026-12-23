@@ -26,6 +26,35 @@ namespace TabExplorer
             await closed.Task;
         }
 
+        static void CheckPaneTabLabels(Font font, string dir)
+        {
+            string prefix = "2026年度_長期制作プロジェクト_クライアント確認用_高解像度データ_";
+            var tabs = Enumerable.Range(1,16).Select(i => {
+                string n = i.ToString("00");
+                if (i <= 8) return new FolderTab(Path.Combine(dir, prefix + "第" + n + "回"));
+                if (i <= 12) return new FolderTab(Path.Combine(dir, prefix + n + "月", "納品"));
+                return new FolderTab(Path.Combine(dir, "照合用")) { Filter = "展示用ポスター_書き出しデータ_" + n };
+            }).ToArray();
+            var places = Pane.DistinctPlaces(tabs, false);
+            var compact = Pane.DistinctPlaces(tabs, true);
+            Assert(compact.Count == 4 && compact[tabs[8]] == "09月" && compact[tabs[11]] == "12月",
+                "pane captions distinguish identical folder names without repeating identical paths");
+            Assert(tabs[8].Title == "納品" && Pane.DistinctPlaces(new[]{tabs[8]},true).Count == 0,
+                "pane label never changes the folder name and disappears for a single tab");
+            foreach (int width in new[]{380,850})
+            {
+                var captions = tabs.Select(t => Pane.MenuCaption(t, places.ContainsKey(t) ? places[t] : "", font, width)).ToArray();
+                Assert(captions.Distinct().Count() == 16 && captions[0].EndsWith("第01回") &&
+                    captions[8].EndsWith("09月") && captions[15].EndsWith("16]"),
+                    "pane menu retains distinct title, location and filter endings at width " + width);
+            }
+            Assert(FolderButton.CompactQuery(tabs[14].Filter) == "15" && FolderButton.CompactQuery("春") == "春" &&
+                FolderButton.CompactQuery("番号12345") == "" && FolderButton.CompactQuery("photo") == "",
+                "compact filter keeps small queries and complete numbers only");
+            var emoji = String.Concat(Enumerable.Repeat("📁", 20));
+            Assert(Pane.ShortLabel(emoji, 8) == "📁📁📁📁📁…📁📁", "pane labels preserve UTF16 pairs");
+        }
+
         static async Task CheckManyTabs()
         {
             string dir = Directory.CreateDirectory(Path.Combine(root, "tab-search")).FullName;
@@ -57,6 +86,7 @@ namespace TabExplorer
                 w.Show();
                 w.Activate();
                 await Until(() => w.Active != null, 5000, "restored window initialized");
+                CheckPaneTabLabels(w.Font, dir);
                 var pane = w.Panes[3];
                 var single = w.Panes[2];
                 var moved = single.Tab;

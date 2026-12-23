@@ -110,17 +110,30 @@ namespace TabExplorer
         // Keep the keyboard target distinct even while the search field has focus.
         void DrawResult(object sender, DrawListViewSubItemEventArgs e)
         {
-            if (!e.Item.Selected || results.Focused || SystemInformation.HighContrast)
+            if (SystemInformation.HighContrast)
             {
                 e.DrawDefault = true;
                 return;
             }
             var box = e.Bounds;
             if (box.Width <= 0) return;
-            using (var fill = new SolidBrush(ExplorerColors.Accent)) e.Graphics.FillRectangle(fill, box);
+            var cell = box;
             box.Inflate(-LogicalToDeviceUnits(e.ColumnIndex == 0 ? 3 : 5), 0);
+            // Keep the actual subitem text intact for accessibility and selection details.
+            string original = e.SubItem.Text;
+            string fitted = e.ColumnIndex == 0 || box.Width <= 0 || original.Length == 0
+                ? original : Entry.FitName(original, results.Font, box.Width);
+            if (!e.Item.Selected && fitted == original)
+            {
+                e.DrawDefault = true;
+                return;
+            }
+            var style = e.Item.UseItemStyleForSubItems ? e.Item.SubItems[0] : e.SubItem;
+            var back = e.Item.Selected ? ExplorerColors.Accent : style.BackColor;
+            var ink = e.Item.Selected ? ExplorerColors.OnAccent : style.ForeColor;
+            using (var fill = new SolidBrush(back)) e.Graphics.FillRectangle(fill, cell);
             if (box.Width > 0)
-                TextRenderer.DrawText(e.Graphics, e.SubItem.Text, results.Font, box, ExplorerColors.OnAccent,
+                TextRenderer.DrawText(e.Graphics, fitted, results.Font, box, ink,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
                     TextFormatFlags.NoPrefix);
         }
@@ -283,9 +296,14 @@ namespace TabExplorer
         // Within each set of same-name tabs, show only as much of the parent path as distinguishes it.
         internal static Dictionary<FolderTab, string> LocationLabels(Pane[] panes)
         {
+            return LocationLabelsForTabs(panes.SelectMany(p => p.State.Tabs));
+        }
+
+        internal static Dictionary<FolderTab, string> LocationLabelsForTabs(IEnumerable<FolderTab> tabs)
+        {
             var labels = new Dictionary<FolderTab, string>();
             var comparer = StringComparer.OrdinalIgnoreCase;
-            foreach (var group in panes.SelectMany(p => p.State.Tabs).GroupBy(t => t.Title, comparer))
+            foreach (var group in tabs.GroupBy(t => t.Title, comparer))
             {
                 var parents = group.ToDictionary(t => t, t =>
                     String.IsNullOrEmpty(t.Alias) ? Path.GetDirectoryName(FolderAddress.TrimEndSeparators(t.Path)) ?? t.Path :

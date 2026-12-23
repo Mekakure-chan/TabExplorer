@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Drawing;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -79,8 +80,47 @@ namespace TabExplorer
         internal static string ShortLabel(string value, int length)
         {
             if (value.Length <= length) return value;
-            if (Char.IsHighSurrogate(value[length-1])) length--;
-            return value.Substring(0,length) + "…";
+            var starts = System.Globalization.StringInfo.ParseCombiningCharacters(value);
+            if (starts.Length <= length) return value;
+            int tail = Math.Max(1, length / 3);
+            return value.Substring(0, starts[length - tail - 1]) + "…" + value.Substring(starts[starts.Length - tail]);
+        }
+
+        // Use the same distinguishing paths as tab search. Identical paths need
+        // only the filter, and a shared prefix adds little on a narrow strip.
+        internal static Dictionary<FolderTab,string> DistinctPlaces(IEnumerable<FolderTab> tabs, bool compact)
+        {
+            var places = new Dictionary<FolderTab,string>();
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            foreach (var group in tabs.GroupBy(t => t.Title, comparer))
+            {
+                var first = group.First();
+                if (group.All(t => comparer.Equals(t.Path, first.Path))) continue;
+                var labels = TabSearch.LocationLabelsForTabs(group);
+                string sample = labels[first];
+                int skip = 0;
+                if (compact)
+                {
+                    int limit = labels.Values.Min(p => p.Length) - 1;
+                    for (int i = 0; i < limit && labels.Values.All(p => p[i] == sample[i]); i++)
+                        if ("_- 　\\".IndexOf(sample[i]) >= 0) skip = i + 1;
+                }
+                foreach (var pair in labels)
+                    places[pair.Key] = compact ? ShortLabel(pair.Value.Substring(skip), 8) : pair.Value;
+            }
+            return places;
+        }
+        internal static string MenuCaption(FolderTab tab, string place, Font font, int limit)
+        {
+            string title = ShortLabel(tab.Title, 32);
+            string where = String.IsNullOrEmpty(place) ? "" : "　—　" + ShortLabel(place, 22);
+            string filter = String.IsNullOrEmpty(tab.Filter) ? "" : "　[" + ShortLabel(tab.Filter, 16) + "]";
+            string text = title + where + filter;
+            if (TextRenderer.MeasureText(text, font).Width <= limit) return text;
+            int part = Math.Max(1, limit / (1 + (where.Length > 0 ? 1 : 0) + (filter.Length > 0 ? 1 : 0)));
+            return Entry.FitName(tab.Title, font, part) +
+                   (where.Length == 0 ? "" : "　—　" + Entry.FitName(place, font, Math.Max(1, part - font.Height*3))) +
+                   (filter.Length == 0 ? "" : "　[" + Entry.FitName(tab.Filter, font, Math.Max(1, part - font.Height*2)) + "]");
         }
         void ShowPaneTabs()
         {
@@ -89,25 +129,20 @@ namespace TabExplorer
             menu.Font = Font;
             menu.ShowImageMargin = false;
             menu.ShowCheckMargin = true;
-            var locations = TabSearch.LocationLabels(new[]{this});
-            var names = State.Tabs.ToLookup(t => t.Title, StringComparer.OrdinalIgnoreCase);
+            var locations = DistinctPlaces(State.Tabs, false);
             int limit = Math.Max(100, Screen.FromControl(tabList).WorkingArea.Width - LogicalToDeviceUnits(170));
             int slot = 0;
             foreach (var tab in State.Tabs)
             {
                 slot++;
-                string caption = ShortLabel(tab.Title, 32);
-                if (names[tab.Title].Count() > 1)
-                    caption += "　—　" + ShortLabel(locations[tab], 22);
-                string extra = String.IsNullOrEmpty(tab.Filter) ? "" : "　[" + ShortLabel(tab.Filter, 14) + "]";
+                string place;
+                locations.TryGetValue(tab, out place);
+                string label = MenuCaption(tab, place, Font, limit);
                 string hint = tab.Pinned ? "ピン留め" : "";
                 int key = slot <= 8 ? slot : slot == State.Tabs.Count ? 9 : 0;
                 if (key > 0) hint += (hint == "" ? "" : "　") + "Ctrl+" + key;
-                string label = caption + extra;
-                while (label.Length > 2 && TextRenderer.MeasureText(label, Font).Width > limit)
-                    label = ShortLabel(label, label.Length - 2);
                 var item = new ToolStripMenuItem(label.Replace("&","&&")) {
-                    Checked = tab == Tab, ToolTipText = tab.Path + (extra.Length == 0 ? "" : "\n絞り込み　" + tab.Filter), ShortcutKeyDisplayString = hint,
+                    Checked = tab == Tab, ToolTipText = tab.Path + (String.IsNullOrEmpty(tab.Filter) ? "" : "\n絞り込み　" + tab.Filter), ShortcutKeyDisplayString = hint,
                     BackColor = TabPalette.Fill(tab.TabColor, ExplorerColors.Surface), ForeColor = ExplorerColors.Ink
                 };
                 item.Click += (s,e) => { if (State.Tabs.Contains(tab)) SelectTab(tab); };

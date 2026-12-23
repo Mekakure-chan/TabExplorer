@@ -626,9 +626,9 @@ namespace TabExplorer
                 tab.Pinned ? "ピン留め" : "", tab.ShowHidden ? "隠し項目を表示中" : "", String.IsNullOrEmpty(tab.Filter) ? "" : "絞り込み「" + tab.Filter + "」" }
                 .Where(part => !String.IsNullOrEmpty(part)));
         }
-        void SetTabCaption(Button button, FolderTab tab)
+        void SetTabCaption(Button button, FolderTab tab, string caption = null)
         {
-            button.Text = tab.Title;
+            if (caption != null) button.Text = caption;
             button.AccessibleDescription = TabDescription(tab);
             int extra = LogicalToDeviceUnits((tab.Pinned ? 14 : 0) + (tab.TabColor == 0 ? 0 : 13));
             button.Padding = new Padding(LogicalToDeviceUnits(5) + extra, 0, LogicalToDeviceUnits(3), 0);
@@ -791,6 +791,7 @@ namespace TabExplorer
             {
                 var buttons = strip.Controls.OfType<Button>().Where(b => b.Tag is FolderTab)
                                    .ToDictionary(b => (FolderTab)b.Tag);
+                var places = DistinctPlaces(State.Tabs, true);
                 var existingTabs = new HashSet<FolderTab>(State.Tabs);
                 recentTabs.RemoveAll(t => !existingTabs.Contains(t));
                 TrackCurrentTab();
@@ -809,9 +810,11 @@ namespace TabExplorer
                         button = CreateTabButton(tab);
                         strip.Controls.Add(button);
                     }
-                    if (button.AccessibleName != tab.Path || button.Text != tab.Title ||
+                    string place;
+                    string caption = places.TryGetValue(tab, out place) ? tab.Title + " · " + place : tab.Title;
+                    if (button.AccessibleName != tab.Path || button.Text != caption ||
                         button.AccessibleDescription != TabDescription(tab))
-                        SetTabCaption(button, tab);
+                        SetTabCaption(button, tab, caption);
                     StyleTab(button, tab);
                     if (strip.Controls.GetChildIndex(button) != i) strip.Controls.SetChildIndex(button, i);
                 }

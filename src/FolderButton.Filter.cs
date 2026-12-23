@@ -10,7 +10,16 @@ namespace TabExplorer
         internal string FilterText { get; private set; }
         internal int PreferredFilterWidth { get; private set; }
         // Keep the wrap calculation independent of the current pane size.
-        // A compact badge shows a funnel instead of an unreadable fragment.
+        // The narrow variant can also fit a short query or a trailing sequence number.
+        string compactLabel, fittedLabel;
+        int fittedWidth = -1;
+        internal static string CompactQuery(string text)
+        {
+            if (text.Length <= 3) return text;
+            int start = text.Length;
+            while (start > 0 && Char.IsDigit(text[start - 1])) start--;
+            return start > 0 && text.Length - start <= 3 ? text.Substring(start) : "";
+        }
         internal bool CompactFilter;
         internal int FilterWidth
         {
@@ -32,6 +41,8 @@ namespace TabExplorer
         internal void SetFilter(string value, Font emphasis)
         {
             FilterText = value ?? "";
+            compactLabel = CompactQuery(FilterText);
+            fittedWidth = -1;
             PreferredFilterWidth = 0;
             if (FilterText.Length == 0) return;
             int width = TextRenderer.MeasureText(FilterText, emphasis, Size.Empty,
@@ -47,16 +58,24 @@ namespace TabExplorer
                 FilterWidth - LogicalToDeviceUnits(3), h);
             Chrome.Fill(g, badge, Current ? ExplorerColors.Selected : ExplorerColors.Surface, LogicalToDeviceUnits(5));
             bool compact = FilterWidth <= LogicalToDeviceUnits(42);
-            if (!compact)
+            var label = Rectangle.FromLTRB(badge.Left + LogicalToDeviceUnits(3), badge.Top,
+                badge.Right - LogicalToDeviceUnits(18), badge.Bottom);
+            if (label.Width != fittedWidth)
             {
-                var label = Rectangle.FromLTRB(badge.Left + LogicalToDeviceUnits(5), badge.Top,
-                    badge.Right - LogicalToDeviceUnits(20), badge.Bottom);
-                TextRenderer.DrawText(g, FilterText, Font, label, ExplorerColors.Ink,
+                fittedWidth = label.Width;
+                fittedLabel = compact ? (compactLabel.Length > 0 && TextRenderer.MeasureText(g, compactLabel,
+                    Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
+                    TextFormatFlags.SingleLine).Width <= label.Width ? compactLabel : "")
+                    : Entry.FitName(FilterText, Font, label.Width, true);
+            }
+            if (!String.IsNullOrEmpty(fittedLabel))
+            {
+                TextRenderer.DrawText(g, fittedLabel, Font, label, ExplorerColors.Ink,
                     TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.HorizontalCenter);
             }
             var state = g.Save();
-            int x = compact ? badge.Left + (badge.Width - LogicalToDeviceUnits(11)) / 2
+            int x = String.IsNullOrEmpty(fittedLabel) ? badge.Left + (badge.Width - LogicalToDeviceUnits(11)) / 2
                             : badge.Right - LogicalToDeviceUnits(16);
             g.TranslateTransform(x, Height / 2 - LogicalToDeviceUnits(5));
             float scale = LogicalToDeviceUnits(11) / 12f;
