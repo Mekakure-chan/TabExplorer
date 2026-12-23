@@ -58,6 +58,12 @@ namespace TabExplorer
                         if (!SystemInformation.HighContrast && SelectedIndices.Contains(index))
                         {
                             bool current = Focused && FocusIndex == index;
+                            // Retain the native text, icons and focus cue. Windows 11's
+                            // default selected background is almost white in some themes.
+                            int alpha = current ? 55 : Focused ? 34 : 19;
+                            using (var tint = new SolidBrush(Color.FromArgb(alpha, ExplorerColors.Accent)))
+                                g.FillRectangle(tint, draw.Left, draw.Top, draw.Right - draw.Left,
+                                                draw.Bottom - draw.Top - 1);
                             using (var mark = new SolidBrush(ExplorerColors.Accent))
                                 g.FillRectangle(mark, draw.Left, draw.Top, LogicalToDeviceUnits(current ? 4 : 2),
                                                 draw.Bottom - draw.Top - 1);

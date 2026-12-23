@@ -368,6 +368,26 @@ namespace TabExplorer
                 File.Delete(changed);
                 Directory.CreateDirectory(changed);
                 Assert(!snapshot.MatchesRecycleFile(changed), "replacement folder cannot bypass review");
+                string common = "年末特集_同一案件_正式提出用データ_関係者確認済み_改訂後_最終_";
+                var numbered = new[] { new Entry { Name = common + "01.txt", Kind = "TXT" },
+                                       new Entry { Name = common + "02.txt", Kind = "TXT" } };
+                using (var review = new RecycleReview(w.Font, p.Tab.Path, numbered))
+                {
+                    review.Show(w);
+                    try
+                    {
+                        var rows = review.Controls.OfType<ListView>().Single();
+                        rows.Columns[0].Width = 180;
+                        Assert(rows.Items[0].Text.EndsWith("01.txt") && rows.Items[1].Text.EndsWith("02.txt") &&
+                               rows.Items[0].Text.Contains("…") && rows.Items[1].ToolTipText == numbered[1].Name,
+                               "recycle review distinguishes long names and keeps the original in tooltips");
+                        rows.SelectedIndices.Add(1);
+                        Assert(review.Controls.OfType<TextBox>().Any(t => t.Text == numbered[1].Name) &&
+                               review.AcceptButton == review.CancelButton,
+                               "review shows full selected name and keeps cancellation as the default");
+                    }
+                    finally { review.Close(); }
+                }
                 using (var review = new RecycleReview(w.Font, p.Tab.Path, reviewed))
                 {
                     review.Shown += (sender,args) => review.BeginInvoke((Action)(() => {

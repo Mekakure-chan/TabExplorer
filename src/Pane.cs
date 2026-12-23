@@ -50,7 +50,41 @@ namespace TabExplorer
                                Key = key };
         }
     }
-    sealed partial class FileList : ListView
+    class FileNameList : ListView
+    {
+        [DllImport("user32.dll", EntryPoint = "SendMessageW", ExactSpelling = true)]
+        static extern IntPtr TipMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+        // The native ListView will otherwise show the name of whichever row
+        // scrolls under the stationary pointer, even when editing another row.
+        Point? pausedPointer;
+        void SetItemTips(bool enabled)
+        {
+            if (!IsHandleCreated || !ShowItemToolTips || (!enabled && pausedPointer.HasValue)) return;
+            const int GetToolTips = 0x104E, ActivateTip = 0x0401;
+            IntPtr tip = TipMessage(Handle, GetToolTips, IntPtr.Zero, IntPtr.Zero);
+            if (tip == IntPtr.Zero) return;
+            pausedPointer = enabled ? (Point?)null : Cursor.Position;
+            TipMessage(tip, ActivateTip, enabled ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero);
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keys)
+        {
+            SetItemTips(false);
+            return base.ProcessCmdKey(ref msg, keys);
+        }
+        protected override void WndProc(ref Message m)
+        {
+            const int KeyDown = 0x0100, MouseWheel = 0x020A, VerticalScroll = 0x0115;
+            const int MouseMoveMessage = 0x0200, KillFocus = 0x0008;
+            if (m.Msg == KeyDown || m.Msg == MouseWheel || m.Msg == VerticalScroll || m.Msg == KillFocus)
+                SetItemTips(false);
+            else if (m.Msg == MouseMoveMessage && pausedPointer.HasValue && Cursor.Position != pausedPointer.Value)
+                SetItemTips(true);
+            base.WndProc(ref m);
+        }
+    }
+
+    sealed partial class FileList : FileNameList
     {
         // LVM_SETITEMSTATE with index -1 updates the entire virtual list in one notification.
         [StructLayout(LayoutKind.Sequential)]

@@ -177,6 +177,20 @@ namespace TabExplorer
             int height = nameBox.PreferredHeight;
             int top = Math.Max(0, Math.Min(bounds.Height - height, rect.Top + (rect.Height - height) / 2));
             left = Math.Max(0, Math.Min(bounds.Width - width, left));
+            if (!Tab.Pictures)
+            {
+                // Do not leave a fragment of a date, file type or size beside the editor.
+                int edge = List.GetItemRect(index).Left;
+                foreach (ColumnHeader column in List.Columns)
+                {
+                    edge += column.Width;
+                    if (edge >= left + width)
+                    {
+                        if (column.Index > 0) width = Math.Min(bounds.Width, edge) - left;
+                        break;
+                    }
+                }
+            }
             nameBox.SetBounds(left, top, width, height);
             if (!nameHint.Visible) return;
             int w = Math.Min(bounds.Width, TextRenderer.MeasureText(nameHint.Text, List.Font).Width + padding);

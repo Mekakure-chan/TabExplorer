@@ -65,7 +65,7 @@ namespace TabExplorer
             int folders = entries.Count(e => e.Folder);
             int hidden = entries.Count(e => e.Hidden);
             var heading = new Label { Dock = DockStyle.Top, Height = 30, TextAlign = ContentAlignment.MiddleLeft,
-                Text = String.Format("一覧の {0:N0} 件すべてをごみ箱に移動しますか？", entries.Length) };
+                Text = String.Format("選択した {0:N0} 件をごみ箱に移動しますか？", entries.Length) };
             var counts = new Label { Dock = DockStyle.Top, Height = 27, TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = hidden > 0 ? ExplorerColors.ErrorInk : ExplorerColors.SecondaryInk,
                 Text = String.Format("フォルダー {0:N0} 件　ファイル {1:N0} 件", folders, entries.Length - folders) +
@@ -73,17 +73,20 @@ namespace TabExplorer
             var source = new TextBox { Text = folder, ReadOnly = true, Dock = DockStyle.Top,
                 BackColor = ExplorerColors.Toolbar, ForeColor = ExplorerColors.Ink, AccessibleName = "対象の場所",
                 BorderStyle = BorderStyle.FixedSingle, TabIndex = 2 };
-            var list = new ListView { View = View.Details, Dock = DockStyle.Fill, VirtualMode = true,
+            var list = new FileNameList { View = View.Details, Dock = DockStyle.Fill, VirtualMode = true,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable, BorderStyle = BorderStyle.FixedSingle,
-                MultiSelect = false, FullRowSelect = true, TabIndex = 1,
+                MultiSelect = false, FullRowSelect = true, ShowItemToolTips = true, TabIndex = 1,
                 AccessibleName = "ごみ箱に移動するすべての項目" };
             list.Columns.Add("名前");
             list.Columns.Add("種類", 100);
             list.Columns.Add("サイズ", 98, HorizontalAlignment.Right);
             list.RetrieveVirtualItem += (s,e) => {
                 var entry = entries[e.ItemIndex];
-                e.Item = new ListViewItem(new[] { entry.Caption, entry.Folder ? "フォルダー" :
+                int width = Math.Max(1, list.Columns[0].Width - LogicalToDeviceUnits(12));
+                string caption = Entry.FitName(entry.Caption, list.Font, width);
+                e.Item = new ListViewItem(new[] { caption, entry.Folder ? "フォルダー" :
                     (entry.Kind.Length == 0 ? "ファイル" : entry.Kind), entry.Folder ? "—" : Pane.DisplaySize(entry.Size) });
+                if (caption != entry.Caption) e.Item.ToolTipText = entry.Caption;
             };
             list.VirtualListSize = entries.Length;
             var name = new TextBox { ReadOnly = true, Dock = DockStyle.Bottom, TabIndex = 3,
@@ -92,6 +95,8 @@ namespace TabExplorer
             list.SelectedIndexChanged += (s,e) => {
                 name.Text = list.SelectedIndices.Count == 0 ? "行を選ぶと、ここに名前を表示します" :
                     entries[list.SelectedIndices[0]].Name;
+                name.Select(name.TextLength, 0);
+                name.ScrollToCaret();
             };
             name.Text = "行を選ぶと、ここに名前を表示します";
             Action fit = () => {
