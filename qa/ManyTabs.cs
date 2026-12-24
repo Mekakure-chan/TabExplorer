@@ -105,6 +105,21 @@ namespace TabExplorer
                 Assert(!grouped.GroupFolded && member.Visible && !pane.State.Tabs[4].GroupFolded,"expand non-adjacent tabs");
                 header.PerformClick();
                 Assert(!member.Visible && pane.State.Index==32,"fold preserves selected tab");
+                var other=pane.State.Tabs[32];
+                other.GroupName="資料";
+                pane.RenderTabs();
+                var unchanged=pane.State.Tabs.ToArray();
+                pane.SetGroupVisibility(false,"制作チーム");
+                Assert(!grouped.GroupFolded && other.GroupFolded && pane.Tab==other &&
+                    rail.Controls.OfType<Button>().Single(b=>b.Tag==other).Visible,"isolate group keeps active visible");
+                pane.SetGroupVisibility(true);
+                Assert(!other.GroupFolded && !grouped.GroupFolded,"expand pane groups");
+                pane.SetGroupVisibility(false);
+                Assert(other.GroupFolded && grouped.GroupFolded && unchanged.SequenceEqual(pane.State.Tabs),
+                    "fold pane groups retains order");
+                other.GroupName="";
+                other.GroupFolded=false;
+                pane.RenderTabs();
                 using(var editTimer=new Timer { Interval=70 })
                 {
                     editTimer.Tick+=(s,e)=>{
@@ -466,6 +481,25 @@ namespace TabExplorer
                 pane.MoveTabHere(pane, order[3], 3);
                 pane.SelectTab(wanted);
                 Assert(pane.State.Tabs.SequenceEqual(order), "tab order recovered after reordering and reopening");
+                pane.SelectTab(order[1]);
+                order[1].GroupName=order[2].GroupName="グループ";
+                pane.RenderTabs();
+                var activeBefore=pane.Tab;
+                var previousBefore=pane.PreviousTab;
+                pane.OpenInBackground(order[6].Path);
+                pane.OpenInBackground(order[7].Path);
+                var firstBehind=pane.State.Tabs[3];
+                var nextBehind=pane.State.Tabs[4];
+                Assert(pane.Tab==activeBefore && pane.PreviousTab==previousBefore &&
+                    firstBehind.Path==order[6].Path && nextBehind.Path==order[7].Path &&
+                    String.IsNullOrEmpty(firstBehind.GroupName) && !firstBehind.Pinned,
+                    "background tabs follow group in click order without switching");
+                pane.CloseTab(firstBehind);
+                pane.CloseTab(nextBehind);
+                order[1].GroupName=order[2].GroupName="";
+                pane.RenderTabs();
+                pane.SelectTab(wanted);
+                Assert(pane.State.Tabs.SequenceEqual(order),"background tabs close without changing original order");
                 var destination = w.Panes[0];
                 var peerTab = destination.Tab;
                 peerTab.GroupName = "まとめ";

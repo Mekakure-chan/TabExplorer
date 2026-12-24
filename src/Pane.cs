@@ -475,8 +475,10 @@ namespace TabExplorer
                 else if (e.KeyCode >= Keys.PageUp && e.KeyCode <= Keys.Down)
                     nextAfterRemoval = previousAfterRemoval = null;
             };
+            string middleFolder=null;
             List.MouseDown += (s, e) =>
             {
+                middleFolder=e.Button==MouseButtons.Middle?FolderAt(e.Location):null;
                 EndReview();
                 nextAfterRemoval = previousAfterRemoval = null;
                 host.ActivatePane(this);
@@ -495,6 +497,10 @@ namespace TabExplorer
             };
             List.MouseUp += (s, e) =>
             {
+                string path=middleFolder;
+                middleFolder=null;
+                if(e.Button==MouseButtons.Middle && path!=null && path==FolderAt(e.Location))
+                    OpenInBackground(path);
                 if (e.Button == MouseButtons.Right)
                     ContextAt(List.PointToScreen(e.Location), (ModifierKeys & Keys.Shift) != 0);
             };
@@ -536,6 +542,12 @@ namespace TabExplorer
             strip.Controls.Add(addTab);
             InstallOverflowTools();
             RenderTabs();
+        }
+        string FolderAt(Point point)
+        {
+            var item=List.GetItemAt(point.X,point.Y);
+            return item!=null && item.Index>=0 && item.Index<rows.Length && rows[item.Index].Folder
+                ? rows[item.Index].Path : null;
         }
         int DropFolder(DragEventArgs e)
         {
@@ -819,6 +831,7 @@ namespace TabExplorer
         void TrackCurrentTab()
         {
             if (recentTabs.Count != 0 && recentTabs[0] == Tab) return;
+            backgroundTail=null;
             recentTabs.Remove(Tab);
             recentTabs.Insert(0, Tab);
             if (recentTabs.Count > 16) recentTabs.RemoveAt(16);
@@ -1086,6 +1099,7 @@ namespace TabExplorer
         }
         void DetachOpenTab(int index)
         {
+            backgroundTail=null;
             AdjustClosedSlots(index, -1);
             State.Tabs.RemoveAt(index);
         }
@@ -1620,6 +1634,29 @@ namespace TabExplorer
                 .Where(i => i >= 0 && i < rows.Length && rows[i].Folder)
                 .Select(i => rows[i].Path);
         }
+        WeakReference<FolderTab> backgroundTail;
+        internal void OpenInBackground(string path)
+        {
+            if(!Live || EditingName || EditingFolder || host.MovingTab!=null)return;
+            var source=Tab;
+            int slot=State.Index+1;
+            // Do not split adjacent members of a group or hide the new tab inside a fold.
+            if(!String.IsNullOrEmpty(source.GroupName))
+                while(slot<State.Tabs.Count && State.Tabs[slot].GroupName==source.GroupName)slot++;
+            FolderTab last;
+            if(backgroundTail!=null && backgroundTail.TryGetTarget(out last))
+            {
+                int tail=State.Tabs.IndexOf(last);
+                if(tail>=slot && String.IsNullOrEmpty(last.GroupName))slot=tail+1;
+            }
+            var tab=source.NewWithView(path);
+            tab.Opener=new WeakReference<FolderTab>(source);
+            InsertOpenTab(slot,tab);
+            backgroundTail=new WeakReference<FolderTab>(tab);
+            RenderTabs();
+            host.Dirty();
+            host.TabHint("背面のタブで開きました　"+tab.Title,"背面のタブで開きました");
+        }
         internal void OpenFolders(string[] paths)
         {
             if (paths.Length == 0) return;
@@ -1811,6 +1848,7 @@ namespace TabExplorer
         }
         void ClearRows()
         {
+            backgroundTail=null;
             CloseFolderBar();
             CancelNameClick();
             CloseNameBox(EditingName);

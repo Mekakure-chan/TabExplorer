@@ -52,7 +52,10 @@ namespace TabExplorer
                 b=new GroupButton { FlatStyle=FlatStyle.Flat, TabStop=false, UseMnemonic=false,
                     Cursor=Cursors.Hand, AutoEllipsis=true, AccessibleName="グループ "+name };
                 b.FlatAppearance.BorderSize=0;
-                b.Click+=(s,e)=>ToggleGroup(name);
+                b.Click+=(s,e)=>{
+                    if(ModifierKeys==Keys.Shift && groups.Count>1)SetGroupVisibility(false,name);
+                    else ToggleGroup(name);
+                };
                 Point start=Point.Empty;
                 bool armed=false;
                 b.MouseDown+=(s,e)=>{start=e.Location;armed=e.Button==MouseButtons.Left;};
@@ -68,14 +71,34 @@ namespace TabExplorer
                 b.MouseUp+=(s,e)=>{
                     if(e.Button!=MouseButtons.Right || !groups.ContainsKey(name))return;
                     host.ActivatePane(this);
-                    var m=host.CreatePopupMenu(true);
+                    var m=host.CreatePopupMenu();
+                    m.Font=Font;
+                    m.ShowImageMargin=false;
+                    m.ShowCheckMargin=true;
                     m.Items.Add("グループを編集…",null,(a,z)=>EditGroup(name,null));
+                    if(groups.Count>1)
+                    {
+                        var batch=new ToolStripMenuItem("この枠のグループ表示");
+                        batch.DropDownItems.Add(new ToolStripMenuItem("このグループだけ展開",null,
+                            (a,z)=>SetGroupVisibility(false,name)){ShortcutKeyDisplayString="Shift+クリック"});
+                        batch.DropDownItems.Add("すべて折りたたむ",null,(a,z)=>SetGroupVisibility(false));
+                        batch.DropDownItems.Add("すべて展開",null,(a,z)=>SetGroupVisibility(true));
+                        m.Items.Add(batch);
+                    }
                     m.Items.Add("グループを解除",null,(a,z)=>Ungroup(name));
                     m.Items.Add(new ToolStripSeparator());
+                    var locations=DistinctPlaces(groups[name],false);
+                    int limit=Math.Min(LogicalToDeviceUnits(540),Math.Max(120,Screen.FromControl(b).WorkingArea.Width-LogicalToDeviceUnits(160)));
                     foreach(var member in groups[name])
                     {
                         var t=member;
-                        var item=new ToolStripMenuItem(ShortLabel(t.Title,36).Replace("&","&&")){Checked=t==Tab,ToolTipText=t.Path};
+                        string place;
+                        locations.TryGetValue(t,out place);
+                        var item=new ToolStripMenuItem(MenuCaption(t,place,Font,limit).Replace("&","&&")){
+                            Checked=t==Tab, ToolTipText=t.Path+(String.IsNullOrEmpty(t.Filter)?"":"\n絞り込み　"+t.Filter),
+                            ShortcutKeyDisplayString=t.Pinned?"ピン留め":"",
+                            BackColor=TabPalette.Fill(t.TabColor,ExplorerColors.Surface), ForeColor=ExplorerColors.Ink
+                        };
                         item.Click+=(a,z)=>{if(State.Tabs.Contains(t))SelectTab(t);};
                         m.Items.Add(item);
                     }
@@ -91,9 +114,19 @@ namespace TabExplorer
             b.Margin=addTab.Margin;
             b.Height=addTab.Height;
             b.Ideal=TextRenderer.MeasureText(b.Text,b.Font).Width+LogicalToDeviceUnits(14);
-            paths.SetToolTip(b,name+"　"+groups[name].Count+" タブ\nクリックで開閉、ドラッグで別枠にまとめて移動、右クリックで編集・タブ選択");
+            paths.SetToolTip(b,name+"　"+groups[name].Count+" タブ\nクリックで開閉、ドラッグで別枠にまとめて移動、右クリックで編集・タブ選択"+
+                (groups.Count>1?"\nShift+クリックでこのグループだけ展開":""));
             if(strip.Controls.GetChildIndex(b)!=pos)strip.Controls.SetChildIndex(b,pos);
             pos++;
+        }
+        internal void SetGroupVisibility(bool expandAll,string only=null)
+        {
+            if(only!=null && !groups.ContainsKey(only))return;
+            foreach(var pair in groups)
+                foreach(var t in pair.Value)t.GroupFolded=!expandAll && pair.Key!=only;
+            RenderTabs();
+            host.Dirty();
+            FocusFiles();
         }
         void ToggleGroup(string name)
         {
