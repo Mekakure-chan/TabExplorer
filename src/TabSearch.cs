@@ -363,7 +363,7 @@ namespace TabExplorer
                     bool include=true;
                     foreach(string word in words)
                     {
-                        if(tab.Path.IndexOf(word,match)>=0 || title.IndexOf(word,match)>=0) continue;
+                        if(tab.Path.IndexOf(word,match)>=0 || title.IndexOf(word,match)>=0 || (tab.GroupName ?? "").IndexOf(word,match)>=0) continue;
                         if((word.StartsWith("枠") && pane.StartsWith(word,StringComparison.Ordinal)) ||
                            pane.EndsWith("  "+word,StringComparison.Ordinal) ||
                            (tab == initial && word=="操作中") ||
@@ -381,6 +381,7 @@ namespace TabExplorer
                         words.Any(word => title.IndexOf(word, match) >= 0) ? 2 : 3;
                     var flags = new List<string>();
                     if (tab == initial) flags.Add("操作中");
+                    if (!String.IsNullOrEmpty(tab.GroupName)) flags.Add(tab.GroupName);
                     if (tab.Pinned) flags.Add("ピン留め");
                     if (tab.TabColor != 0) flags.Add(TabPalette.Names[tab.TabColor]);
                     if (!String.IsNullOrEmpty(tab.Filter)) flags.Add("絞り込み「" + tab.Filter + "」");

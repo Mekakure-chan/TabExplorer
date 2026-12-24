@@ -68,6 +68,12 @@ namespace TabExplorer
                 string folder = Directory.CreateDirectory(Path.Combine(dir, "分類" + i, name)).FullName;
                 state.Tabs.Add(new FolderTab(folder) { Pinned = i == 18 });
             }
+            Assert(DriveHealth.FromCode(0).State=="正常" && !DriveHealth.FromCode(0).Alert &&
+                DriveHealth.FromCode(1).State=="注意" && DriveHealth.FromCode(1).Alert &&
+                DriveHealth.FromCode(2).State=="異常" && DriveHealth.FromCode(2).Alert &&
+                DriveHealth.FromCode(5).State=="不明", "disk health codes and unknown status");
+            state.Tabs[1].GroupName=state.Tabs[4].GroupName="制作チーム";
+            state.Tabs[1].GroupFolded=state.Tabs[4].GroupFolded=true;
             state.Index = 32;
             saved.Active = 3;
             // A parent-only match appears before a matching tab in physical order.
@@ -88,6 +94,20 @@ namespace TabExplorer
                 await Until(() => w.Active != null, 5000, "restored window initialized");
                 CheckPaneTabLabels(w.Font, dir);
                 var pane = w.Panes[3];
+                var grouped=pane.State.Tabs[1];
+                var rail=pane.Controls.OfType<FlowLayoutPanel>().Single();
+                var header=rail.Controls.OfType<Button>().Single(b=>b.AccessibleName=="グループ 制作チーム");
+                var member=rail.Controls.OfType<Button>().Single(b=>b.Tag==grouped);
+                Assert(grouped.GroupFolded && !member.Visible && header.Visible,"collapsed group reload");
+                var groupCopy=TabSet.Copy(pane.State);
+                Assert(groupCopy[1].GroupName=="制作チーム" && groupCopy[4].GroupFolded,"tab set keeps group and collapse");
+                header.PerformClick();
+                Assert(!grouped.GroupFolded && member.Visible && !pane.State.Tabs[4].GroupFolded,"expand non-adjacent tabs");
+                header.PerformClick();
+                Assert(!member.Visible && pane.State.Index==32,"fold preserves selected tab");
+                foreach(var t in pane.State.Tabs){t.GroupName="";t.GroupFolded=false;}
+                pane.RenderTabs();
+                Assert(header.IsDisposed && member.Visible,"remove group leaves all tabs");
                 var single = w.Panes[2];
                 var moved = single.Tab;
                 var idle = w.Panes[1];

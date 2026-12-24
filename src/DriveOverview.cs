@@ -69,6 +69,20 @@ namespace TabExplorer
             readonly Button close = new Button { Text = "×", AccessibleName = "ドライブ容量を閉じる" };
             readonly Dictionary<string,DriveRow> rows = new Dictionary<string,DriveRow>(StringComparer.OrdinalIgnoreCase);
             string current;
+            int request;
+            async void RefreshHealth()
+            {
+                int id=++request;
+                foreach(var row in rows.Values)row.SetHealth(null,true);
+                var values=await DriveHealth.Read();
+                if(IsDisposed || Disposing || id!=request || host.overview!=this)return;
+                foreach(var pair in rows)
+                {
+                    DriveHealth health=null;
+                    if(values!=null)values.TryGetValue(pair.Key,out health);
+                    pair.Value.SetHealth(health,false);
+                }
+            }
             public DriveOverview(MainWindow owner)
             {
                 host = owner;
@@ -139,7 +153,9 @@ namespace TabExplorer
             internal void RefreshValues()
             {
                 string[] before = rows.Keys.ToArray();
+                int previous=request;
                 host.SyncLetters();
+                if(previous==request)RefreshHealth();
                 foreach (string root in before)
                     if (rows.ContainsKey(root)) host.QuerySpace(root, true);
             }
@@ -176,6 +192,7 @@ namespace TabExplorer
                     title.Text = "ドライブ容量　" + rows.Count + " 件";
                 }
                 finally { list.ResumeLayout(); }
+                RefreshHealth();
                 if (refocus) FocusCurrent();
             }
             internal void Report(string root, Space sample)
@@ -191,6 +208,17 @@ namespace TabExplorer
             readonly string root;
             bool current;
             Space sample;
+            DriveHealth health;
+            bool checking;
+            internal void SetHealth(DriveHealth data,bool loading)
+            {
+                health=data;checking=loading;UpdateValue(sample);
+            }
+            string HealthText(Space value)
+            {
+                if(value==null || value.Free==null || (value.Type!=DriveType.Fixed && value.Type!=DriveType.Removable))return "";
+                return "健康状態　"+(checking?"確認中…":health==null?"取得不可":health.State+health.Detail);
+            }
             int D(int n) { return LogicalToDeviceUnits(n); }
             public DriveRow(MainWindow owner, string drive)
             {
@@ -217,11 +245,13 @@ namespace TabExplorer
                 sample = value;
                 if (value != null)
                 {
-                    Height = value.Free == null || value.DiscSizeOnly ? Math.Max(D(46), Font.Height+D(18)) : Math.Max(D(84), Font.Height*3+D(28));
+                    Height = value.Free == null || value.DiscSizeOnly ? Math.Max(D(46), Font.Height+D(18)) :
+                        Math.Max(D(84), Font.Height*3+D(28)) + (HealthText(value)==""?0:Font.Height+D(4));
                     Enabled = value.Free != null || (value.Type != DriveType.CDRom && value.Type != DriveType.Removable &&
                         value.Unavailable != "取り外し済み");
                 }
-                AccessibleDescription = SpaceInfo(value) +
+                string healthText=HealthText(value);
+                AccessibleDescription = SpaceInfo(value) + (healthText==""?"":"　"+healthText) +
                     (value != null && value.Free != null && !value.DiscSizeOnly ? "　使用率 " + value.Percent + "%" : "");
                 Invalidate();
             }
@@ -257,6 +287,8 @@ namespace TabExplorer
                     TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
                 var value = sample;
                 bool showMeter = value != null && value.Free != null && !value.DiscSizeOnly;
+                string status=HealthText(value);
+                if(status!="")y-=line/2;
                 if (!showMeter) y = (Height-line)/2;
                 var first = new Rectangle(left, y, right-left, line);
                 string free = showMeter ? value.CapacityLabel : SpaceInfo(value);
@@ -303,6 +335,12 @@ namespace TabExplorer
                     var detail = new Rectangle(left, top+h+D(5), first.Width, line);
                     TextRenderer.DrawText(g, "使用 " + value.Used + " / " + value.Total, Font, detail, muted, flags);
                     TextRenderer.DrawText(g, value.Percent + "%", Font, detail, muted, flags | TextFormatFlags.Right);
+                }
+                if(status!="")
+                {
+                    var box=new Rectangle(left,top+D(12)+line,first.Width,line);
+                    var color=contrast?ink:health!=null && health.Alert?ExplorerColors.ErrorInk:ink;
+                    TextRenderer.DrawText(g,status,health!=null && health.Alert?host.Emphasis:Font,box,color,flags);
                 }
                 if (Focused && (ShowFocusCues || !current)) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-D(4),-D(4)),ink,bg);
             }

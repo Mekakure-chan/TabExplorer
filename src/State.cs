@@ -7,9 +7,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.87")]
-[assembly:System.Reflection.AssemblyVersion("1.0.87.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.87.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.88")]
+[assembly:System.Reflection.AssemblyVersion("1.0.88.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.88.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -56,6 +56,10 @@ namespace TabExplorer
         public bool Pinned, Pictures, Descending;
         [System.ComponentModel.DefaultValue("")]
         public string Alias = "";
+        [System.ComponentModel.DefaultValue("")]
+        public string GroupName = "";
+        [System.ComponentModel.DefaultValue(false)]
+        public bool GroupFolded;
         [System.ComponentModel.DefaultValue(0)]
         public int TabColor;
         public int SortColumn;
@@ -224,6 +228,8 @@ namespace TabExplorer
                 foreach (var tab in p.Tabs)
                 {
                     tab.Alias = TabPalette.CleanAlias(tab.Alias);
+                    tab.GroupName = TabPalette.CleanAlias(tab.GroupName);
+                    if (tab.GroupName.Length == 0) tab.GroupFolded = false;
                     if (tab.TabColor < 0 || tab.TabColor >= TabPalette.Names.Length) tab.TabColor = 0;
                     if (tab.ThumbnailSize < 0 || tab.ThumbnailSize > 2) tab.ThumbnailSize = 1;
                     if (tab.SortColumn < 0 || tab.SortColumn > 3) tab.SortColumn = 0;

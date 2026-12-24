@@ -139,6 +139,7 @@ namespace TabExplorer
                 locations.TryGetValue(tab, out place);
                 string label = MenuCaption(tab, place, Font, limit);
                 string hint = tab.Pinned ? "ピン留め" : "";
+                if (!String.IsNullOrEmpty(tab.GroupName)) label = "【"+ShortLabel(tab.GroupName,10)+"】"+label;
                 int key = slot <= 8 ? slot : slot == State.Tabs.Count ? 9 : 0;
                 if (key > 0) hint += (hint == "" ? "" : "　") + "Ctrl+" + key;
                 var item = new ToolStripMenuItem(label.Replace("&","&&")) {
@@ -164,7 +165,8 @@ namespace TabExplorer
                 if (space < LogicalToDeviceUnits(270)) maxRows = Math.Min(maxRows, 2);
                 int gap = LogicalToDeviceUnits(3), side = LogicalToDeviceUnits(38);
                 int width = strip.Width - 2 * gap;
-                var buttons = strip.Controls.OfType<FolderButton>().ToArray();
+                var buttons = strip.Controls.OfType<Button>().Where(b=>b!=addTab &&
+                    (b is GroupButton || (b.Tag is FolderTab && !HiddenByGroup((FolderTab)b.Tag)))).ToArray();
                 // Measure against the unclipped strip, not the previous layout's scrollbar.
                 int plus = LogicalToDeviceUnits(30);
                 bool hasRoom = width >= LogicalToDeviceUnits(172);
@@ -180,7 +182,9 @@ namespace TabExplorer
                     used = 0;
                     for (int i = 0; i < buttons.Length; i++)
                     {
-                        var b = buttons[i];
+                        var b = buttons[i] as FolderButton;
+                        if (b == null) widths[i] = ((GroupButton)buttons[i]).Ideal;
+                        else {
                         int body = b.PreferredTabWidth - b.PreferredFilterWidth;
                         if (compact && !b.HasContextTitle)
                         {
@@ -189,7 +193,8 @@ namespace TabExplorer
                         }
                         int badge = funnels ? Math.Min(b.PreferredFilterWidth, LogicalToDeviceUnits(42)) : b.PreferredFilterWidth;
                         widths[i] = body + badge;
-                        int w = widths[i] + b.Margin.Horizontal;
+                        }
+                        int w = widths[i] + buttons[i].Margin.Horizontal;
                         if (used > 0 && used + w > available) { rowsNeeded++; used = 0; }
                         used += w;
                     }
@@ -251,7 +256,7 @@ namespace TabExplorer
                     for (int i = 0; i < buttons.Length; i++)
                     {
                         var b = buttons[i];
-                        b.CompactFilter = compactFilters;
+                        if (b is FolderButton) ((FolderButton)b).CompactFilter = compactFilters;
                         int w = Math.Min(widths[i], limit);
                         if (b.Width != w) b.Width = w;
                         used += w + b.Margin.Horizontal;
@@ -278,11 +283,11 @@ namespace TabExplorer
                 tabList.SetBounds(x, horizontal ? y : y+row, side, addTab.Height);
                 fixedAdd.Visible = fixedTools;
                 tabList.Visible = fixedTools && (horizontal || lines > 1);
-                if (tabList.Count != buttons.Length)
+                if (tabList.Count != State.Tabs.Count)
                 {
-                    tabList.Count = buttons.Length;
-                    tabList.AccessibleDescription = buttons.Length + " タブ";
-                    paths.SetToolTip(tabList, "この枠のタブ一覧　" + buttons.Length + " 件");
+                    tabList.Count = State.Tabs.Count;
+                    tabList.AccessibleDescription = State.Tabs.Count + " タブ";
+                    paths.SetToolTip(tabList, "この枠のタブ一覧　" + State.Tabs.Count + " 件");
                     tabList.Invalidate();
                 }
             }

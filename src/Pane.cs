@@ -661,7 +661,7 @@ namespace TabExplorer
         }
         static string TabDescription(FolderTab tab)
         {
-            return String.Join("　", new[] { tab.Alias, tab.TabColor == 0 ? "" : TabPalette.Names[tab.TabColor],
+            return String.Join("　", new[] { tab.GroupName, tab.Alias, tab.TabColor == 0 ? "" : TabPalette.Names[tab.TabColor],
                 tab.Pinned ? "ピン留め" : "", tab.ShowHidden ? "隠し項目を表示中" : "", String.IsNullOrEmpty(tab.Filter) ? "" : "絞り込み「" + tab.Filter + "」" }
                 .Where(part => !String.IsNullOrEmpty(part)));
         }
@@ -712,7 +712,17 @@ namespace TabExplorer
                 foreach (Button button in strip.Controls)
                 {
                     var tab = button.Tag as FolderTab;
-                    if (tab == null) continue;
+                    if (tab == null)
+                    {
+                        var group=button as GroupButton;
+                        if(group!=null)
+                        {
+                            group.Height=addTab.Height;
+                            group.Margin=addTab.Margin;
+                            group.Ideal=TextRenderer.MeasureText(group.Text,group.Font).Width+LogicalToDeviceUnits(14);
+                        }
+                        continue;
+                    }
                     button.Height = addTab.Height;
                     button.Margin = addTab.Margin;
                     SetTabCaption(button, tab);
@@ -847,6 +857,8 @@ namespace TabExplorer
                 var buttons = strip.Controls.OfType<Button>().Where(b => b.Tag is FolderTab)
                                    .ToDictionary(b => (FolderTab)b.Tag);
                 var places = DistinctPlaces(State.Tabs, true);
+                ResetGroups();
+                int position = 0;
                 var existingTabs = new HashSet<FolderTab>(State.Tabs);
                 recentTabs.RemoveAll(t => !existingTabs.Contains(t));
                 TrackCurrentTab();
@@ -874,7 +886,10 @@ namespace TabExplorer
                         button.AccessibleDescription != TabDescription(tab))
                         SetTabCaption(button, tab, caption);
                     StyleTab(button, tab);
-                    if (strip.Controls.GetChildIndex(button) != i) strip.Controls.SetChildIndex(button, i);
+                    PlaceGroup(tab,ref position);
+                    button.Visible = !HiddenByGroup(tab);
+                    if (strip.Controls.GetChildIndex(button) != position) strip.Controls.SetChildIndex(button, position);
+                    position++;
                 }
             }
             finally { strip.ResumeLayout(true); }
@@ -969,6 +984,7 @@ namespace TabExplorer
                 organize.DropDownItems.Add(new ToolStripSeparator());
                 AddReorderCommands(organize, t);
             }
+            m.Items.Add(GroupMenu(t));
             m.Items.Add(organize);
             var move = new ToolStripMenuItem("別の枠へ移動");
             var copy = new ToolStripMenuItem("別の枠へ複製");
@@ -1036,7 +1052,9 @@ namespace TabExplorer
             }
             host.ActivatePane(this);
             Remember();
+            bool folded = Tab.GroupFolded || t.GroupFolded;
             State.Index = State.Tabs.IndexOf(t);
+            if (folded) { Switched(); return; }
             TrackCurrentTab();
             foreach (Button b in strip.Controls)
             {
@@ -1076,6 +1094,8 @@ namespace TabExplorer
             Remember();
             var copy = source.NewWithView(source.Path);
             copy.Alias = source.Alias;
+            copy.GroupName = source.GroupName;
+            copy.GroupFolded = source.GroupFolded;
             copy.TabColor = source.TabColor;
             copy.Back.AddRange(source.Back.Select(visit => visit.Copy()));
             copy.Forward.AddRange(source.Forward.Select(visit => visit.Copy()));
@@ -1123,7 +1143,7 @@ namespace TabExplorer
             var t = Tab;
             return State.Tabs.Count == 1 && t.TemporaryHome && t.Path == Session.Home &&
                 !t.Pinned && !t.Pictures && !t.ShowHidden && !t.Descending && t.SortColumn == 0 &&
-                t.ThumbnailSize == 1 && !t.SquareThumbnails && String.IsNullOrEmpty(t.Alias) &&
+                t.ThumbnailSize == 1 && !t.SquareThumbnails && String.IsNullOrEmpty(t.GroupName) && String.IsNullOrEmpty(t.Alias) &&
                 t.TabColor == 0 && String.IsNullOrEmpty(t.Filter) && t.PendingRenameReveal == null &&
                 t.Back.Count == 0 && t.Forward.Count == 0 && t.Selected.Length == 0 &&
                 (!loaded || List.TopItem == null || List.TopItem.Index == 0);

@@ -14,7 +14,7 @@ try {
     $test = Join-Path $fixture 'Check.exe'
     Copy-Item -LiteralPath (Join-Path $project 'TabExplorer.exe.config') -Destination ($test + '.config')
     Copy-Item -LiteralPath (Join-Path $project 'TabWebP.dll') -Destination $fixture
-    & $compiler /nologo /codepage:65001 /target:exe "/resource:$project\src\MekakureWorks.jpg,MekakureWorks.jpg" /main:TabExplorer.Check /platform:x64 "/win32manifest:$project\src\app.manifest" "/out:$test" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Xml.dll /r:System.Security.dll /r:System.Xaml.dll "/r:$wpf\PresentationCore.dll" "/r:$wpf\WindowsBase.dll" $sources
+    & $compiler /nologo /codepage:65001 /target:exe "/resource:$project\src\MekakureWorks.jpg,MekakureWorks.jpg" /main:TabExplorer.Check /platform:x64 "/win32manifest:$project\src\app.manifest" "/out:$test" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Xml.dll /r:System.Management.dll /r:System.Security.dll /r:System.Xaml.dll "/r:$wpf\PresentationCore.dll" "/r:$wpf\WindowsBase.dll" $sources
     if($LASTEXITCODE -ne 0){ throw 'テストをビルドできません。' }
     $app = Join-Path $project 'TabExplorer.exe'
     $stdout = Join-Path $fixture 'stdout.txt'

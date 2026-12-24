@@ -26,7 +26,7 @@ namespace TabExplorer
         internal static List<FolderTab> Copy(PaneState source)
         {
             return source.Tabs.Select(t => new FolderTab(t.Path) {
-                Alias = t.Alias, TabColor = t.TabColor, Filter = t.Filter ?? "", Pinned = t.Pinned,
+                GroupName = TabPalette.CleanAlias(t.GroupName), GroupFolded = t.GroupFolded, Alias = t.Alias, TabColor = t.TabColor, Filter = t.Filter ?? "", Pinned = t.Pinned,
                 Pictures = t.Pictures, ShowHidden = t.ShowHidden, ThumbnailSize = t.ThumbnailSize, SquareThumbnails = t.SquareThumbnails,
                 SortColumn = t.SortColumn, Descending = t.Descending
             }).ToList();
@@ -262,7 +262,7 @@ namespace TabExplorer
             var result=new HashSet<FolderTab>();
             foreach(var p in Panes)
             {
-                var groups=p.State.Tabs.Where(t=>String.IsNullOrEmpty(t.Alias) && t.TabColor==0 &&
+                var groups=p.State.Tabs.Where(t=>String.IsNullOrEmpty(t.GroupName) && String.IsNullOrEmpty(t.Alias) && t.TabColor==0 &&
                     String.IsNullOrEmpty(t.Filter)).GroupBy(t=>new {
                         Path=PathKey(t.Path).ToUpperInvariant(), t.Pictures, t.ThumbnailSize,
                         t.SquareThumbnails,t.ShowHidden,t.SortColumn,t.Descending });

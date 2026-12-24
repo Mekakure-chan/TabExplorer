@@ -63,7 +63,10 @@ namespace TabExplorer
             BackColor = slot < 0 ? ExplorerColors.Line : ExplorerColors.Accent;
             if (slot < 0) return;
             bool end = slot == State.Tabs.Count || (after && slot > 0);
-            var target = State.Tabs[end ? slot - 1 : slot];
+            int index=end ? slot-1 : slot;
+            while(index>=0 && index<State.Tabs.Count && HiddenByGroup(State.Tabs[index]))index+=end?-1:1;
+            if(index<0 || index>=State.Tabs.Count)return;
+            var target = State.Tabs[index];
             marker = strip.Controls.OfType<FolderButton>().FirstOrDefault(b => b.Tag == target);
             if (marker != null)
             {
@@ -77,6 +80,7 @@ namespace TabExplorer
             int index = 0;
             foreach (var b in strip.Controls.OfType<FolderButton>())
             {
+                if (HiddenByGroup((FolderTab)b.Tag)) { index++; continue; }
                 if (at.Y < b.Top - b.Margin.Top ||
                     (at.Y < b.Bottom + b.Margin.Bottom && at.X < b.Left + b.Width / 2)) break;
                 index++;
@@ -206,6 +210,11 @@ namespace TabExplorer
                 FocusFiles();
                 host.Dirty();
                 return;
+            }
+            if (!String.IsNullOrEmpty(tab.GroupName))
+            {
+                var peer=State.Tabs.FirstOrDefault(t=>t.GroupName==tab.GroupName);
+                if(peer!=null)tab.GroupFolded=peer.GroupFolded;
             }
             if (current == tab) source.Remember();
             Remember();

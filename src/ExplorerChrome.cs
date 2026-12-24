@@ -369,6 +369,9 @@ namespace TabExplorer
                     g.FillEllipse(rim, LogicalToDeviceUnits(6) - halo, (Height - d) / 2 - halo,
                         d + halo * 2, d + halo * 2);
             }
+            if(tab!=null && !String.IsNullOrEmpty(tab.GroupName))
+                using(var bar=new SolidBrush(Operating ? ExplorerColors.OnAccent : Pane.GroupInk(tab.GroupName)))
+                    g.FillRectangle(bar,LogicalToDeviceUnits(4),Height-LogicalToDeviceUnits(3),Math.Max(1,Width-LogicalToDeviceUnits(8)),LogicalToDeviceUnits(2));
             DrawFilter(g);
             int end = FilterWidth > 0 ? FilterRight - FilterWidth : Width - Padding.Right;
             var text = Rectangle.FromLTRB(Padding.Left, 0, end, Height);

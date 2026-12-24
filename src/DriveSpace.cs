@@ -270,6 +270,7 @@ namespace TabExplorer
             // A card reader can keep its letter while the medium is absent.
             removedMedia = (removedMedia | removed) & mask & ~added;
             if ((removed | added) == 0) return;
+            DriveHealth.InvalidateDevices();
             for (int index = 0; index < 26; index++)
             {
                 uint bit = 1u << index;
