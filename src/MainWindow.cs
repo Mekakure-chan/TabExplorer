@@ -1419,8 +1419,9 @@ namespace TabExplorer
                 var tabs = TabDestination.State.Tabs;
                 string position = TabSlot == tabs.Count ? "末尾" : "「" + tabs[TabSlot].Title + "」の前";
                 notice.ForeColor = ExplorerColors.Accent;
-                notice.Text = "タブを移動　→　枠 " + (Array.IndexOf(Panes, TabDestination) + 1) +
-                    "　" + position + "　｜　" + MovingTab.Title + "　　Esc でキャンセル";
+                string label = MovingGroupCount > 0 ? MovingTab.GroupName + "（" + MovingGroupCount + "タブ）" : MovingTab.Title;
+                notice.Text = (MovingGroupCount > 0 ? "グループを移動" : "タブを移動") + "　→　枠 " + (Array.IndexOf(Panes, TabDestination) + 1) +
+                    "　" + position + "　｜　" + label + "　　Esc でキャンセル";
                 return;
             }
             if ((enhance.Busy || DateTime.UtcNow<sumiNoticeUntil) && !retrySequence.HasValue && !IsTransferring)

@@ -53,6 +53,18 @@ namespace TabExplorer
                     Cursor=Cursors.Hand, AutoEllipsis=true, AccessibleName="グループ "+name };
                 b.FlatAppearance.BorderSize=0;
                 b.Click+=(s,e)=>ToggleGroup(name);
+                Point start=Point.Empty;
+                bool armed=false;
+                b.MouseDown+=(s,e)=>{start=e.Location;armed=e.Button==MouseButtons.Left;};
+                b.MouseCaptureChanged+=(s,e)=>{if(!b.Capture)armed=false;};
+                b.MouseMove+=(s,e)=>{
+                    if(!armed || !b.Capture || e.Button!=MouseButtons.Left ||
+                       (Math.Abs(e.X-start.X)<=SystemInformation.DragSize.Width &&
+                        Math.Abs(e.Y-start.Y)<=SystemInformation.DragSize.Height))return;
+                    armed=false;
+                    b.Capture=false;
+                    if(groups.ContainsKey(name))host.StartTabMove(this,b,groups[name][0],groups[name].Count);
+                };
                 b.MouseUp+=(s,e)=>{
                     if(e.Button!=MouseButtons.Right || !groups.ContainsKey(name))return;
                     host.ActivatePane(this);
@@ -79,7 +91,7 @@ namespace TabExplorer
             b.Margin=addTab.Margin;
             b.Height=addTab.Height;
             b.Ideal=TextRenderer.MeasureText(b.Text,b.Font).Width+LogicalToDeviceUnits(14);
-            paths.SetToolTip(b,name+"　"+groups[name].Count+" タブ\nクリックで開閉、右クリックで編集・タブ選択");
+            paths.SetToolTip(b,name+"　"+groups[name].Count+" タブ\nクリックで開閉、ドラッグで別枠にまとめて移動、右クリックで編集・タブ選択");
             if(strip.Controls.GetChildIndex(b)!=pos)strip.Controls.SetChildIndex(b,pos);
             pos++;
         }

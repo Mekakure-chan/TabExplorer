@@ -10,11 +10,13 @@ namespace TabExplorer
         internal FolderTab MovingTab;
         internal Pane TabDestination;
         internal int TabSlot;
-        internal void StartTabMove(Pane source, FolderButton button, FolderTab tab)
+        internal int MovingGroupCount;
+        internal void StartTabMove(Pane source, Button button, FolderTab tab, int groupCount = 0)
         {
             if (MovingTab != null || closing || !source.State.Tabs.Contains(tab)) return;
             FlushFilter();
             MovingTab = tab;
+            MovingGroupCount = groupCount;
             try
             {
                 // Never put a folder path or a serializable tab on the system drag object.
@@ -26,12 +28,13 @@ namespace TabExplorer
                 if (result == DragDropEffects.Move && destination != null && !closing && !IsDisposed)
                 {
                     ClearTabTarget();
-                    destination.MoveTabHere(source, tab, slot);
+                    destination.MoveTabHere(source, tab, slot, groupCount > 0);
                 }
             }
             finally
             {
                 MovingTab = null;
+                MovingGroupCount = 0;
                 if (!IsDisposed && !closing)
                 {
                     ClearTabTarget();
@@ -104,6 +107,15 @@ namespace TabExplorer
             strip.AutoScrollPosition = new Point(0, Math.Max(0, first + direction) * row);
             nextScroll = DateTime.UtcNow.AddMilliseconds(300);
         }
+        internal int ListDropSlot(FolderTab moving)
+        {
+            if (!String.IsNullOrEmpty(moving.GroupName))
+            {
+                int last = State.Tabs.FindLastIndex(t => t.GroupName == moving.GroupName);
+                if (last >= 0) return last + 1;
+            }
+            return State.Tabs.Count;
+        }
         void TabHover(object sender, DragEventArgs e, bool commit = false)
         {
             e.Effect = DragDropEffects.None;
@@ -112,9 +124,10 @@ namespace TabExplorer
             bool append = sender == List || sender == noMatches || sender == addTab || sender == fixedAdd;
             var point = strip.PointToClient(new Point(e.X, e.Y));
             if (!append && !commit) ScrollDuringDrag(point);
-            int slot = append ? State.Tabs.Count : InsertionSlot(point);
+            int slot = !append ? InsertionSlot(point) :
+                (sender == List || sender == noMatches) ? ListDropSlot(moving) : State.Tabs.Count;
             int from = State.Tabs.IndexOf(moving);
-            if (from >= 0 && (sender == List || sender == noMatches || slot == from || slot == from + 1))
+            if (from >= 0 && (host.MovingGroupCount > 0 || sender == List || sender == noMatches || slot == from || slot == from + 1))
             {
                 host.ClearTabTarget();
                 return;
@@ -194,10 +207,11 @@ namespace TabExplorer
             add("末尾へ",count,"");
         }
 
-        internal void MoveTabHere(Pane source, FolderTab tab, int slot)
+        internal void MoveTabHere(Pane source, FolderTab tab, int slot, bool wholeGroup = false)
         {
             int from = source.State.Tabs.IndexOf(tab);
             if (from < 0 || slot < 0 || slot > State.Tabs.Count || !source.Live || !Live) return;
+            if (wholeGroup && (source == this || String.IsNullOrEmpty(tab.GroupName))) return;
             var current = source.Tab;
             if (source == this)
             {
@@ -211,22 +225,34 @@ namespace TabExplorer
                 host.Dirty();
                 return;
             }
-            if (!String.IsNullOrEmpty(tab.GroupName))
-            {
-                var peer=State.Tabs.FirstOrDefault(t=>t.GroupName==tab.GroupName);
-                if(peer!=null)tab.GroupFolded=peer.GroupFolded;
-            }
-            if (current == tab) source.Remember();
+            // Move a snapshot in source order, including hidden and non-adjacent members.
+            // Rebuild each pane once, without loading intermediate selections.
+            var batch = wholeGroup ? source.State.Tabs.Where(t => t.GroupName == tab.GroupName).ToArray()
+                                   : new[] { tab };
+            var peer = String.IsNullOrEmpty(tab.GroupName) ? null :
+                State.Tabs.FirstOrDefault(t => t.GroupName == tab.GroupName);
+            bool takingCurrent = batch.Contains(current);
+            int next = source.State.Index;
+            if (takingCurrent) source.Remember();
             Remember();
-            source.DetachOpenTab(from);
+            var previous = Tab;
+            for (int i = batch.Length - 1; i >= 0; --i)
+            {
+                int index = source.State.Tabs.IndexOf(batch[i]);
+                if (index < next) next--;
+                source.DetachOpenTab(index);
+            }
             if (source.State.Tabs.Count == 0) source.State.Tabs.Add(new FolderTab(Session.Home));
-            source.State.Index = current == tab ? Math.Min(from, source.State.Tabs.Count - 1)
-                                                 : source.State.Tabs.IndexOf(current);
-            tab.Opener = new WeakReference<FolderTab>(Tab);
-            InsertOpenTab(slot, tab);
-            State.Index = slot;
+            source.State.Index = Math.Min(next, source.State.Tabs.Count - 1);
+            foreach (var item in batch)
+            {
+                if (peer != null) item.GroupFolded = peer.GroupFolded;
+                item.Opener = new WeakReference<FolderTab>(previous);
+                InsertOpenTab(slot++, item);
+            }
+            State.Index = State.Tabs.IndexOf(takingCurrent ? current : tab);
             source.RenderTabs();
-            if (current == tab) source.Reload(false);
+            if (takingCurrent) source.Reload(false);
             Switched();
         }
     }

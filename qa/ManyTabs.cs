@@ -451,6 +451,38 @@ namespace TabExplorer
                 pane.MoveTabHere(pane, order[3], 3);
                 pane.SelectTab(wanted);
                 Assert(pane.State.Tabs.SequenceEqual(order), "tab order recovered after reordering and reopening");
+                var destination = w.Panes[0];
+                var peerTab = destination.Tab;
+                peerTab.GroupName = "まとめ";
+                peerTab.GroupFolded = true;
+                destination.AddTab(dir, false);
+                var tail = destination.Tab;
+                order[2].GroupName = order[18].GroupName = "まとめ";
+                pane.RenderTabs();
+                pane.SelectTab(order[18]);
+                int slot = destination.ListDropSlot(order[2]);
+                Assert(slot == 1, "group list drop precedes unrelated tail");
+                destination.MoveTabHere(pane, order[2], slot, true);
+                Assert(destination.Tab == order[18] && destination.Tab.Pinned &&
+                       destination.State.Tabs[1] == order[2] && destination.State.Tabs[2] == order[18] &&
+                       destination.State.Tabs[3] == tail && order[2].GroupFolded && order[18].GroupFolded,
+                       "group move retains nonadjacent order, selection, pin and destination fold");
+                Assert(pane.Tab == order[19] && !pane.State.Tabs.Contains(order[2]),
+                       "group move selects neighbour in source");
+                w.LayoutMode(2);
+                w.LayoutMode(4);
+                Assert(destination.Tab == order[18] && pane.Tab == order[19] && order[2].GroupFolded,
+                       "group selection survives layout cycle");
+                pane.MoveTabHere(destination, order[2], 2);
+                pane.MoveTabHere(destination, order[18], 18);
+                Assert(pane.State.Tabs.SequenceEqual(order) && destination.State.Tabs.Count == 2,
+                       "individual return keeps group moves reversible");
+                destination.CloseTab(tail);
+                peerTab.GroupName = order[2].GroupName = order[18].GroupName = "";
+                peerTab.GroupFolded = order[2].GroupFolded = order[18].GroupFolded = false;
+                destination.RenderTabs();
+                pane.RenderTabs();
+                pane.SelectTab(wanted);
                 w.Close();
                 await Until(() => w.IsDisposed, 5000, "tab search window closed");
             }
