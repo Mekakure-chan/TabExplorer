@@ -65,16 +65,18 @@ namespace TabExplorer
             readonly Panel list = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
             readonly Panel header = new Panel { Dock = DockStyle.Top };
             readonly Label title = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-            readonly Button refresh = new Button { Text = "更新", AccessibleName = "ドライブの容量を更新" };
+            readonly Button refresh = new Button { Text = "更新", AccessibleName = "容量と健康状態を更新（F5）" };
             readonly Button close = new Button { Text = "×", AccessibleName = "ドライブ容量を閉じる" };
             readonly Dictionary<string,DriveRow> rows = new Dictionary<string,DriveRow>(StringComparer.OrdinalIgnoreCase);
             string current;
             int request;
-            async void RefreshHealth()
+            readonly System.Diagnostics.Stopwatch lastRefresh=new System.Diagnostics.Stopwatch();
+            async void RefreshHealth(bool refreshNow=false)
             {
                 int id=++request;
-                foreach(var row in rows.Values)row.SetHealth(null,true);
-                var values=await DriveHealth.Read();
+                var read=DriveHealth.Read(refreshNow);
+                if(!read.IsCompleted)foreach(var row in rows.Values)row.SetHealth(null,true);
+                var values=await read;
                 if(IsDisposed || Disposing || id!=request || host.overview!=this)return;
                 foreach(var pair in rows)
                 {
@@ -107,10 +109,18 @@ namespace TabExplorer
                     b.FlatAppearance.MouseOverBackColor = ExplorerColors.Selected;
                     header.Controls.Add(b);
                 }
+                header.SizeChanged += (s,e) => UpdateHeader();
                 close.Click += (s,e) => host.ToggleDriveList();
                 refresh.Click += (s,e) => RefreshValues();
                 Controls.Add(list);
                 Controls.Add(header);
+            }
+            void UpdateHeader()
+            {
+                bool wide=header.Width>=host.LogicalToDeviceUnits(550);
+                refresh.Width=host.LogicalToDeviceUnits(wide?90:66);
+                refresh.Text=wide?"更新 (F5)":"更新";
+                title.Text="ドライブ容量　"+rows.Count+" 件"+(wide?"　　 行をクリックして開く":"");
             }
             internal void FocusCurrent()
             {
@@ -152,10 +162,12 @@ namespace TabExplorer
             }
             internal void RefreshValues()
             {
+                if(lastRefresh.IsRunning && lastRefresh.ElapsedMilliseconds<2000)return;
+                lastRefresh.Restart();
                 string[] before = rows.Keys.ToArray();
                 int previous=request;
                 host.SyncLetters();
-                if(previous==request)RefreshHealth();
+                if(previous==request)RefreshHealth(true);
                 foreach (string root in before)
                     if (rows.ContainsKey(root)) host.QuerySpace(root, true);
             }
@@ -189,7 +201,7 @@ namespace TabExplorer
                         row.MarkCurrent(root == current);
                         row.BringToFront();
                     }
-                    title.Text = "ドライブ容量　" + rows.Count + " 件";
+                    UpdateHeader();
                 }
                 finally { list.ResumeLayout(); }
                 RefreshHealth();
@@ -214,10 +226,12 @@ namespace TabExplorer
             {
                 health=data;checking=loading;UpdateValue(sample);
             }
+            string HealthLabel { get { return checking?"確認中…":health==null?"取得不可":health.State; } }
+            string DiskText { get { return health!=null && health.DiskNumber>=0 ? "ディスク "+health.DiskNumber : ""; } }
             string HealthText(Space value)
             {
                 if(value==null || value.Free==null || (value.Type!=DriveType.Fixed && value.Type!=DriveType.Removable))return "";
-                return "健康状態　"+(checking?"確認中…":health==null?"取得不可":health.State+health.Detail);
+                return "健康状態　"+HealthLabel+(health==null?"":health.Detail)+(DiskText==""?"":"　"+DiskText);
             }
             int D(int n) { return LogicalToDeviceUnits(n); }
             public DriveRow(MainWindow owner, string drive)
@@ -240,13 +254,26 @@ namespace TabExplorer
                 current = active;
                 Invalidate();
             }
+            bool Stacked { get { return Width<D(550) && HealthText(sample)!=""; } }
+            protected override void OnSizeChanged(EventArgs e)
+            {
+                base.OnSizeChanged(e);
+                FitHeight();
+            }
+            void FitHeight()
+            {
+                if(sample==null)return;
+                int line=Font.Height+D(4);
+                int height=sample.Free==null || sample.DiscSizeOnly ? Math.Max(D(46),line+D(14)) :
+                    Math.Max(D(84),line*2+D(40))+(Stacked?line+D(4):0);
+                if(Height!=height)Height=height;
+            }
             internal void UpdateValue(Space value)
             {
                 sample = value;
                 if (value != null)
                 {
-                    Height = value.Free == null || value.DiscSizeOnly ? Math.Max(D(46), Font.Height+D(18)) :
-                        Math.Max(D(84), Font.Height*3+D(28)) + (HealthText(value)==""?0:Font.Height+D(4));
+                    FitHeight();
                     Enabled = value.Free != null || (value.Type != DriveType.CDRom && value.Type != DriveType.Removable &&
                         value.Unavailable != "取り外し済み");
                 }
@@ -266,6 +293,33 @@ namespace TabExplorer
                     case DriveType.Ram: return "RAM ディスク";
                     default: return "";
                 }
+            }
+            static int LabelWidth(Graphics g, string text, Font font, TextFormatFlags flags)
+            {
+                return TextRenderer.MeasureText(g,text,font,new Size(Int32.MaxValue,Int32.MaxValue),
+                    flags & ~TextFormatFlags.EndEllipsis).Width+2;
+            }
+            void DrawHealth(Graphics g, Rectangle box, Color muted, TextFormatFlags flags)
+            {
+                string label=HealthLabel;
+                const string caption="健康状態";
+                int gap=D(8);
+                int prefix=LabelWidth(g,caption,Font,flags)+gap;
+                int width=LabelWidth(g,label,host.Emphasis,flags)+D(18);
+                if(box.Width<prefix+width)return;
+                string extra=health==null?"":health.Detail.Trim();
+                int info=extra.Length==0?0:Math.Min(box.Width-prefix-width,
+                    LabelWidth(g,extra,Font,flags)+gap);
+                int x=Stacked?box.Left:box.Right-prefix-width-info;
+                TextRenderer.DrawText(g,caption,Font,new Rectangle(x,box.Y,prefix,box.Height),muted,flags);
+                var badge=new Rectangle(x+prefix,box.Y,width,box.Height);
+                bool alert=health!=null && health.Alert, ok=label=="正常";
+                Color bg=alert?Color.FromArgb(255,229,225):ok?Color.FromArgb(211,243,226):ExplorerColors.Rail;
+                Color fg=alert?ExplorerColors.ErrorInk:ok?Color.FromArgb(10,99,66):ExplorerColors.SecondaryInk;
+                if(SystemInformation.HighContrast){bg=SystemColors.Window;fg=SystemColors.WindowText;}
+                Chrome.Fill(g,badge,bg,D(5));
+                TextRenderer.DrawText(g,label,host.Emphasis,badge,fg,flags|TextFormatFlags.HorizontalCenter);
+                if(info>gap)TextRenderer.DrawText(g,extra,Font,new Rectangle(badge.Right+gap,box.Y,info-gap,box.Height),muted,flags);
             }
             protected override void OnPaint(PaintEventArgs e)
             {
@@ -288,11 +342,12 @@ namespace TabExplorer
                 var value = sample;
                 bool showMeter = value != null && value.Free != null && !value.DiscSizeOnly;
                 string status=HealthText(value);
-                if(status!="")y-=line/2;
+                if(Stacked)y-=(line+D(4))/2;
                 if (!showMeter) y = (Height-line)/2;
                 var first = new Rectangle(left, y, right-left, line);
                 string free = showMeter ? value.CapacityLabel : SpaceInfo(value);
-                int freeWidth = TextRenderer.MeasureText(g,free,host.Emphasis,Size.Empty,flags).Width + D(6);
+                if(showMeter && value.Low && first.Width>=D(360))free+="（残り10%以下）";
+                int freeWidth = LabelWidth(g,free,host.Emphasis,flags) + D(6);
                 var meter = showMeter && value.Low ? ExplorerColors.ErrorInk : ExplorerColors.Accent;
                 if (contrast) meter = ink;
                 TextRenderer.DrawText(g, free, host.Emphasis, first, showMeter ? meter : muted, flags | TextFormatFlags.Right);
@@ -323,6 +378,7 @@ namespace TabExplorer
                 TextRenderer.DrawText(g, root.Substring(0,2), host.Emphasis, name, ink, flags);
                 string kind = value == null ? "" : Kind(value.Type);
                 var desc = new Rectangle(name.X+D(30), y, Math.Max(0, name.Width-freeWidth-D(30)), line);
+                if(status!="" && DiskText!="")kind=desc.Width>D(215)?kind+"　·　"+DiskText:DiskText;
                 if (desc.Width > D(40)) TextRenderer.DrawText(g, kind, Font, desc, muted, flags);
                 int top = first.Bottom+D(6);
                 if (showMeter)
@@ -333,14 +389,21 @@ namespace TabExplorer
                     track.Width = (int)Math.Round(track.Width*value.Fraction);
                     Chrome.Fill(g, track, meter, h/2);
                     var detail = new Rectangle(left, top+h+D(5), first.Width, line);
-                    TextRenderer.DrawText(g, "使用 " + value.Used + " / " + value.Total, Font, detail, muted, flags);
-                    TextRenderer.DrawText(g, value.Percent + "%", Font, detail, muted, flags | TextFormatFlags.Right);
-                }
-                if(status!="")
-                {
-                    var box=new Rectangle(left,top+D(12)+line,first.Width,line);
-                    var color=contrast?ink:health!=null && health.Alert?ExplorerColors.ErrorInk:ink;
-                    TextRenderer.DrawText(g,status,health!=null && health.Alert?host.Emphasis:Font,box,color,flags);
+                    string usage="使用 "+value.Percent+"%　"+value.Used+" / "+value.Total;
+                    if(status!="")
+                    {
+                        var box=detail;
+                        if(Stacked)box.Y+=line+D(4);
+                        else
+                        {
+                            int used=LabelWidth(g,usage,Font,flags)+D(18);
+                            box.X+=used;
+                            box.Width=Math.Max(0,box.Width-used);
+                            detail.Width=used;
+                        }
+                        DrawHealth(g,box,muted,flags);
+                    }
+                    TextRenderer.DrawText(g,usage,Font,detail,value.Low?meter:muted,flags);
                 }
                 if (Focused && (ShowFocusCues || !current)) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-D(4),-D(4)),ink,bg);
             }

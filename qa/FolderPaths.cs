@@ -226,6 +226,39 @@ namespace TabExplorer
                    Math.Abs(pane.Width * 2 - pane.Parent.ClientSize.Width) <= 1,
                    "F8 keeps the active pane on the left");
             Assert(!w.ReadingSpace(drive), "overview reuses the drive menu capacity");
+            var rowType=typeof(MainWindow).GetNestedType("DriveRow",BindingFlags.NonPublic);
+            using(var sampleRow=(Button)Activator.CreateInstance(rowType,w,drive))
+            {
+                var reportHealth=rowType.GetMethod("SetHealth",BindingFlags.Instance|BindingFlags.NonPublic);
+                var reportSpace=rowType.GetMethod("UpdateValue",BindingFlags.Instance|BindingFlags.NonPublic);
+                var status=DriveHealth.FromCode(1);
+                status.DiskNumber=2;
+                meter.ReadAt=DateTime.UtcNow;
+                reportSpace.Invoke(sampleRow,new object[]{meter});
+                reportHealth.Invoke(sampleRow,new object[]{status,false});
+                sampleRow.Width=w.LogicalToDeviceUnits(850);
+                int wideHeight=sampleRow.Height;
+                sampleRow.Width=w.LogicalToDeviceUnits(315);
+                Assert(sampleRow.Height>wideHeight && sampleRow.AccessibleDescription.Contains("注意") &&
+                    sampleRow.AccessibleDescription.Contains("ディスク 2"),"compact health row includes status and disk");
+                reportHealth.Invoke(sampleRow,new object[]{null,false});
+                Assert(sampleRow.AccessibleDescription.Contains("取得不可") &&
+                    !sampleRow.AccessibleDescription.Contains("ディスク 2"),"missing health clears previous disk");
+                meter.Type=DriveType.Network;
+                reportSpace.Invoke(sampleRow,new object[]{meter});
+                Assert(!sampleRow.AccessibleDescription.Contains("健康状態"),"network has no local disk status");
+            }
+            var snapshot=await DriveHealth.Read();
+            if(snapshot!=null)
+            {
+                var reused=await DriveHealth.Read();
+                var immediate=await DriveHealth.Read(true);
+                Assert(Object.ReferenceEquals(snapshot,reused) && Object.ReferenceEquals(snapshot,immediate),
+                       "overview caches health and coalesces immediate refresh");
+                DriveHealth.InvalidateDevices();
+                var changed=await DriveHealth.Read();
+                Assert(!Object.ReferenceEquals(changed,snapshot),"device change discards health cache");
+            }
             CheckOverviewCommands(w);
             Command(w, Keys.Escape);
             Assert(pane.Bounds == bounds && pane.Tab == pinned && w.Model.Layout == layout && pane.List.Focused,

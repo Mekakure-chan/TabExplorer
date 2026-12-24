@@ -123,9 +123,9 @@ namespace TabExplorer
                 string name=key;
                 var item=new ToolStripMenuItem(ShortLabel(name,24).Replace("&","&&")) { Checked=t.GroupName==key,ToolTipText=name };
                 item.Click+=(s,e)=>{
-                    if(!State.Tabs.Contains(t))return;
+                    if(!State.Tabs.Contains(t) || t.GroupName==name || !groups.ContainsKey(name))return;
+                    t.GroupFolded=groups[name][0].GroupFolded;
                     t.GroupName=name;
-                    foreach(var member in State.Tabs.Where(x=>x.GroupName==name))member.GroupFolded=false;
                     RenderTabs();host.Dirty();
                 };
                 menu.DropDownItems.Add(item);
@@ -162,10 +162,12 @@ namespace TabExplorer
                 list.SelectedIndex=first;
                 list.TopIndex=Math.Max(0,first-3);
                 if(d.ShowDialog(host)!=DialogResult.OK || !ok.Enabled)return;
+                bool folded=seed==null && groups.ContainsKey(original) && groups[original][0].GroupFolded;
+                string updated=TabPalette.CleanAlias(input.Text);
                 for(int i=0;i<tabs.Length;i++)
                 {
                     var t=tabs[i];
-                    if(list.GetItemChecked(i)){t.GroupName=TabPalette.CleanAlias(input.Text);t.GroupFolded=false;}
+                    if(list.GetItemChecked(i)){t.GroupName=updated;t.GroupFolded=folded;}
                     else if(t.GroupName==original){t.GroupName="";t.GroupFolded=false;}
                 }
                 RenderTabs();host.Dirty();

@@ -105,6 +105,21 @@ namespace TabExplorer
                 Assert(!grouped.GroupFolded && member.Visible && !pane.State.Tabs[4].GroupFolded,"expand non-adjacent tabs");
                 header.PerformClick();
                 Assert(!member.Visible && pane.State.Index==32,"fold preserves selected tab");
+                using(var editTimer=new Timer { Interval=70 })
+                {
+                    editTimer.Tick+=(s,e)=>{
+                        var dialog=w.OwnedForms.FirstOrDefault(f=>f.Modal && f.Visible && f.Text=="グループを編集");
+                        if(dialog==null)return;
+                        editTimer.Stop();
+                        dialog.Controls.OfType<TextBox>().Single().Text="編集後";
+                        dialog.AcceptButton.PerformClick();
+                    };
+                    editTimer.Start();
+                    typeof(Pane).GetMethod("EditGroup",System.Reflection.BindingFlags.NonPublic |
+                        System.Reflection.BindingFlags.Instance).Invoke(pane,new object[]{grouped.GroupName,null});
+                }
+                Assert(grouped.GroupName=="編集後" && grouped.GroupFolded && pane.State.Tabs[4].GroupFolded &&
+                    !member.Visible && pane.State.Index==32,"rename preserves folded group and active tab");
                 foreach(var t in pane.State.Tabs){t.GroupName="";t.GroupFolded=false;}
                 pane.RenderTabs();
                 Assert(header.IsDisposed && member.Visible,"remove group leaves all tabs");
