@@ -154,7 +154,10 @@ namespace TabExplorer
             if (additiveSelection != null)
                 foreach (int i in additiveSelection)
                     if ((i < lo || i > hi) && i < VirtualListSize) SetRow(i, true);
-            if (View != View.LargeIcon) return;
+            if (View == View.LargeIcon) TrimRange(lo, hi);
+        }
+        void TrimRange(int lo, int hi)
+        {
             var clear = new NativeListItem { StateMask=2 };
             for (int i = NextSelected(-1); i >= 0; i = NextSelected(i))
             {
@@ -162,6 +165,45 @@ namespace TabExplorer
                 if (additiveSelection == null || !additiveSelection.Contains(i))
                     SendMessage(Handle, 0x102B, (IntPtr)i, ref clear);
             }
+        }
+        // LargeIcon stops at the edge of each physical row. Explorer continues
+        // in display order. Leave movement within the row to the native control.
+        bool CrossThumbnailRow(Keys arrow)
+        {
+            int from = FocusIndex;
+            int next = from + (arrow == Keys.Left ? -1 : 1);
+            if (from < 0 || next < 0 || next >= VirtualListSize ||
+                GetItemRect(from, ItemBoundsPortion.Icon).Top == GetItemRect(next, ItemBoundsPortion.Icon).Top)
+                return false;
+
+            var modifiers = ModifierKeys;
+            var key = new KeyEventArgs(arrow | modifiers);
+            OnKeyDown(key);
+            if (key.Handled) return true;
+            bool extend = (modifiers & Keys.Shift) != 0;
+            bool keep = (modifiers & Keys.Control) != 0;
+            int mark = SendMessage(Handle, 0x1042, IntPtr.Zero, IntPtr.Zero).ToInt32();
+            if (mark < 0 || mark >= VirtualListSize) mark = from;
+            if (!extend && !keep)
+            {
+                SelectedIndices.Clear();
+                SetRow(next, true);
+                mark = next;
+            }
+            else if (extend)
+            {
+                int lo = Math.Min(mark, next), hi = Math.Max(mark, next);
+                SetRow(next, true);
+                if (!keep) TrimRange(lo, hi);
+                // Normally the range is already contiguous. Fill any holes if
+                // Ctrl moved focus independently or toggled earlier items.
+                if (keep || SelectedIndices.Count != hi - lo + 1)
+                    for (int i = lo; i <= hi; ++i) SetRow(i, true);
+            }
+            Items[next].Focused = true;
+            SendMessage(Handle, 0x1043, IntPtr.Zero, (IntPtr)mark);
+            EnsureVisible(next);
+            return true;
         }
         protected override void OnItemDrag(ItemDragEventArgs e)
         {
@@ -261,6 +303,9 @@ namespace TabExplorer
                 Items[0].Focused = true;
                 SendMessage(Handle, 0x1043, IntPtr.Zero, IntPtr.Zero);
             }
+            if (m.Msg == KeyDown && View == View.LargeIcon &&
+                (data == (int)Keys.Left || data == (int)Keys.Right) && CrossThumbnailRow((Keys)data))
+                return;
             bool rangeClick = m.Msg == LeftDown && (data & 4) != 0;
             bool rangeKey = m.Msg == KeyDown && data >= (int)Keys.PageUp && data <= (int)Keys.Down &&
                 (ModifierKeys & Keys.Shift) != 0;

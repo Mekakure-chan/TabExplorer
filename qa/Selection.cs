@@ -49,6 +49,38 @@ namespace TabExplorer
             SendMessage(list.Handle, 0x1043, IntPtr.Zero, (IntPtr)1);
             var original = new byte[256];
             if (!GetKeyboardState(original)) throw new Exception("Shift test keyboard state");
+            // Start exactly at the seam. Moving left from column two alone
+            // never exercises the native icon control's row boundary.
+            foreach (Keys modifier in new[] {Keys.None, Keys.Shift, Keys.Control, Keys.Control | Keys.Shift})
+            {
+                list.SelectedIndices.Clear();
+                list.Items[columns - 1].Focused = list.Items[columns - 1].Selected = true;
+                bool keep = (modifier & Keys.Control) != 0;
+                bool range = (modifier & Keys.Shift) != 0;
+                if (keep) list.Items[0].Selected = true;
+                SendMessage(list.Handle, 0x1043, IntPtr.Zero, (IntPtr)(columns - 1));
+                var state = (byte[])original.Clone();
+                if (keep) state[(int)Keys.ControlKey] = 0x80;
+                if (range) state[(int)Keys.ShiftKey] = 0x80;
+                try
+                {
+                    if (!SetKeyboardState(state)) throw new Exception("thumbnail modifier unavailable");
+                    SendMessage(list.Handle, 0x100, (IntPtr)Keys.Right, (IntPtr)1);
+                    var expected = new List<int>();
+                    if (keep) expected.Add(0);
+                    if (range || keep) expected.Add(columns - 1);
+                    if (range || !keep) expected.Add(columns);
+                    Assert(list.FocusIndex == columns && list.SelectedIndices.Cast<int>().SequenceEqual(expected),
+                        "thumbnail Right crosses row with " + modifier);
+                    SendMessage(list.Handle, 0x100, (IntPtr)Keys.Left, (IntPtr)1);
+                    Assert(list.FocusIndex == columns - 1 && list.SelectedIndices.Cast<int>().SequenceEqual(
+                        keep ? expected : new List<int>{columns - 1}), "thumbnail Left returns across row with " + modifier);
+                }
+                finally { SetKeyboardState(original); }
+            }
+            list.SelectedIndices.Clear();
+            list.Items[1].Selected = list.Items[1].Focused = true;
+            SendMessage(list.Handle, 0x1043, IntPtr.Zero, (IntPtr)1);
             var keys = (byte[])original.Clone();
             keys[(int)Keys.ShiftKey] = 0x80;
             try
