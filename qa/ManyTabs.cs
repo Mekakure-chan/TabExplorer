@@ -247,6 +247,21 @@ namespace TabExplorer
                     "fixed add remains visible without covering crowded tabs");
                 Assert(selected().BackColor == ExplorerColors.Accent && selected().ForeColor == ExplorerColors.OnAccent,
                     "one operating tab uses the active palette");
+                var plainTab = strip.Controls.OfType<FolderButton>().First(b =>
+                    !b.Current && ((FolderTab)b.Tag).TabColor == 0 && !b.ClientRectangle.Contains(b.PointToClient(Cursor.Position)));
+                using (var image = new Bitmap(plainTab.Width, plainTab.Height))
+                {
+                    plainTab.DrawToBitmap(image, plainTab.ClientRectangle);
+                    int inset = Math.Max(1, plainTab.LogicalToDeviceUnits(1));
+                    int x = image.Width / 2, y = image.Height / 2;
+                    int outline = ExplorerColors.TabEdge.ToArgb();
+                    Assert(image.GetPixel(x, 0).ToArgb() == outline &&
+                        image.GetPixel(x, image.Height - 1).ToArgb() == outline &&
+                        image.GetPixel(inset, y).ToArgb() == outline &&
+                        image.GetPixel(image.Width - 1 - inset, y).ToArgb() == outline &&
+                        image.GetPixel(0, y).ToArgb() == strip.BackColor.ToArgb(),
+                        "inactive tab outline encloses all sides and leaves a gutter");
+                }
                 strip.AutoScrollPosition = new Point(0, Math.Max(0, -strip.AutoScrollPosition.Y - rowHeight / 2));
                 pane.SelectTab(pane.Tab);
                 // WinForms clamps the last offset at the end of the strip, excluding its

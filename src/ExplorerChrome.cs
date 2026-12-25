@@ -349,18 +349,23 @@ namespace TabExplorer
             g.Clear(rail);
             bool hot = ClientRectangle.Contains(PointToClient(MousePosition));
             Color fill = hot ? FlatAppearance.MouseOverBackColor : BackColor;
-            if (fill != rail)
+            // Keep the gutter inside the hit target, including at wrapped row ends.
+            int rimWidth = Math.Max(1, LogicalToDeviceUnits(1));
+            int radius = LogicalToDeviceUnits(5);
+            var body = ClientRectangle;
+            body.Inflate(-rimWidth, 0);
+            if (!Operating && fill != ExplorerColors.Drop)
             {
-                var body = ClientRectangle;
-                if (!Current && tab != null && tab.TabColor != 0 && fill != ExplorerColors.Drop)
-                    body.Width -= LogicalToDeviceUnits(1);
-                Chrome.Fill(g, body, fill, LogicalToDeviceUnits(5));
+                if (fill == rail) fill = ExplorerColors.Surface;
+                // Align both rounded fills to the same pixel grid for a crisp 1px rim.
+                var offset = g.PixelOffsetMode;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                Chrome.Fill(g, body, hot ? ExplorerColors.Accent : ExplorerColors.TabEdge, radius);
+                body.Inflate(-rimWidth, -rimWidth);
+                Chrome.Fill(g, body, fill, Math.Max(1, radius - rimWidth));
+                g.PixelOffsetMode = offset;
             }
-            if (!Current && !hot && fill == rail)
-            {
-                using (var divider = new Pen(ExplorerColors.Line))
-                    g.DrawLine(divider, Width - 1, Height / 5, Width - 1, Height * 4 / 5);
-            }
+            else Chrome.Fill(g, body, fill, radius);
             // A white keyline keeps the user colour legible on the operating tab.
             if (Operating && tab != null && tab.TabColor != 0 && fill == ExplorerColors.Accent)
             {
