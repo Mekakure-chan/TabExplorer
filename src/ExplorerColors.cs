@@ -23,6 +23,8 @@ namespace TabExplorer
         public static Color ErrorInk { get { return Choose(0xAC2922, SystemColors.WindowText); } }
         public static Color SecondaryInk { get { return Choose(0x384252, SystemColors.WindowText); } }
         public static Color Surface { get { return Choose(0xFFFFFF, SystemColors.Window); } }
+        public static Color CurrentTab { get { return Choose(0xC9E3FF, SystemColors.Window); } }
+        public static Color CurrentTabInk { get { return Choose(0x093D80, SystemColors.WindowText); } }
         public static Color TabEdge { get { return Choose(0x96A9C1, SystemColors.WindowText); } }
         public static Color ActiveRail { get { return Choose(0xE4EEFC, SystemColors.Window); } }
         public static Color Rail { get { return Choose(0xEEF0F4, SystemColors.Window); } }

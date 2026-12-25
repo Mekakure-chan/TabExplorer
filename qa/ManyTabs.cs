@@ -112,6 +112,24 @@ namespace TabExplorer
                 pane.SetGroupVisibility(false,"制作チーム");
                 Assert(!grouped.GroupFolded && other.GroupFolded && pane.Tab==other &&
                     rail.Controls.OfType<Button>().Single(b=>b.Tag==other).Visible,"isolate group keeps active visible");
+                w.Panes[0].FocusFiles();
+                var passive = rail.Controls.OfType<FolderButton>().Single(b => b.Tag == other);
+                Assert(passive.Current && !passive.Operating && passive.BackColor == ExplorerColors.CurrentTab &&
+                    passive.ForeColor == ExplorerColors.CurrentTabInk &&
+                    passive.FlatAppearance.MouseOverBackColor == passive.BackColor,
+                    "current tab in another pane retains its tint on hover");
+                using (var view = new Bitmap(passive.Width, passive.Height))
+                {
+                    passive.DrawToBitmap(view, passive.ClientRectangle);
+                    int mid = view.Width / 2;
+                    Assert(view.GetPixel(mid, 0).ToArgb() == ExplorerColors.Accent.ToArgb() &&
+                        view.GetPixel(mid, view.Height - passive.LogicalToDeviceUnits(2)).ToArgb() ==
+                            Pane.GroupInk(other.GroupName).ToArgb(),
+                        "current tab outline does not obscure group colour in another pane");
+                }
+                pane.FocusFiles();
+                Assert(passive.Operating && passive.BackColor == ExplorerColors.Accent,
+                    "returning to grouped tab restores operating colour");
                 pane.SetGroupVisibility(true);
                 Assert(!other.GroupFolded && !grouped.GroupFolded,"expand pane groups");
                 pane.SetGroupVisibility(false);

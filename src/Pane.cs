@@ -801,9 +801,10 @@ namespace TabExplorer
             tab.Current = selected;
             b.Font = selected ? host.Emphasis : Font;
             tab.Operating = selected && activePane;
-            b.BackColor = t == dropTarget ? ExplorerColors.Drop : selected ? (activePane ? ExplorerColors.Accent : ExplorerColors.Surface) : TabPalette.Fill(t.TabColor, strip.BackColor);
-            b.ForeColor = t == dropTarget ? ExplorerColors.OnDrop : selected && activePane ? ExplorerColors.OnAccent : ExplorerColors.Ink;
-            b.FlatAppearance.MouseOverBackColor = selected || t == dropTarget ? b.BackColor : ExplorerColors.Selected;
+            b.BackColor = t == dropTarget ? ExplorerColors.Drop : selected ? (activePane ? ExplorerColors.Accent : ExplorerColors.CurrentTab) : TabPalette.Fill(t.TabColor, strip.BackColor);
+            b.ForeColor = t == dropTarget ? ExplorerColors.OnDrop :
+                selected ? (activePane ? ExplorerColors.OnAccent : ExplorerColors.CurrentTabInk) : ExplorerColors.Ink;
+            b.FlatAppearance.MouseOverBackColor = selected || t == dropTarget ? b.BackColor : ExplorerColors.Badge;
             b.Invalidate();
         }
         public void Highlight(bool active)

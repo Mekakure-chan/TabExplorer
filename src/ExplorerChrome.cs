@@ -360,7 +360,7 @@ namespace TabExplorer
                 // Align both rounded fills to the same pixel grid for a crisp 1px rim.
                 var offset = g.PixelOffsetMode;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
-                Chrome.Fill(g, body, hot ? ExplorerColors.Accent : ExplorerColors.TabEdge, radius);
+                Chrome.Fill(g, body, Current || hot ? ExplorerColors.Accent : ExplorerColors.TabEdge, radius);
                 body.Inflate(-rimWidth, -rimWidth);
                 Chrome.Fill(g, body, fill, Math.Max(1, radius - rimWidth));
                 g.PixelOffsetMode = offset;
@@ -374,7 +374,8 @@ namespace TabExplorer
                     g.FillEllipse(rim, LogicalToDeviceUnits(6) - halo, (Height - d) / 2 - halo,
                         d + halo * 2, d + halo * 2);
             }
-            if(tab!=null && !String.IsNullOrEmpty(tab.GroupName))
+            bool grouped = tab != null && !String.IsNullOrEmpty(tab.GroupName);
+            if (grouped)
                 using(var bar=new SolidBrush(Operating ? ExplorerColors.OnAccent : Pane.GroupInk(tab.GroupName)))
                     g.FillRectangle(bar,LogicalToDeviceUnits(4),Height-LogicalToDeviceUnits(3),Math.Max(1,Width-LogicalToDeviceUnits(8)),LogicalToDeviceUnits(2));
             DrawFilter(g);
@@ -421,7 +422,8 @@ namespace TabExplorer
                 }
                 g.Restore(state);
             }
-            if (Current && !Operating && fill != ExplorerColors.Drop)
+            // Grouped tabs already have a stripe here. Keep its full colour visible.
+            if (Current && !Operating && !grouped && fill != ExplorerColors.Drop)
             {
                 int line = LogicalToDeviceUnits(2);
                 using (var brush = new SolidBrush(ExplorerColors.Accent))
