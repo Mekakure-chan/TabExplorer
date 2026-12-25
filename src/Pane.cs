@@ -142,13 +142,19 @@ namespace TabExplorer
         {
             return SendMessage(Handle, 0x100C, (IntPtr)after, (IntPtr)2).ToInt32();
         }
-        void FinishIconRange()
+        void FinishRange()
         {
             int start = shiftOrigin;
             if (start < 0 || !IsHandleCreated || IsDisposed) return;
             int end = FocusIndex;
             if (end < 0 || start >= VirtualListSize || end >= VirtualListSize) return;
             int lo = Math.Min(start,end), hi = Math.Max(start,end);
+            // Ctrl+Shift can also clear items outside the range, especially
+            // when the user just toggled the origin off or navigated by key.
+            if (additiveSelection != null)
+                foreach (int i in additiveSelection)
+                    if ((i < lo || i > hi) && i < VirtualListSize) SetRow(i, true);
+            if (View != View.LargeIcon) return;
             var clear = new NativeListItem { StateMask=2 };
             for (int i = NextSelected(-1); i >= 0; i = NextSelected(i))
             {
@@ -159,8 +165,13 @@ namespace TabExplorer
         }
         protected override void OnItemDrag(ItemDragEventArgs e)
         {
+            if (e.Button == MouseButtons.Left && pendingPress != null)
+            {
+                StartRows(pendingPress);
+                return;
+            }
             // Drag can start inside the native mouse-down loop.
-            FinishIconRange();
+            FinishRange();
             base.OnItemDrag(e);
         }
         int lastThumbnailClick;
@@ -172,6 +183,11 @@ namespace TabExplorer
         }
         protected override bool ProcessCmdKey(ref Message msg, Keys keys)
         {
+            if (rowDrag != null)
+            {
+                if ((keys & Keys.KeyCode) == Keys.Escape) EndRows(true);
+                return true;
+            }
             if (keys == Keys.Space && PreviewRequested != null)
             {
                 // After Space closes a preview, Windows sends subsequent repeats to this list.
@@ -181,6 +197,17 @@ namespace TabExplorer
         }
         protected override void WndProc(ref Message m)
         {
+            if (rowDrag != null)
+            {
+                if (m.Msg == 0x0200 || m.Msg == 0x0202)
+                {
+                    TrackRows(false);
+                    if (m.Msg == 0x0202) EndRows(false);
+                    return;
+                }
+                if (m.Msg == 0x0002 || m.Msg == 0x0008 || m.Msg == 0x001F ||
+                    m.Msg == 0x0201 || (m.Msg == 0x0215 && rowScroll != null)) EndRows(false);
+            }
             ObserveNamePress(ref m);
             if (m.Msg == 0x004E && PaintColumnHeader(ref m)) return;
             const int MouseWheel = 0x020A, ControlDown = 8;
@@ -227,26 +254,42 @@ namespace TabExplorer
             bool rangeClick = m.Msg == LeftDown && (data & 4) != 0;
             bool rangeKey = m.Msg == KeyDown && data >= (int)Keys.PageUp && data <= (int)Keys.Down &&
                 (ModifierKeys & Keys.Shift) != 0;
-            if (View == View.LargeIcon && shiftOrigin < 0 && (rangeClick || rangeKey) &&
-                (!rangeClick || GetItemAt((short)m.LParam.ToInt64(), (short)(m.LParam.ToInt64() >> 16)) != null))
+            if ((m.Msg == LeftDown || rangeKey) && pendingPress == null && shiftOrigin < 0)
             {
-                shiftOrigin = SendMessage(Handle, 0x1042, IntPtr.Zero, IntPtr.Zero).ToInt32();
-                if (shiftOrigin < 0) shiftOrigin = FocusIndex;
+                var point = new Point(unchecked((int)m.LParam.ToInt64()));
+                bool additive = rangeKey ? (ModifierKeys & Keys.Control) != 0 : (data & ControlDown) != 0;
+                bool range = (rangeKey && (View == View.LargeIcon || additive)) ||
+                    (rangeClick && View == View.LargeIcon && GetItemAt(point.X, point.Y) != null);
                 try
                 {
-                    if (rangeClick ? (data & ControlDown) != 0 : (ModifierKeys & Keys.Control) != 0)
-                        additiveSelection = new HashSet<int>(SelectedIndices.Cast<int>());
+                    if (m.Msg == LeftDown && (View == View.LargeIcon || View == View.Details && Columns.Count != 0))
+                        pendingPress = SpacePress(point, data);
+                    if (range)
+                    {
+                        shiftOrigin = SendMessage(Handle, 0x1042, IntPtr.Zero, IntPtr.Zero).ToInt32();
+                        if (shiftOrigin < 0) shiftOrigin = FocusIndex;
+                        if (additive)
+                            additiveSelection = pendingPress == null ? new HashSet<int>(SelectedIndices.Cast<int>()) : pendingPress.Previous;
+                    }
                     base.WndProc(ref m);
-                    FinishIconRange();
+                    // A press in the gutter is still a normal Shift click until
+                    // Windows detects a drag and hands it to the marquee.
+                    if (range && (pendingPress == null || !pendingPress.Dragged)) FinishRange();
                 }
-                finally { shiftOrigin = -1; additiveSelection = null; }
+                finally { pendingPress = null; shiftOrigin = -1; additiveSelection = null; }
                 return;
             }
+
             base.WndProc(ref m);
             if (m.Msg == 0x204E && m.LParam != IntPtr.Zero && IsHandleCreated && !IsDisposed)
             {
                 ObserveFocus(m.LParam);
                 if (!SystemInformation.HighContrast) PaintFileItem(ref m);
+            }
+            if (m.Msg == 0x000F && rowDrag != null && !rowDrag.Box.IsEmpty)
+            {
+                using (var g = CreateGraphics())
+                    ControlPaint.DrawFocusRectangle(g, rowDrag.Box, ForeColor, BackColor);
             }
             if (m.Msg == 0x000F && dropRow >= 0)
             {
@@ -2297,6 +2340,7 @@ namespace TabExplorer
         const int GetSelectionMark = 0x1042, SetSelectionMark = 0x1043;
         void Apply(bool background = false)
         {
+            List.EndRows(false);
             resizeAnchor = resizeFocus = -1;
             host.EndFileDrop(this);
             ResetQueue();

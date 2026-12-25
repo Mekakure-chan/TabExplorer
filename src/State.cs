@@ -7,9 +7,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.92")]
-[assembly:System.Reflection.AssemblyVersion("1.0.92.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.92.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.93")]
+[assembly:System.Reflection.AssemblyVersion("1.0.93.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.93.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer

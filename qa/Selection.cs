@@ -50,6 +50,25 @@ namespace TabExplorer
             pane.SortRows(0,true);
             Assert(SendMessage(list.Handle,0x1042,IntPtr.Zero,IntPtr.Zero).ToInt32()==58,
                 "Shift anchor follows file after reverse sort");
+            keys[(int)Keys.ControlKey] = 0x80;
+            foreach (bool grid in new[] { false, true })
+            {
+                pane.SetView(grid);
+                list.SelectedIndices.Clear();
+                list.Items[0].Selected = true;
+                list.Items[4].Selected = list.Items[4].Focused = true;
+                SendMessage(list.Handle, 0x1043, IntPtr.Zero, (IntPtr)4);
+                try
+                {
+                    if (!SetKeyboardState(keys)) throw new Exception("Ctrl+Shift modifiers unavailable");
+                    SendMessage(list.Handle, 0x100, (IntPtr)Keys.Down, (IntPtr)1);
+                }
+                finally { SetKeyboardState(original); }
+                int end = 4 + (grid ? columns : 1);
+                Assert(list.FocusIndex == end && list.SelectedIndices.Cast<int>().SequenceEqual(
+                    new[]{0}.Concat(Enumerable.Range(4,end-3))),
+                    "Ctrl+Shift keeps disjoint selection in " + list.View);
+            }
             pane.CloseTab(tab);
         }
 
