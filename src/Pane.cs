@@ -251,6 +251,16 @@ namespace TabExplorer
                 }
                 return;
             }
+            // A freshly populated virtual list can have no caret. Establish
+            // Explorer's first-row origin on keyboard use only, without selecting
+            // a file or requesting image metadata while merely opening a folder.
+            if (m.Msg == KeyDown && (data >= (int)Keys.PageUp && data <= (int)Keys.Down ||
+                data == (int)Keys.Space && (ModifierKeys & Keys.Control) != 0) &&
+                VirtualListSize > 0 && FocusIndex < 0 && SelectedIndices.Count == 0)
+            {
+                Items[0].Focused = true;
+                SendMessage(Handle, 0x1043, IntPtr.Zero, IntPtr.Zero);
+            }
             bool rangeClick = m.Msg == LeftDown && (data & 4) != 0;
             bool rangeKey = m.Msg == KeyDown && data >= (int)Keys.PageUp && data <= (int)Keys.Down &&
                 (ModifierKeys & Keys.Shift) != 0;

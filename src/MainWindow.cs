@@ -1719,13 +1719,31 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         return false;
     if (move && !recycle && receipt == null) receipt = new MoveReceipt(files.Length);
     var batch = move && !recycle ? new PathRename(files) : null;
+    var copyTab = !move && !recycle && Active != null && String.Equals(Active.Tab.Path, dest, StringComparison.OrdinalIgnoreCase) &&
+        Actions.AlreadyHere(files, dest) ? Active.Tab : null;
+    var previous = copyTab == null ? null : Active.Selection();
+    var copies = copyTab == null ? null : new string[files.Length];
     PathUndo completedMove = null;
     operations++;
     OperationMessage = recycle ? "ごみ箱へ移動中…" : move ? "移動中…" : "コピー中…";
     try
     {
         bool ok;
-        if (batch == null) ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile, deleted);
+        if (batch == null)
+        {
+            ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile, deleted, copies);
+            // Use only verified shell results, without taking over a new selection.
+            if (copies != null && ok && !IsDisposed && Active != null && Active.Tab == copyTab &&
+                String.Equals(copyTab.Path, dest, StringComparison.OrdinalIgnoreCase) && !Active.EditingName &&
+                !Active.EditingFolder && Active.Selection().SequenceEqual(previous) &&
+                copies.All(p => !String.IsNullOrEmpty(p)) && Actions.AlreadyHere(copies, dest))
+            {
+                copyTab.Selected = copies;
+                copyTab.FocusedPath = copyTab.RangeOrigin = copyTab.Anchor = copies[0];
+                copyTab.AnchorY = 0;
+                Active.Reload(false);
+            }
+        }
         else
         {
             receipt.TrackUndo = true;
@@ -2198,6 +2216,13 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     if (key == Keys.Escape && Active.List.Focused)
     {
         if (Active.CancelDeferredPreview()) return true;
+        if (cutPaths != null && !IsTransferring && cutSequence == Actions.GetClipboardSequenceNumber())
+        {
+            if (Actions.CancelCut(Handle, cutSequence)) ClipboardChanged();
+            else if (cutSequence == Actions.GetClipboardSequenceNumber())
+                OperationMessage = "切り取りを解除できません。もう一度 Esc を押してください。";
+            return true;
+        }
         if (!String.IsNullOrEmpty(Active.Tab.Filter))
         {
             ClearPaneFilter(Active);

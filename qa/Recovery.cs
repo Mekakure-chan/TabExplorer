@@ -89,6 +89,24 @@ namespace TabExplorer
                             5000, "copy-only file arrival");
                 check(File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(copied)), "copy-only drop preserved both files");
             }
+            var ownFolder = Directory.CreateDirectory(Path.Combine(folder, "duplicate")).FullName;
+            var originals = new[] {Path.Combine(ownFolder, "notes.txt"), Path.Combine(ownFolder, "work")};
+            File.WriteAllText(originals[0], "unique");
+            Directory.CreateDirectory(Path.Combine(originals[1], "nested"));
+            File.WriteAllText(Path.Combine(originals[1], "nested", "item.txt"), "nested");
+            string[] lastCopies = null;
+            for (int attempt = 1; attempt <= 2; ++attempt)
+            {
+                var copies = new string[2];
+                bool complete = await Actions.Transfer(originals, ownFolder, false, false, copies:copies);
+                check(complete && copies.All(p => p != null && Path.GetDirectoryName(p) == ownFolder &&
+                      !originals.Contains(p) && (lastCopies == null || !lastCopies.Contains(p))) &&
+                      File.ReadAllText(copies[0]) == "unique" &&
+                      File.ReadAllText(Path.Combine(copies[1], "nested", "item.txt")) == "nested" &&
+                      Directory.GetFileSystemEntries(ownFolder).Length == 2 + 2*attempt,
+                      "same-folder paste returns actual file and top-level folder " + attempt);
+                lastCopies = copies;
+            }
             var receipt = new MoveReceipt(2);
             bool failed = false;
             try { await Actions.Transfer(new[]{path, Path.Combine(folder, "vanished.txt")}, targetTab.Path, true, false, receipt); }

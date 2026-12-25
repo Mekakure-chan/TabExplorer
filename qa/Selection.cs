@@ -24,6 +24,22 @@ namespace TabExplorer
             var tab = pane.Tab;
             var list = pane.List;
             await Until(() => list.VirtualListSize == 60, 5000, "Shift range fixture");
+            pane.FocusFiles();
+            var entering = new byte[256];
+            if (!GetKeyboardState(entering)) throw new Exception("folder entry keyboard state");
+            var extend = (byte[])entering.Clone();
+            extend[(int)Keys.ShiftKey] = 0x80;
+            try
+            {
+                if (!SetKeyboardState(extend)) throw new Exception("folder entry Shift unavailable");
+                SendMessage(list.Handle, 0x100, (IntPtr)Keys.End, (IntPtr)1);
+            }
+            finally { SetKeyboardState(entering); }
+            Assert(list.FocusIndex == 59 && list.SelectedIndices.Cast<int>().SequenceEqual(Enumerable.Range(0,60)),
+                "Shift End from newly opened folder selects all rows");
+            list.SelectedIndices.Clear();
+            list.Items[0].Focused = true;
+            list.EnsureVisible(0);
             pane.SetView(true);
             pane.FocusFiles();
             await Until(() => list.GetItemRect(1).Left > list.GetItemRect(0).Left, 3000, "Shift grid has columns");

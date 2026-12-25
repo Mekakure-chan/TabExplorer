@@ -25,7 +25,7 @@ namespace TabExplorer
         void RenameItems(IntPtr items, [MarshalAs(UnmanagedType.LPWStr)] string name);
         void MoveItem(IntPtr item, IntPtr target, [MarshalAs(UnmanagedType.LPWStr)] string name, IMoveProgress sink);
         void MoveItems(IntPtr items, IntPtr target);
-        void CopyItem(IntPtr item, IntPtr target, [MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr sink);
+        void CopyItem(IntPtr item, IntPtr target, [MarshalAs(UnmanagedType.LPWStr)] string name, IMoveProgress sink);
         void CopyItems(IntPtr items, IntPtr target);
         void DeleteItem(IntPtr item, IMoveProgress sink);
         void DeleteItems(IntPtr items);
@@ -51,6 +51,21 @@ namespace TabExplorer
         static extern int SHCreateItemFromParsingName(string path, IntPtr ctx, ref Guid iid, out IntPtr item);
         [DllImport("user32.dll")]
         public static extern uint GetClipboardSequenceNumber();
+        [DllImport("user32.dll")]
+        static extern bool OpenClipboard(IntPtr window);
+        [DllImport("user32.dll")]
+        static extern bool EmptyClipboard();
+        [DllImport("user32.dll")]
+        static extern bool CloseClipboard();
+
+        // An external copy can arrive between the Escape key and the clipboard
+        // notification. Only discard our own cut, with the sequence locked.
+        internal static bool CancelCut(IntPtr window, uint sequence)
+        {
+            if (!OpenClipboard(window)) return false;
+            try { return sequence == GetClipboardSequenceNumber() && EmptyClipboard(); }
+            finally { CloseClipboard(); }
+        }
         static IntPtr Item(string path)
         {
             var iid = new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
@@ -78,7 +93,7 @@ namespace TabExplorer
                                                      target, StringComparison.OrdinalIgnoreCase));
         }
 
-        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null, Entry singleFile = null, RecycleBatch deleted = null)
+        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null, Entry singleFile = null, RecycleBatch deleted = null, string[] copies = null)
         {
             var result = new TaskCompletionSource<bool>();
             var thread = new Thread(delegate() {
@@ -96,7 +111,11 @@ namespace TabExplorer
                         // The shell progress window can take the keyboard while a single
                         // file is being recycled. Keep warnings and confirmations enabled.
                         const uint AllowUndo = 0x40, RecycleOnDelete = 0x80000, Silent = 0x4;
-                        op.SetOperationFlags(AllowUndo | (recycle ? RecycleOnDelete : 0) |
+                        // Only duplicates in their own directory get a new name.
+                        // Conflicts with files in other folders still go to the shell.
+                        const uint RenameOnCollision = 0x8;
+                        bool duplicate = !move && !recycle && AlreadyHere(files, destination);
+                        op.SetOperationFlags(AllowUndo | (duplicate ? RenameOnCollision : 0) | (recycle ? RecycleOnDelete : 0) |
                                              (singleFile != null ? Silent : 0));
                         if (!recycle)
                             target = Item(destination);
@@ -113,7 +132,7 @@ namespace TabExplorer
                                     op.MoveItem(source, target, null, receipt == null ? null : new MoveItemProgress(receipt, i));
                                 }
                                 else
-                                    op.CopyItem(source, target, null, IntPtr.Zero);
+                                    op.CopyItem(source, target, null, copies == null ? null : new MoveItemProgress(copies, i, destination));
                             }
                             finally
                             {

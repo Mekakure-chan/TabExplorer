@@ -336,6 +336,17 @@ namespace TabExplorer
                     source.List.SelectedIndices.Clear();
                     source.List.SelectedIndices.Add(0);
                     var one = source.Selection().Single();
+                    Command(w, Keys.Control | Keys.X);
+                    Command(w, Keys.Escape);
+                    Assert(!Clipboard.ContainsFileDropList() && !w.IsCut(one) && File.Exists(one),
+                        "Escape cancels cut without deleting the source");
+                    Command(w, Keys.Control | Keys.C);
+                    Command(w, Keys.Escape);
+                    Assert(Clipboard.GetFileDropList().Contains(one), "Escape preserves ordinary copy");
+                    Command(w, Keys.Control | Keys.X);
+                    Clipboard.SetText("replacement");
+                    Command(w, Keys.Escape);
+                    Assert(Clipboard.GetText() == "replacement", "Escape preserves newer clipboard data");
                     var label = w.Controls.OfType<Label>().Single();
                     Command(w, Keys.Control | Keys.X);
                     Command(w, Keys.Control | Keys.V);

@@ -23,7 +23,7 @@ namespace TabExplorer
         void PreMoveItem(uint flags, IntPtr src, IntPtr dest, IntPtr name);
         void PostMoveItem(uint flags, IntPtr src, IntPtr dest, IntPtr name, int result, IMovedShellItem item);
         void PreCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name);
-        void PostCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name, int result, IntPtr item);
+        void PostCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name, int result, IMovedShellItem item);
         void PreDeleteItem(uint flags, IntPtr src);
         void PostDeleteItem(uint flags, IntPtr src, int result, IntPtr item);
         void PreNewItem(uint flags, IntPtr dest, IntPtr name);
@@ -160,6 +160,14 @@ namespace TabExplorer
     {
         readonly MoveReceipt receipt;
         readonly RecycleBatch deleted;
+        readonly string[] copies;
+        readonly string copyTarget;
+        internal MoveItemProgress(string[] copies, int index, string destination)
+        {
+            this.copies = copies;
+            copyTarget = destination.TrimEnd(Path.DirectorySeparatorChar);
+            this.index = index;
+        }
         internal MoveItemProgress(RecycleBatch deleted, int index)
         {
             this.deleted = deleted;
@@ -180,6 +188,10 @@ namespace TabExplorer
             const int CopyEngineMerge = 0x00270006;
             if (result == CopyEngineMerge) { receipt.BeginMerge(index); return; }
             if (result < 0 || item == null) return;
+            receipt.RecordShellMove(index, ShellPath(item));
+        }
+        static string ShellPath(IMovedShellItem item)
+        {
             IntPtr path = IntPtr.Zero;
             string location = null;
             try
@@ -190,7 +202,7 @@ namespace TabExplorer
             }
             catch (COMException) { } // Failure to display a path must not put a completed move back on the clipboard.
             finally { Marshal.FreeCoTaskMem(path); }
-            receipt.RecordShellMove(index, location);
+            return location;
         }
         public void StartOperations() {}
         public void FinishOperations(int result) {}
@@ -198,7 +210,14 @@ namespace TabExplorer
         public void PostRenameItem(uint flags, IntPtr src, IntPtr name, int result, IntPtr item) {}
         public void PreMoveItem(uint flags, IntPtr src, IntPtr dest, IntPtr name) {}
         public void PreCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name) {}
-        public void PostCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name, int result, IntPtr item) {}
+        public void PostCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name, int result, IMovedShellItem item)
+        {
+            // Folder copies also report descendants through this sink.
+            if (copies == null || copies[index] != null || result < 0 || item == null) return;
+            string path = ShellPath(item);
+            if (!String.IsNullOrEmpty(path) && String.Equals((Path.GetDirectoryName(path) ?? "").TrimEnd(Path.DirectorySeparatorChar),
+                copyTarget, StringComparison.OrdinalIgnoreCase)) copies[index] = path;
+        }
         public void PreDeleteItem(uint flags, IntPtr src) {}
         public void PostDeleteItem(uint flags, IntPtr src, int result, IntPtr item)
         {
