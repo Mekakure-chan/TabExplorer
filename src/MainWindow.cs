@@ -1312,17 +1312,20 @@ namespace TabExplorer
         FolderTab dropTab;
         int dropRow = -1;
         string dropPath;
+        internal bool RightFileDrag;
+        bool askOnDrop;
         DragDropEffects dropEffect;
-        internal void ShowFileDrop(Pane pane, FolderTab tab, string path, int row, DragDropEffects effect)
+        internal void ShowFileDrop(Pane pane, FolderTab tab, string path, int row, DragDropEffects effect, bool ask)
         {
             if (effect == DragDropEffects.None) { EndFileDrop(pane); return; }
-            if (dropPane == pane && dropTab == tab && dropRow == row && dropPath == path && dropEffect == effect) return;
+            if (dropPane == pane && dropTab == tab && dropRow == row && dropPath == path && dropEffect == effect && askOnDrop == ask) return;
             if (dropPane != null && dropPane != pane) dropPane.PaintFileDrop(null, -1);
             dropPane = pane;
             dropTab = tab;
             dropRow = row;
             dropPath = path;
             dropEffect = effect;
+            askOnDrop = ask;
             pane.PaintFileDrop(tab, row);
             RefreshSummary();
         }
@@ -1409,7 +1412,7 @@ namespace TabExplorer
             if (dropPane != null)
             {
                 string leaf = Path.GetFileName(dropPath.TrimEnd(Path.DirectorySeparatorChar));
-                notice.Text = (dropEffect == DragDropEffects.Move ? "移動先" : "コピー先") +
+                notice.Text = (askOnDrop ? "ドロップして操作を選択" : dropEffect == DragDropEffects.Link ? "ショートカット作成先" : dropEffect == DragDropEffects.Move ? "移動先" : "コピー先") +
                     "　枠 " + (Array.IndexOf(Panes, dropPane) + 1) + "　" +
                     (String.IsNullOrEmpty(leaf) ? dropPath : leaf) + "　｜　" + dropPath;
                 return;
@@ -1708,41 +1711,33 @@ namespace TabExplorer
         Error(e);
     }
 }
-internal async void Transfer(string[] files, string dest, bool move, bool recycle)
+internal async void Transfer(string[] files, string dest, bool move, bool recycle, Pane destinationPane = null, bool link = false)
 {
-    await TransferAsync(files, dest, move, recycle);
+    await TransferAsync(files, dest, move, recycle, destinationPane: destinationPane, link: link);
 }
 internal async Task<bool> TransferAsync(string[] files, string dest, bool move, bool recycle, MoveReceipt receipt = null,
-                                        Entry singleFile = null, RecycleBatch deleted = null)
+                                        Entry singleFile = null, RecycleBatch deleted = null, Pane destinationPane = null, bool link = false)
 {
     if (restoring || files.Length == 0)
         return false;
     if (move && !recycle && receipt == null) receipt = new MoveReceipt(files.Length);
     var batch = move && !recycle ? new PathRename(files) : null;
-    var copyTab = !move && !recycle && Active != null && String.Equals(Active.Tab.Path, dest, StringComparison.OrdinalIgnoreCase) &&
-        Actions.AlreadyHere(files, dest) ? Active.Tab : null;
-    var previous = copyTab == null ? null : Active.Selection();
-    var copies = copyTab == null ? null : new string[files.Length];
+    // A drop starts before the destination list receives focus. Only reveal
+    // results if the user is still at this destination when the shell returns.
+    var pane = destinationPane ?? Active;
+    var tab = !recycle && pane != null && String.Equals(pane.Tab.Path, dest, StringComparison.OrdinalIgnoreCase) &&
+        (destinationPane != null || (!move && Actions.AlreadyHere(files, dest))) ? pane.Tab : null;
+    var previous = tab == null ? null : pane.Selection();
+    var copies = tab == null || move ? null : new string[files.Length];
     PathUndo completedMove = null;
     operations++;
-    OperationMessage = recycle ? "ごみ箱へ移動中…" : move ? "移動中…" : "コピー中…";
+    OperationMessage = recycle ? "ごみ箱へ移動中…" : link ? "ショートカット作成中…" : move ? "移動中…" : "コピー中…";
     try
     {
         bool ok;
         if (batch == null)
         {
-            ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile, deleted, copies);
-            // Use only verified shell results, without taking over a new selection.
-            if (copies != null && ok && !IsDisposed && Active != null && Active.Tab == copyTab &&
-                String.Equals(copyTab.Path, dest, StringComparison.OrdinalIgnoreCase) && !Active.EditingName &&
-                !Active.EditingFolder && Active.Selection().SequenceEqual(previous) &&
-                copies.All(p => !String.IsNullOrEmpty(p)) && Actions.AlreadyHere(copies, dest))
-            {
-                copyTab.Selected = copies;
-                copyTab.FocusedPath = copyTab.RangeOrigin = copyTab.Anchor = copies[0];
-                copyTab.AnchorY = 0;
-                Active.Reload(false);
-            }
+            ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile, deleted, copies, link);
         }
         else
         {
@@ -1766,6 +1761,20 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
                 FollowPathChange(batch);
             }
         }
+        if (ok && tab != null && !IsDisposed && Active == pane && pane.Tab == tab &&
+            String.Equals(tab.Path, dest, StringComparison.OrdinalIgnoreCase) && !pane.EditingName &&
+            !pane.EditingFolder && pane.Selection().SequenceEqual(previous))
+        {
+            var results = move ? Enumerable.Range(0, files.Length).Select(receipt.DestinationAt).ToArray() : copies;
+            // Never select a conflicting destination guessed from the source name.
+            if (results.All(p => !String.IsNullOrEmpty(p)) && Actions.AlreadyHere(results, dest))
+            {
+                tab.Selected = results;
+                tab.FocusedPath = tab.RangeOrigin = tab.Anchor = results[0];
+                tab.AnchorY = 0;
+                pane.Reload(false);
+            }
+        }
         if (receipt != null && (!ok || receipt.Completed < files.Length))
         {
             int left = files.Length - receipt.Completed;
@@ -1779,7 +1788,8 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         else if (recycle) SetResult("ごみ箱への移動処理が終了しました", "ごみ箱への移動処理が終了しました");
         else
         {
-            string action = move ? String.Format("{0:N0} 件移動", files.Length) : "コピー処理終了";
+            string action = link ? String.Format("ショートカット {0:N0} 件作成", files.Length) :
+                move ? String.Format("{0:N0} 件移動", files.Length) : "コピー処理終了";
             string leaf = ResultDestination(dest, files);
             string hint = completedMove != null ?
                 (completedMove.Unavailable > 0 ? "　結合など一部は取り消し対象外" : "　Ctrl+Z で戻す") : "";
@@ -1880,7 +1890,7 @@ async void PasteInto(string destination, uint? expectedSequence = null)
         }
         if (!cut)
         {
-            await TransferAsync(paths, destination, false, false);
+            await TransferAsync(paths, destination, false, false, destinationPane: Active);
             return;
         }
         if (Actions.AlreadyHere(paths, destination))
@@ -1894,7 +1904,7 @@ async void PasteInto(string destination, uint? expectedSequence = null)
         try
         {
             var receipt = new MoveReceipt(paths.Length);
-            bool finished = await TransferAsync(paths, destination, true, false, receipt);
+            bool finished = await TransferAsync(paths, destination, true, false, receipt, destinationPane: Active);
             if (sequence != Actions.GetClipboardSequenceNumber()) return;
             if (receipt.Completed == paths.Length)
                 Clipboard.Clear();

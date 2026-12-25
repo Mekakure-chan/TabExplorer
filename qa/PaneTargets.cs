@@ -217,6 +217,12 @@ namespace TabExplorer
             var summary = w.Controls.OfType<Label>().Single();
             var hoverData = new DataObject(DataFormats.FileDrop, new[]{item});
             var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            var right = new DragEventArgs(hoverData, 2, point.X, point.Y,
+                DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link, DragDropEffects.None);
+            typeof(Control).GetMethod("OnDragEnter", flags).Invoke(target.List, new object[]{right});
+            check(summary.Text.StartsWith("ドロップして操作を選択") && w.Active == source && File.Exists(item),
+                "right drag preview promises a choice without transferring");
+            typeof(Control).GetMethod("OnDragLeave", flags).Invoke(target.List, new object[]{EventArgs.Empty});
             foreach (int keyState in new[]{0, 8})
             {
                 var hover = new DragEventArgs(hoverData, keyState, point.X, point.Y,
@@ -230,12 +236,20 @@ namespace TabExplorer
             check(target.BackColor == ExplorerColors.Line && summary.BackColor == ExplorerColors.Surface,
                 "leaving drop target restores pane and shared status");
             DropFiles(target, new[]{item}, 8);
+            check(target.List.Focused, "accepted list drop gives destination keyboard focus");
             string copy = Path.Combine(b, "source.txt");
             await Until(() => File.Exists(copy) && target.List.VirtualListSize == 2, 7000, "drop copied into other pane");
-            check(target.List.Focused && w.Active == target && address.Text == b &&
-                File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(item)),
-                "accepted list drop focuses destination and copies correct bytes");
+            // The shell may still own foreground when the file first appears.
+            // Check the logical target then, and require actual focus again on return.
+            check(w.ActiveControl == target.List, "accepted list drop retains its keyboard target during shell transfer");
+            await Until(() => !w.IsTransferring && target.Selection().SequenceEqual(new[]{copy}) &&
+                target.List.Focused, 5000, "drop selects actual destination file with keyboard focus");
+            check(target.List.Focused, "accepted list drop keeps destination keyboard focus");
+            check(w.Active == target && address.Text == b, "accepted list drop activates destination and its address");
+            check(File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(item)),
+                "accepted list drop copies correct bytes");
 
+            check(target.Selection().SequenceEqual(new[]{copy}), "drop selects the new file in the destination pane");
             target.List.Focus();
             w.LayoutMode(2);
             check(w.Active == w.Panes[1] && w.Panes[1].List.Focused &&

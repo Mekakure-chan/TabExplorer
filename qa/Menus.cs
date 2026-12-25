@@ -83,14 +83,23 @@ namespace TabExplorer
         {
             var effect = typeof(Pane).GetMethod("Effect", System.Reflection.BindingFlags.Instance |
                 System.Reflection.BindingFlags.NonPublic);
+            const string dropFolder = @"X:\to";
             const DragDropEffects both = DragDropEffects.Copy | DragDropEffects.Move;
             Func<string[], int, DragDropEffects, DragDropEffects> drop = (files, keys, allowed) =>
                 (DragDropEffects)effect.Invoke(p,new object[] {
-                    new DragEventArgs(new DataObject(),keys,0,0,allowed,DragDropEffects.None),files,@"X:\to"});
+                    new DragEventArgs(new DataObject(),keys,0,0,allowed,DragDropEffects.None),files,dropFolder});
             var other = new[]{@"Y:\from\one"};
             var same = new[]{@"X:\from\one"};
             Assert(!w.Model.MoveAcrossDrives && drop(other,0,both)==DragDropEffects.Copy &&
                 drop(same,0,both)==DragDropEffects.Move,"legacy default copy across drives and move within drive");
+            const DragDropEffects links = both | DragDropEffects.Link;
+            Assert(drop(same,2,DragDropEffects.Link)==DragDropEffects.Link &&
+                drop(new[]{Path.Combine(dropFolder, "sample.png")},2,DragDropEffects.Move)==DragDropEffects.None &&
+                drop(new[]{dropFolder},2,links)==DragDropEffects.None,
+                "right drag cannot bypass transfer restrictions");
+            Assert(drop(same,32,links)==DragDropEffects.Link && drop(other,12,links)==DragDropEffects.Link &&
+                drop(same,32,both)==DragDropEffects.None && drop(other,12,both)==DragDropEffects.None,
+                "shortcut drop respects modifiers and allowed effects");
             Assert(drop(other,4,both)==DragDropEffects.Move && drop(other,4,DragDropEffects.Copy)==DragDropEffects.None,
                 "explicit Shift cannot bypass source restrictions");
             Assert(w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>().Any(i => i.Text == "場所") &&

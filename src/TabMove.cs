@@ -146,34 +146,40 @@ namespace TabExplorer
         void RegisterTabTarget(Control control)
         {
             control.AllowDrop = true;
+            // Button flags can be gone by the time OLE sends Drop.
+            bool ask = false;
+            control.DragEnter += (s,e) => { ask = host.RightFileDrag || (e.KeyState & 2) != 0; };
             DragEventHandler hover = (s,e) => {
                 if (host.MovingTab != null) TabHover(s, e);
-                else if (s == List) DragOverFiles(s, e);
+                else if (s == List) DragOverFiles(s, e, ask);
                 else if (s is FolderButton)
                 {
                     var tab = (FolderTab)((FolderButton)s).Tag;
                     var files = e.Data.GetData(DataFormats.FileDrop) as string[];
                     e.Effect = files == null ? DragDropEffects.None : Effect(e, files, tab.Path);
-                    host.ShowFileDrop(this, tab, tab.Path, -1, e.Effect);
+                    host.ShowFileDrop(this, tab, tab.Path, -1, e.Effect, ask);
                 }
                 else e.Effect = DragDropEffects.None;
             };
             control.DragEnter += hover;
             control.DragOver += hover;
             control.DragLeave += (s,e) => {
+                ask = false;
                 scrollDirection = 0;
                 if (host.TabDestination == this) host.ClearTabTarget();
                 host.EndFileDrop(this);
             };
             control.DragDrop += (s,e) => {
+                bool choose = ask || host.RightFileDrag || (e.KeyState & 2) != 0;
+                ask = false;
                 if (host.MovingTab != null) { scrollDirection = 0; TabHover(s, e, true); return; }
                 host.EndFileDrop(this);
                 if (s == List)
                 {
                     int row = DropFolder(e);
-                    if (AcceptFiles(e, row < 0 ? Tab.Path : rows[row].Path)) FocusFiles();
+                    if (AcceptFiles(e, row < 0 ? Tab.Path : rows[row].Path, choose)) FocusFiles();
                 }
-                else if (s is FolderButton) AcceptFiles(e, ((FolderTab)((FolderButton)s).Tag).Path);
+                else if (s is FolderButton) AcceptFiles(e, ((FolderTab)((FolderButton)s).Tag).Path, choose);
                 else e.Effect = DragDropEffects.None;
             };
         }

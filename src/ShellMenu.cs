@@ -77,6 +77,22 @@ namespace TabExplorer
         const uint AppCommand = 0x8000;
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool AppendMenu(IntPtr menu, uint flags, UIntPtr id, string label);
+        internal static DragDropEffects ChooseDrop(IntPtr owner, int x, int y, DragDropEffects allowed)
+        {
+            IntPtr menu = CreatePopupMenu();
+            if (menu == IntPtr.Zero) return DragDropEffects.None;
+            try
+            {
+                if (((allowed & DragDropEffects.Copy) != 0 && !AppendMenu(menu, 0, (UIntPtr)1, "ここにコピー(&C)")) ||
+                    ((allowed & DragDropEffects.Move) != 0 && !AppendMenu(menu, 0, (UIntPtr)2, "ここに移動(&M)")) ||
+                    ((allowed & DragDropEffects.Link) != 0 && !AppendMenu(menu, 0, (UIntPtr)4, "ショートカットをここに作成(&S)")) ||
+                    !AppendMenu(menu, 0x800, UIntPtr.Zero, null) || !AppendMenu(menu, 0, (UIntPtr)8, "キャンセル"))
+                    return DragDropEffects.None;
+                uint choice = TrackPopupMenuEx(menu, 0x102, x, y, owner, IntPtr.Zero);
+                return choice == 1 || choice == 2 || choice == 4 ? (DragDropEffects)choice & allowed : DragDropEffects.None;
+            }
+            finally { DestroyMenu(menu); }
+        }
         IContextMenu2 menu2;
         IContextMenu3 menu3;
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]

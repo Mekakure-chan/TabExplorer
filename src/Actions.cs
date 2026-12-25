@@ -93,13 +93,24 @@ namespace TabExplorer
                                                      target, StringComparison.OrdinalIgnoreCase));
         }
 
-        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null, Entry singleFile = null, RecycleBatch deleted = null, string[] copies = null)
+        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null, Entry singleFile = null, RecycleBatch deleted = null, string[] copies = null, bool link = false)
         {
             var result = new TaskCompletionSource<bool>();
             var thread = new Thread(delegate() {
                 try
                 {
+                    if (link && (move || recycle)) throw new ArgumentException("ショートカット操作が不正です。");
                     if (!recycle) ValidateTransfer(files, destination, move);
+                    if (link)
+                    {
+                        for (int i = 0; i < files.Length; ++i)
+                        {
+                            string path = CreateShortcut(files[i], destination);
+                            if (copies != null) copies[i] = path;
+                        }
+                        result.SetResult(true);
+                        return;
+                    }
                     // The watcher may not have reported a replacement yet. Check on the shell thread.
                     if (recycle && singleFile != null && (files.Length != 1 || !singleFile.MatchesRecycleFile(files[0])))
                         throw new IOException("ファイルが変更されたため、ごみ箱への移動を中止しました。一覧を更新して選び直してください。");

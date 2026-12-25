@@ -81,6 +81,8 @@ namespace TabExplorer
             data = new DataObject(DataFormats.FileDrop, new[]{path, "relative.txt"});
             check(drag("OnDragOver", 0) == DragDropEffects.None, "relative drop source rejected");
             data = good;
+            check(drag("OnDragEnter", 32) == DragDropEffects.None && drag("OnDragDrop", 12) == DragDropEffects.None,
+                  "shortcut gesture never falls back to a copy-only transfer");
             check(drag("OnDragEnter", 4) == DragDropEffects.None, "explicit move rejected for a copy-only source");
             check(drag("OnDragEnter", 0) == DragDropEffects.Copy, "copy-only drop accepted on same drive");
             if (drag("OnDragDrop", 0) == DragDropEffects.Copy)
@@ -107,6 +109,15 @@ namespace TabExplorer
                       "same-folder paste returns actual file and top-level folder " + attempt);
                 lastCopies = copies;
             }
+            var linkFolder = Directory.CreateDirectory(Path.Combine(folder, "shortcuts")).FullName;
+            var links = new string[2];
+            check(await Actions.Transfer(originals, linkFolder, false, false, copies:links, link:true) &&
+                  links.All(p => File.Exists(p) && Path.GetExtension(p) == ".lnk" && new FileInfo(p).Length > 0) &&
+                  File.Exists(originals[0]) && Directory.Exists(originals[1]), "shortcut drop keeps file and folder");
+            var another = new string[2];
+            check(await Actions.Transfer(originals, linkFolder, false, false, copies:another, link:true) &&
+                  another.All(p => File.Exists(p) && !links.Contains(p)) && Directory.GetFiles(linkFolder).Length == 4,
+                  "shortcut drop keeps existing links without temporary files");
             var receipt = new MoveReceipt(2);
             bool failed = false;
             try { await Actions.Transfer(new[]{path, Path.Combine(folder, "vanished.txt")}, targetTab.Path, true, false, receipt); }

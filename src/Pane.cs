@@ -622,8 +622,10 @@ namespace TabExplorer
                     nextAfterRemoval = previousAfterRemoval = null;
             };
             string middleFolder=null;
+            bool rightClick = false;
             List.MouseDown += (s, e) =>
             {
+                rightClick = e.Button == MouseButtons.Right;
                 middleFolder=e.Button==MouseButtons.Middle?FolderAt(e.Location):null;
                 EndReview();
                 nextAfterRemoval = previousAfterRemoval = null;
@@ -647,23 +649,28 @@ namespace TabExplorer
                 middleFolder=null;
                 if(e.Button==MouseButtons.Middle && path!=null && path==FolderAt(e.Location))
                     OpenInBackground(path);
-                if (e.Button == MouseButtons.Right)
-                    ContextAt(List.PointToScreen(e.Location), (ModifierKeys & Keys.Shift) != 0);
+                // The native list can report a trailing MouseUp at the drag origin.
+                // Only a press that never started a drag is a context click.
+                bool showMenu = rightClick && e.Button == MouseButtons.Right;
+                rightClick = false;
+                if (showMenu) ContextAt(List.PointToScreen(e.Location), (ModifierKeys & Keys.Shift) != 0);
             };
             List.ItemActivate += (s, e) => OpenSelection();
             List.ColumnClick += (s, e) => SortRows(e.Column,Tab.SortColumn == e.Column && !Tab.Descending);
             List.ItemDrag += (s, e) =>
             {
+                rightClick = false;
                 var files = Selection();
                 if (files.Length > 0)
                 {
                     var data = new DataObject(DataFormats.FileDrop, files);
                     try
                     {
+                        host.RightFileDrag = e.Button == MouseButtons.Right;
                         host.BeginImageDrag(files);
-                        List.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move);
+                        List.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
                     }
-                    finally { host.EndImageDrag(); host.EndFileDrop(null); }
+                    finally { host.RightFileDrag = false; host.EndImageDrag(); host.EndFileDrop(null); }
                 }
             };
             RegisterTabTarget(List);
@@ -720,34 +727,56 @@ namespace TabExplorer
             }
             catch (ArgumentException) { return DragDropEffects.None; }
             catch (PathTooLongException) { return DragDropEffects.None; }
+            if (Actions.ContainsDestination(files, dest)) return DragDropEffects.None;
+            if ((e.KeyState & 2) != 0 || host.RightFileDrag)
+            {
+                var choices = DropChoices(e, files, dest);
+                if ((choices & DragDropEffects.Copy) != 0) return DragDropEffects.Copy;
+                return (choices & DragDropEffects.Move) != 0 ? DragDropEffects.Move : choices;
+            }
+            // Both gestures request a shortcut. Never silently move the source
+            // if an external provider does not support links.
+            const int AltKey = 32, CtrlShift = 8 | 4;
+            if ((e.KeyState & AltKey) != 0 || (e.KeyState & CtrlShift) == CtrlShift)
+                return DragDropEffects.Link & e.AllowedEffect;
             bool preferMove = (e.KeyState & 4) != 0 || same || host.Model.MoveAcrossDrives;
             var effect = (e.KeyState & 8) != 0 || !preferMove ? DragDropEffects.Copy : DragDropEffects.Move;
             if ((e.KeyState & (4 | 8)) == 0 && effect == DragDropEffects.Move &&
                 (e.AllowedEffect & DragDropEffects.Move) == 0)
                 effect = DragDropEffects.Copy;
-            if (Actions.ContainsDestination(files, dest) ||
-                (effect == DragDropEffects.Move && Actions.AlreadyHere(files, dest)))
+            if (effect == DragDropEffects.Move && Actions.AlreadyHere(files, dest))
                 return DragDropEffects.None;
             return effect & e.AllowedEffect;
         }
-        void DragOverFiles(object s, DragEventArgs e)
+        static DragDropEffects DropChoices(DragEventArgs e, string[] files, string destination)
+        {
+            var choices = e.AllowedEffect & (DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            if (Actions.AlreadyHere(files, destination)) choices &= ~DragDropEffects.Move;
+            return choices;
+        }
+        void DragOverFiles(object s, DragEventArgs e, bool ask)
         {
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
             int row = DropFolder(e);
             string dest = row < 0 ? Tab.Path : rows[row].Path;
             e.Effect = files == null ? DragDropEffects.None : Effect(e, files, dest);
-            host.ShowFileDrop(this, Tab, dest, row, e.Effect);
+            host.ShowFileDrop(this, Tab, dest, row, e.Effect, ask);
         }
-        bool AcceptFiles(DragEventArgs e, string destination)
+        bool AcceptFiles(DragEventArgs e, string destination, bool ask)
         {
             e.Effect = DragDropEffects.None;
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (files == null || files.Length == 0) return false;
             var effect = Effect(e, files, destination);
             if (effect == DragDropEffects.None) return false;
+            if (ask)
+            {
+                effect = ShellMenu.ChooseDrop(host.Handle, e.X, e.Y, DropChoices(e, files, destination));
+                if (effect == DragDropEffects.None || IsDisposed || host.IsDisposed) return false;
+            }
             // The asynchronous shell move owns source removal.
             e.Effect = effect == DragDropEffects.Move ? DragDropEffects.None : effect;
-            host.Transfer(files, destination, effect == DragDropEffects.Move, false);
+            host.Transfer(files, destination, effect == DragDropEffects.Move, false, this, effect == DragDropEffects.Link);
             return true;
         }
         bool activePane;
