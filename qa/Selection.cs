@@ -16,6 +16,43 @@ namespace TabExplorer
             return -1;
         }
 
+        static async Task CheckShiftRange(Pane pane)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root, "shift-range")).FullName;
+            for (int i = 0; i < 60; ++i) File.WriteAllText(Path.Combine(dir, i.ToString("D3")+".txt"), "");
+            pane.AddTab(dir, false);
+            var tab = pane.Tab;
+            var list = pane.List;
+            await Until(() => list.VirtualListSize == 60, 5000, "Shift range fixture");
+            pane.SetView(true);
+            pane.FocusFiles();
+            await Until(() => list.GetItemRect(1).Left > list.GetItemRect(0).Left, 3000, "Shift grid has columns");
+            int columns = Enumerable.Range(1,59).First(i => list.GetItemRect(i).Top > list.GetItemRect(0).Top);
+            list.SelectedIndices.Clear();
+            list.Items[1].Selected = list.Items[1].Focused = true;
+            SendMessage(list.Handle, 0x1043, IntPtr.Zero, (IntPtr)1);
+            var original = new byte[256];
+            if (!GetKeyboardState(original)) throw new Exception("Shift test keyboard state");
+            var keys = (byte[])original.Clone();
+            keys[(int)Keys.ShiftKey] = 0x80;
+            try
+            {
+                if (!SetKeyboardState(keys)) throw new Exception("Shift modifier unavailable");
+                SendMessage(list.Handle, 0x100, (IntPtr)Keys.Down, (IntPtr)1);
+                SendMessage(list.Handle, 0x100, (IntPtr)Keys.Left, (IntPtr)1);
+            }
+            finally { SetKeyboardState(original); }
+            Assert(list.FocusIndex == columns && list.SelectedIndices.Cast<int>().SequenceEqual(Enumerable.Range(1,columns)),
+                "Shift wraps left across grid rows without selecting extra columns");
+            pane.SetView(false);
+            Assert(list.FocusIndex == columns && SendMessage(list.Handle,0x1042,IntPtr.Zero,IntPtr.Zero).ToInt32()==1,
+                "Shift anchor independent of focus after view change");
+            pane.SortRows(0,true);
+            Assert(SendMessage(list.Handle,0x1042,IntPtr.Zero,IntPtr.Zero).ToInt32()==58,
+                "Shift anchor follows file after reverse sort");
+            pane.CloseTab(tab);
+        }
+
         static async Task CheckSelectionAndRename(MainWindow window)
         {
             var failures = new List<string>();
@@ -36,6 +73,7 @@ namespace TabExplorer
             File.Copy(Path.Combine(root, "preview", "large.png"), Path.Combine(nested, "preview.png"));
             var pane = window.Panes[2];
             var other = window.Panes[3];
+            await CheckShiftRange(pane);
             var oldPane = pane.Tab;
             var oldOther = other.Tab;
             pane.AddTab(parent, false);

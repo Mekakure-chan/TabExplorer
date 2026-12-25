@@ -133,6 +133,36 @@ namespace TabExplorer
         int wheelRemainder;
         [DllImport("user32.dll")]
         static extern int GetScrollPos(IntPtr window, int bar);
+        // Native icon view spans the outer columns when a Shift range wraps to
+        // the left. Keep native navigation and scrolling, trim only the excess
+        // at the two ends, and leave earlier Ctrl selections alone.
+        int shiftOrigin = -1;
+        HashSet<int> additiveSelection;
+        int NextSelected(int after)
+        {
+            return SendMessage(Handle, 0x100C, (IntPtr)after, (IntPtr)2).ToInt32();
+        }
+        void FinishIconRange()
+        {
+            int start = shiftOrigin;
+            if (start < 0 || !IsHandleCreated || IsDisposed) return;
+            int end = FocusIndex;
+            if (end < 0 || start >= VirtualListSize || end >= VirtualListSize) return;
+            int lo = Math.Min(start,end), hi = Math.Max(start,end);
+            var clear = new NativeListItem { StateMask=2 };
+            for (int i = NextSelected(-1); i >= 0; i = NextSelected(i))
+            {
+                if (i >= lo && i <= hi) { i = hi; continue; }
+                if (additiveSelection == null || !additiveSelection.Contains(i))
+                    SendMessage(Handle, 0x102B, (IntPtr)i, ref clear);
+            }
+        }
+        protected override void OnItemDrag(ItemDragEventArgs e)
+        {
+            // Drag can start inside the native mouse-down loop.
+            FinishIconRange();
+            base.OnItemDrag(e);
+        }
         int lastThumbnailClick;
         bool scrolledAfterClick;
         bool RecentThumbnailClick
@@ -192,6 +222,24 @@ namespace TabExplorer
                     int delta = top - GetScrollPos(m.HWnd, VerticalBar);
                     if (delta != 0) SendMessage(m.HWnd, ScrollList, IntPtr.Zero, (IntPtr)delta);
                 }
+                return;
+            }
+            bool rangeClick = m.Msg == LeftDown && (data & 4) != 0;
+            bool rangeKey = m.Msg == KeyDown && data >= (int)Keys.PageUp && data <= (int)Keys.Down &&
+                (ModifierKeys & Keys.Shift) != 0;
+            if (View == View.LargeIcon && shiftOrigin < 0 && (rangeClick || rangeKey) &&
+                (!rangeClick || GetItemAt((short)m.LParam.ToInt64(), (short)(m.LParam.ToInt64() >> 16)) != null))
+            {
+                shiftOrigin = SendMessage(Handle, 0x1042, IntPtr.Zero, IntPtr.Zero).ToInt32();
+                if (shiftOrigin < 0) shiftOrigin = FocusIndex;
+                try
+                {
+                    if (rangeClick ? (data & ControlDown) != 0 : (ModifierKeys & Keys.Control) != 0)
+                        additiveSelection = new HashSet<int>(SelectedIndices.Cast<int>());
+                    base.WndProc(ref m);
+                    FinishIconRange();
+                }
+                finally { shiftOrigin = -1; additiveSelection = null; }
                 return;
             }
             base.WndProc(ref m);
@@ -1736,6 +1784,8 @@ namespace TabExplorer
             if (!loaded)
                 return;
             Tab.Selected = Selection();
+            int mark = List.IsHandleCreated ? (int)SendMessage(List.Handle, GetSelectionMark, IntPtr.Zero, IntPtr.Zero) : -1;
+            Tab.RangeOrigin = mark >= 0 && mark < rows.Length ? rows[mark].Path : null;
             var focused = List.FocusedItem;
             Tab.FocusedPath = focused != null && focused.Index >= 0 && focused.Index < rows.Length
                 ? rows[focused.Index].Path : null;
@@ -2255,7 +2305,8 @@ namespace TabExplorer
                 nextAfterRemoval = previousAfterRemoval = null;
             int mark = background && List.IsHandleCreated ?
                 (int)SendMessage(List.Handle, GetSelectionMark, IntPtr.Zero, IntPtr.Zero) : -1;
-            string origin = mark >= 0 && mark < rows.Length ? rows[mark].Path : null;
+            string origin = mark >= 0 && mark < rows.Length ? rows[mark].Path :
+                t.Selected.Length > 1 ? t.RangeOrigin : null;
             var next = OrderedRows(t);
             if (background && CanRefreshInPlace(next, mark))
             {

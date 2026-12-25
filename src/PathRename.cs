@@ -119,6 +119,7 @@ namespace TabExplorer
                 visit.Path = Map(visit.Path);
                 visit.Anchor = Map(visit.Anchor);
                 visit.FocusedPath = Map(visit.FocusedPath);
+                visit.RangeOrigin = Map(visit.RangeOrigin);
                 for (int i = 0; i < visit.Selected.Length; i++) visit.Selected[i] = Map(visit.Selected[i]);
             }
         }
@@ -138,6 +139,7 @@ namespace TabExplorer
             tab.Path = Map(tab.Path);
             tab.Anchor = Map(tab.Anchor);
             tab.FocusedPath = Map(tab.FocusedPath);
+            tab.RangeOrigin = Map(tab.RangeOrigin);
             for (int i = 0; i < tab.Selected.Length; i++) tab.Selected[i] = Map(tab.Selected[i]);
         }
     }

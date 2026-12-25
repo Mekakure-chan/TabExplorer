@@ -7,9 +7,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.91")]
-[assembly:System.Reflection.AssemblyVersion("1.0.91.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.91.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.92")]
+[assembly:System.Reflection.AssemblyVersion("1.0.92.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.92.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -17,7 +17,7 @@ namespace TabExplorer
     // Navigation history lives only while the tab is open.
     sealed class FolderVisit
     {
-        public string Path, Filter = "", Anchor, FocusedPath;
+        public string Path, Filter = "", Anchor, FocusedPath, RangeOrigin;
         public int AnchorY;
         public string[] Selected = new string[0];
 
@@ -36,6 +36,7 @@ namespace TabExplorer
             Anchor = tab.Anchor;
             AnchorY = tab.AnchorY;
             FocusedPath = tab.FocusedPath;
+            RangeOrigin = tab.RangeOrigin;
             Selected = (string[])tab.Selected.Clone();
         }
 
@@ -47,6 +48,7 @@ namespace TabExplorer
             tab.Anchor = Anchor;
             tab.AnchorY = AnchorY;
             tab.FocusedPath = FocusedPath;
+            tab.RangeOrigin = RangeOrigin;
             tab.Selected = (string[])Selected.Clone();
         }
     }
@@ -72,6 +74,8 @@ namespace TabExplorer
         public string Anchor;
         [XmlIgnore]
         public string FocusedPath;
+        [XmlIgnore]
+        public string RangeOrigin;
         [XmlIgnore]
         public int AnchorY;
         [XmlIgnore]
@@ -114,6 +118,7 @@ namespace TabExplorer
                 tab.Anchor = Anchor;
                 tab.AnchorY = AnchorY;
                 tab.FocusedPath = FocusedPath;
+                tab.RangeOrigin = RangeOrigin;
                 tab.Selected = (string[])Selected.Clone();
             }
             return tab;
