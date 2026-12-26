@@ -259,7 +259,7 @@ namespace TabExplorer
                 {
                     StreamBlock(output,current,length,true,job);
                     pending+=length;
-                    if(remaining>0 && pending>=64*MiB)
+                    if(remaining>0 && pending>=job.FlushMiB*MiB)
                     {
                         IOCheck(FlushFileBuffers(output));
                         pending=0;

@@ -1241,14 +1241,14 @@ namespace TabExplorer
             }
             host.ActivatePane(this);
             Remember();
-            bool folded = Tab.GroupFolded || t.GroupFolded;
+            var previous = Tab;
+            bool folded = previous.GroupFolded || t.GroupFolded;
             State.Index = State.Tabs.IndexOf(t);
             if (folded) { Switched(); return; }
             TrackCurrentTab();
             foreach (Button b in strip.Controls)
             {
-                if (!(b.Tag is FolderTab)) continue;
-                StyleTab(b, (FolderTab)b.Tag);
+                if (b.Tag == previous || b.Tag == t) StyleTab(b, (FolderTab)b.Tag);
             }
             RevealTab();
             Switched(false);
@@ -2202,25 +2202,23 @@ namespace TabExplorer
             if (!background || !preserve) SetStatus("読み込み中…");
             if (!Tab.Pictures) SetListView(false);
             FitDetailColumns();
+            // Open the watch before scanning, without a round trip to the UI
+            // between those two disk operations. Pending changes are replayed
+            // when the new watch is adopted on the UI thread.
+            bool openWatch = watcher == null && !failedWatch;
+            FolderWatch opened = null;
+            string filter = Tab.Filter;
+            int column = Tab.SortColumn;
+            bool descending = Tab.Descending;
+            Entry[] ordered = null;
             try
             {
-                if (watcher == null && !failedWatch)
-                {
-                    var next = await Task.Run(() => FolderWatch.TryOpen(path, Notify), token);
-                    if (my != version || IsDisposed)
-                    {
-                        if (next != null)
-                            next.Dispose();
-                        return;
-                    }
-                    watcher = next;
-                    if (next != null && next.Pending) change.Start();
-                }
                 string currentVolume = null;
                 int hidden = 0;
                 string suggestion = FolderStem;
                 var readers = ReadersFor(path);
                 var data = await Task.Run(async delegate {
+                    if (openWatch) opened = FolderWatch.TryOpen(path, Notify);
                     await readers.WaitAsync(token).ConfigureAwait(false);
                     try
                     {
@@ -2270,7 +2268,10 @@ namespace TabExplorer
                         suggestion = SuggestFolderName(usedNames);
                         if (changedCovers.Count > 0)
                             host.Cache.CoversChanged(path, changedCovers, currentVolume);
-                        return entries.ToArray();
+                        var items = entries.ToArray();
+                        token.ThrowIfCancellationRequested();
+                        ordered = OrderedRows(items, filter, column, descending);
+                        return items;
                     }
                     finally
                     {
@@ -2279,6 +2280,12 @@ namespace TabExplorer
                 }, token);
                 if (my != version || IsDisposed)
                     return;
+                if (opened != null)
+                {
+                    watcher = opened;
+                    opened = null;
+                    if (watcher.Pending) change.Start();
+                }
                 if (preserve)
                     Remember();
                 // An unrelated write must not blank and re-read the focused image's
@@ -2302,7 +2309,9 @@ namespace TabExplorer
                     forcePaths = null;
                 }
                 loaded = true;
-                Apply(background && preserve);
+                // Sorting or filtering can change while this scan is in flight.
+                Apply(background && preserve, Tab.Filter == filter && Tab.SortColumn == column &&
+                    Tab.Descending == descending ? ordered : null);
                 var requested = afterFilterLoad;
                 afterFilterLoad = FilterAction.None;
                 if (requested != FilterAction.None && List.Focused)
@@ -2330,6 +2339,16 @@ namespace TabExplorer
             }
             finally
             {
+                if (opened != null)
+                {
+                    if (my == version && !IsDisposed && !token.IsCancellationRequested)
+                    {
+                        // Keep the parent watch even if the directory disappeared.
+                        watcher = opened;
+                        if (watcher.Pending) change.Start();
+                    }
+                    else opened.Dispose();
+                }
                 if (cancel == source)
                 {
                     cancel = null;
@@ -2356,13 +2375,13 @@ namespace TabExplorer
             }
         }
         bool applyingRows;
-        Entry[] OrderedRows(FolderTab t)
+        static Entry[] OrderedRows(Entry[] items, string filter, int column, bool descending)
         {
-            var matches = String.IsNullOrEmpty(t.Filter) ? null : SearchTerms.NameFilter(t.Filter);
-            var q = all.Where(r => matches == null || matches(r.Name)).OrderByDescending(r => r.Folder);
+            var matches = String.IsNullOrEmpty(filter) ? null : SearchTerms.NameFilter(filter);
+            var q = items.Where(r => matches == null || matches(r.Name)).OrderByDescending(r => r.Folder);
             Func<Entry, IComparable> key = r =>
             {
-                switch (t.SortColumn)
+                switch (column)
                 {
                 case 1:
                     return r.Date;
@@ -2374,10 +2393,10 @@ namespace TabExplorer
                     return r.Name;
                 }
             };
-            if (t.SortColumn == 0)
-                return (t.Descending ? q.ThenByDescending(r => r.Name, FileNames)
+            if (column == 0)
+                return (descending ? q.ThenByDescending(r => r.Name, FileNames)
                                      : q.ThenBy(r => r.Name, FileNames)).ToArray();
-            return (t.Descending ? q.ThenByDescending(key) : q.ThenBy(key))
+            return (descending ? q.ThenByDescending(key) : q.ThenBy(key))
                        .ThenBy(r => r.Name, FileNames).ToArray();
         }
 
@@ -2429,7 +2448,7 @@ namespace TabExplorer
         }
 
         const int GetSelectionMark = 0x1042, SetSelectionMark = 0x1043;
-        void Apply(bool background = false)
+        void Apply(bool background = false, Entry[] ordered = null)
         {
             List.EndRows(false);
             resizeAnchor = resizeFocus = -1;
@@ -2442,7 +2461,7 @@ namespace TabExplorer
                 (int)SendMessage(List.Handle, GetSelectionMark, IntPtr.Zero, IntPtr.Zero) : -1;
             string origin = mark >= 0 && mark < rows.Length ? rows[mark].Path :
                 t.Selected.Length > 1 ? t.RangeOrigin : null;
-            var next = OrderedRows(t);
+            var next = ordered ?? OrderedRows(all, t.Filter, t.SortColumn, t.Descending);
             if (background && CanRefreshInPlace(next, mark))
             {
                 applyingRows = true;

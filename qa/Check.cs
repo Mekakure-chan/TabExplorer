@@ -332,6 +332,26 @@ namespace TabExplorer
             p0.SelectTab(p0.State.Tabs[0]);
             await Until(() => p0.List.VirtualListSize == 301, 10000, "revisit");
             p0.SetView(false);
+            // Hold the enumeration after the original sort/filter was captured.
+            // A late result must still obey the settings chosen during that read.
+            var heldReaders = Pane.ReadersFor(p0.Tab.Path);
+            int originalOrder = p0.Tab.SortColumn;
+            bool originalDirection = p0.Tab.Descending;
+            var jpegNames = Directory.GetFiles(src, "*.jpg").Select(f => Path.GetFileName(f))
+                .OrderByDescending(f => f, Pane.FileNames).ToArray();
+            await heldReaders.WaitAsync();
+            await heldReaders.WaitAsync();
+            try
+            {
+                p0.Reload(false);
+                p0.Filter("*.jpg");
+                p0.SortRows(0,true);
+            }
+            finally { heldReaders.Release(2); }
+            await Until(() => p0.List.VirtualListSize == jpegNames.Length, 10000, "in-flight filter");
+            Assert(jpegNames.Length > 1 && p0.List.Items[0].Text == jpegNames[0] &&
+                p0.List.Items[jpegNames.Length-1].Text == jpegNames.Last(), "latest sort and filter win during scan");
+            p0.SortRows(originalOrder,originalDirection);
             p0.Filter("000.jpg");
             Assert(p0.List.VirtualListSize == 1, "name filter");
             p0.List.SelectedIndices.Add(0);

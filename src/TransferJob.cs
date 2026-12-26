@@ -159,6 +159,12 @@ namespace TabExplorer
                 Thread.Sleep(level == 3 ? 28 : level == 2 ? 14 : level == 1 ? 8 : 6);
             lastYield=Stopwatch.GetTimestamp();
         }
+        // Keep the existing idle checkpoint. During interaction do not build
+        // up as large a buffered write before asking Windows to flush it.
+        internal int FlushMiB
+        {
+            get { return Limit == 0 && activity != null && activity.Level(Stopwatch.GetTimestamp()) >= 2 ? 32 : 64; }
+        }
         internal bool MayReadAhead
         {
             get { return Limit==0 && Stopwatch.GetTimestamp()>=Interlocked.Read(ref retryAfter); }

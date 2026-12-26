@@ -39,6 +39,14 @@ namespace TabExplorer
                 activity.Level(at + second*2) == 0, "slow listing yields more, then returns to idle");
             activity.Input(at + second*3);
             Assert(activity.Level(at + second*3) == 2, "previous listing does not throttle later input");
+            for (int i=4; i<=20; i+=4)
+            {
+                long press = at + i*second;
+                activity.Input(press);
+                Assert(activity.Level(press + second/2)==2 && activity.Level(press + second)==1 &&
+                    activity.Level(press + second*179/100)==1 && activity.Level(press + second*18/10)==0,
+                    "automatic transfer releases on repeated idle cycle " + i/4);
+            }
             var adaptive=new TransferJob(null,0,root,true);
             adaptive.SetItem(Path.Combine(root,"次の項目"),1,3);
             Assert(adaptive.Caption=="3件中 2件目　次の項目", "progress shows current folder");
