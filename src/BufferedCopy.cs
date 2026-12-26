@@ -1,0 +1,303 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace TabExplorer
+{
+    static partial class Actions
+    {
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string,byte> staging =
+            new System.Collections.Concurrent.ConcurrentDictionary<string,byte>(StringComparer.OrdinalIgnoreCase);
+        internal static bool Staging(string path) { return staging.ContainsKey(path); }
+
+        sealed class CopyNode
+        {
+            internal string Source, Path, Identity;
+            internal FileAttributes Attributes;
+            internal long Size, Offset;
+            internal DateTime Created, Modified;
+            internal bool Folder { get { return (Attributes & FileAttributes.Directory)!=0; } }
+        }
+        sealed class CopyTree
+        {
+            internal string Final, Temporary;
+            internal List<CopyNode> Nodes = new List<CopyNode>();
+        }
+
+        // Keep the shell responsible for merges, alternate streams, links, cloud
+        // placeholders, encryption and filesystems with different semantics.
+        static bool EligiblePath(string path)
+        {
+            string root = Path.GetPathRoot(path);
+            if(root.Length!=3 || root[1]!=':' || path.Length>242 || path.IndexOf(':',2)>=0) return false;
+            var drive = new DriveInfo(root);
+            if(drive.DriveType!=DriveType.Fixed || drive.DriveFormat!="NTFS") return false;
+            for(var dir = new DirectoryInfo(path); dir!=null; dir=dir.Parent)
+                if(!dir.Exists || (dir.Attributes & (FileAttributes.ReparsePoint|FileAttributes.Encrypted|FileAttributes.Compressed))!=0)
+                    return false;
+            return true;
+        }
+        static bool PlanNode(CopyTree tree, FileSystemInfo file, string output, TransferJob job,
+                             ref long bytes, ref int entries)
+        {
+            job.Check();
+            if(++entries>100000 || file.FullName.Length>242 || output.Length>242 || file.Name.EndsWith(".") ||
+                file.Name.EndsWith(" ")) return false;
+            var attr=file.Attributes;
+            const FileAttributes allowed=FileAttributes.Directory|FileAttributes.ReadOnly|FileAttributes.Archive|
+                FileAttributes.Normal|FileAttributes.Hidden|FileAttributes.NotContentIndexed;
+            if((attr & ~allowed)!=0) return false;
+            bool folder=(attr & FileAttributes.Directory)!=0;
+            if(!PlainStreams(file.FullName,folder)) return false;
+            // A parent directory's index can still contain the timestamp from
+            // before the last child was created. Query the directory itself.
+            if(folder) file.Refresh();
+            var node=new CopyNode { Source=file.FullName, Path=output, Attributes=attr,
+                Created=file.CreationTimeUtc, Modified=file.LastWriteTimeUtc };
+            tree.Nodes.Add(node);
+            if(folder)
+            {
+                foreach(var child in new DirectoryInfo(file.FullName).EnumerateFileSystemInfos())
+                    if(!PlanNode(tree,child,Path.Combine(output,child.Name),job,ref bytes,ref entries)) return false;
+            }
+            else
+            {
+                node.Size=((FileInfo)file).Length;
+                bytes=checked(bytes+node.Size);
+            }
+            return true;
+        }
+
+        static bool TryBuffered(string[] files,string destination,string[] copies,TransferJob job)
+        {
+            if(files.Length==0 || files.Length>100000 || AlreadyHere(files,destination)) return false;
+            var trees=new List<CopyTree>();
+            long bytes=0;
+            int count=0;
+            string root=Path.GetPathRoot(files[0]),target=Path.GetPathRoot(destination);
+            try
+            {
+                if(!EligiblePath(destination) || root.Length!=3) return false;
+                if(files.Length==1 && File.Exists(files[0]) && new FileInfo(files[0]).Length<32*MiB) return false;
+                var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var parents=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach(string source in files)
+                {
+                    if(!String.Equals(root,Path.GetPathRoot(source),StringComparison.OrdinalIgnoreCase)) return false;
+                    string parent=Path.GetDirectoryName(source);
+                    if(parents.Add(parent) && !EligiblePath(parent)) return false;
+                    string name=Path.GetFileName(source),final=Path.Combine(destination,name);
+                    if(name.Length==0 || !names.Add(name) || Directory.Exists(final) || File.Exists(final)) return false;
+                    var tree=new CopyTree { Final=final, Temporary=Path.Combine(destination,".te-"+Guid.NewGuid().ToString("N")+".part") };
+                    FileSystemInfo item = Directory.Exists(source) ? (FileSystemInfo)new DirectoryInfo(source) : new FileInfo(source);
+                    if(!PlanNode(tree,item,tree.Temporary,job,ref bytes,ref count)) return false;
+                    trees.Add(tree);
+                }
+            }
+            catch(IOException){return false;}
+            catch(UnauthorizedAccessException){return false;}
+            catch(NotSupportedException){return false;}
+            if(bytes<32*MiB) return false;
+            bool seek1,seek2;
+            int first=DiskNumber(root,out seek1);
+            bool sameRoot=String.Equals(root,target,StringComparison.OrdinalIgnoreCase);
+            int second=sameRoot ? first : DiskNumber(target,out seek2);
+            bool batch = job.Mode==2 || (seek1 && (sameRoot || first>=0 && first==second));
+            int budget=Budget(bytes);
+            if(budget<4) return false;
+            int size=batch ? budget : Math.Min(4,budget);
+            IntPtr buffer=IntPtr.Zero;
+            while(size>=4)
+            {
+                buffer=VirtualAlloc(IntPtr.Zero,(UIntPtr)((ulong)size*MiB),0x3000,4);
+                if(buffer!=IntPtr.Zero)break;
+                size/=2;
+            }
+            if(buffer==IntPtr.Zero)return false;
+            try
+            {
+                job.Begin(bytes,size,batch ? "まとめてコピー中" : "コピー中");
+                for(int i=0;i<trees.Count;i++)
+                {
+                    job.Check();
+                    CopyTree tree=trees[i];
+                    bool committed=false;
+                    staging.TryAdd(tree.Temporary,0);
+                    try
+                    {
+                        FillTree(tree,buffer,(long)size*MiB,job,batch);
+                        job.Check();
+                        var top=tree.Nodes[0];
+                        using(var h=OpenUndoItem(tree.Temporary,0x10000))
+                        {
+                            if(top.Identity==null || IdentityOf(h)!=top.Identity) throw new IOException("一時ファイルが変更されました。");
+                            int error=RenameHandle(h,tree.Final);
+                            if(error!=0) throw new IOException(new System.ComponentModel.Win32Exception(error).Message);
+                        }
+                        committed=true;
+                        if(copies!=null)copies[i]=tree.Final;
+                    }
+                    finally
+                    {
+                        try { if(!committed) Discard(tree); }
+                        finally { byte unused; staging.TryRemove(tree.Temporary,out unused); }
+                    }
+                }
+                return true;
+            }
+            finally { VirtualFree(buffer,UIntPtr.Zero,0x8000); }
+        }
+
+        static SafeFileHandle ReadNode(CopyNode n,bool direct)
+        {
+            var h=CreateFile(n.Source,0x80000000,FileShare.Read,IntPtr.Zero,FileMode.Open,
+                0x00200000u | (direct ? 0x20000000u : 0x08000000u),IntPtr.Zero);
+            try
+            {
+                IOCheck(!h.IsInvalid);
+                FileInformation info;
+                IOCheck(GetFileInformationByHandle(h,out info));
+                if((long)info.SizeHigh*4294967296L+info.SizeLow!=n.Size || info.Attributes!=(uint)n.Attributes ||
+                    ((long)info.WriteHigh<<32 | info.WriteLow)!=n.Modified.ToFileTimeUtc())
+                    throw new IOException("コピー元が変更されました。");
+                return h;
+            }
+            catch { h.Dispose(); throw; }
+        }
+        static SafeFileHandle CreateNode(CopyNode n,bool direct)
+        {
+            var h=CreateFile(n.Path,0x40000000,FileShare.Read,IntPtr.Zero,FileMode.CreateNew,
+                direct ? 0x20000000u : 0x08000000u,IntPtr.Zero);
+            try
+            {
+                IOCheck(!h.IsInvalid);
+                n.Identity=IdentityOf(h);
+                if(n.Identity==null)throw new IOException("コピー先を確認できません。");
+                return h;
+            }
+            catch{h.Dispose();throw;}
+        }
+        static void CompleteNode(CopyNode n)
+        {
+            if(n.Identity==null || n.Identity!=ItemIdentity(n.Path)) throw new IOException("転送先が変更されました。");
+            if(n.Folder)
+            {
+                Directory.SetCreationTimeUtc(n.Path,n.Created);
+                Directory.SetLastWriteTimeUtc(n.Path,n.Modified);
+            }
+            else
+            {
+                File.SetCreationTimeUtc(n.Path,n.Created);
+                File.SetLastWriteTimeUtc(n.Path,n.Modified);
+            }
+            var attr=n.Attributes & ~FileAttributes.Directory;
+            if(attr!=0 && attr!=FileAttributes.Archive) File.SetAttributes(n.Path,attr);
+        }
+        static void Drain(List<CopyNode> batch,IntPtr buf,TransferJob job)
+        {
+            foreach(var n in batch)
+            {
+                job.Check();
+                using(var output=CreateNode(n,false))
+                    StreamBlock(output,new IntPtr(buf.ToInt64()+n.Offset),(int)n.Size,true,job);
+                CompleteNode(n);
+            }
+            batch.Clear();
+        }
+        static long TrimBuffer(IntPtr buffer,long capacity,TransferJob job)
+        {
+            if(capacity<=16*MiB) return capacity;
+            long keep=(long)Math.Max(4,Budget(capacity))*MiB;
+            if(keep>=capacity || !VirtualFree(new IntPtr(buffer.ToInt64()+keep),(UIntPtr)(ulong)(capacity-keep),0x4000))
+                return capacity;
+            job.BufferMB=(int)(keep/MiB);
+            return keep;
+        }
+
+        static void FillTree(CopyTree tree,IntPtr buffer,long capacity,TransferJob job,bool batch)
+        {
+            var small=new List<CopyNode>();
+            long used=0;
+            foreach(var n in tree.Nodes)
+            {
+                job.Check();
+                if(n.Folder)
+                {
+                    IOCheck(CreateDirectoryW(n.Path,IntPtr.Zero));
+                    n.Identity=ItemIdentity(n.Path);
+                    if(n.Identity==null)throw new IOException("一時フォルダーを確認できません。");
+                    continue;
+                }
+                long threshold=batch ? Math.Max(4*MiB,Math.Min(capacity/2,32*MiB)) : 4*MiB;
+                if(used+n.Size>capacity || small.Count>=512 || n.Size>=threshold)
+                {
+                    Drain(small,buffer,job);used=0;
+                    capacity=TrimBuffer(buffer,capacity,job);
+                }
+                if(n.Size<threshold && n.Size<=capacity)
+                {
+                    n.Offset=used;
+                    using(var input=ReadNode(n,false))
+                        StreamBlock(input,new IntPtr(buffer.ToInt64()+used),(int)n.Size,false,job);
+                    small.Add(n); used+=n.Size;
+                    continue;
+                }
+                bool direct=n.Size%4096==0;
+                // Let Windows prefetch sequential reads on SSDs. Keep HDD read and write phases separate.
+                using(var input=ReadNode(n,direct && batch))
+                using(var output=CreateNode(n,direct))
+                {
+                    long left=n.Size, pending=0;
+                    while(left>0)
+                    {
+                        long length=Math.Min(left,capacity);
+                        for(long offset=0;offset<length;offset+=64*MiB)
+                            StreamBlock(input,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),false,job);
+                        for(long offset=0;offset<length;offset+=64*MiB)
+                            StreamBlock(output,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),true,job);
+                        left-=length;
+                        pending+=length;
+                        if(!direct && left>0 && (pending>=16*MiB || capacity>16*MiB))
+                        {
+                            IOCheck(FlushFileBuffers(output));
+                            pending=0;
+                        }
+                        capacity=TrimBuffer(buffer,capacity,job);
+                    }
+                    IOCheck(FlushFileBuffers(output));
+                }
+                CompleteNode(n);
+            }
+            Drain(small,buffer,job);
+            for(int i=tree.Nodes.Count-1;i>=0;i--)
+                if(tree.Nodes[i].Folder) CompleteNode(tree.Nodes[i]);
+        }
+
+        // Only dispose the handles of objects created by this attempt. No recursive
+        // delete: a replacement or a foreign child must survive cancellation.
+        static void Discard(CopyTree tree)
+        {
+            bool leftovers=false;
+            for(int i=tree.Nodes.Count-1;i>=0;i--)
+            {
+                var n=tree.Nodes[i];
+                if(n.Identity==null)continue;
+                using(var h=OpenUndoItem(n.Path,0x10000|0x100))
+                {
+                    if(IdentityOf(h)!=n.Identity) {leftovers=true;continue;}
+                    if((n.Attributes & FileAttributes.ReadOnly)!=0)
+                    {
+                        byte[] basic=new byte[40];
+                        basic[32]=(byte)FileAttributes.Normal;
+                        SetFileInformationByHandle(h,0,basic,40);
+                    }
+                    if(!SetFileInformationByHandle(h,4,new byte[]{1},1))leftovers=true;
+                }
+            }
+            if(leftovers)throw new IOException("転送を中断しました。一時データを確認してください。\r\n"+tree.Temporary);
+        }
+    }
+}

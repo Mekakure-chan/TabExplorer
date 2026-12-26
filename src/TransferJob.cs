@@ -1,0 +1,154 @@
+﻿using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace TabExplorer
+{
+    // A single copy pipeline per process. No polling or retained buffers between jobs.
+    sealed class TransferJob
+    {
+        static readonly SemaphoreSlim lane = new SemaphoreSlim(1, 1);
+        readonly System.Windows.Forms.Timer timer;
+        readonly MainWindow owner;
+        readonly string caption;
+        Form window;
+        Label detail, speed;
+        ProgressBar progress;
+        Button pause, cancel;
+        ComboBox rate;
+        internal readonly int Mode;
+        internal volatile bool Cancelled, Paused;
+        internal volatile int Limit;
+        internal long Done, Total;
+        internal volatile string Stage;
+        internal volatile int BufferMB;
+        bool acquired;
+        readonly Stopwatch age = Stopwatch.StartNew(), active = new Stopwatch();
+        long lastBytes, lastMs;
+        double rateNow, delayCredit;
+        int lastLimit;
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+        [DllImport("kernel32.dll")] static extern bool SetThreadPriority(IntPtr thread, int priority);
+        internal TransferJob(MainWindow host, int mode, string path, bool move)
+        {
+            owner = host;
+            Mode = mode;
+            Limit = mode == 1 ? 30 : 0;
+            caption = Path.GetFileName(path.TrimEnd('\\'));
+            Stage = move ? "移動の準備中" : "コピーの準備中";
+            if (owner == null) return;
+            timer = new System.Windows.Forms.Timer { Interval = 250 };
+            timer.Tick += (s,e) => PaintStatus();
+            timer.Start();
+        }
+        internal void Enter()
+        {
+            if (!lane.Wait(0))
+            {
+                Stage = "ほかの転送の完了待ち";
+                while (!lane.Wait(100)) Check();
+            }
+            acquired = true;
+            Stage = "転送の準備中";
+            Check();
+        }
+        internal void Shell(bool crossVolumeMove)
+        {
+            Check();
+            Stage = null;
+            if (Mode == 1 || crossVolumeMove) SetThreadPriority(GetCurrentThread(), 0x10000);
+        }
+        internal void Leave()
+        {
+            if (acquired) { acquired = false; lane.Release(); }
+        }
+        internal void Check()
+        {
+            while (Paused && !Cancelled) Thread.Sleep(50);
+            if (Cancelled) throw new OperationCanceledException();
+        }
+        internal void Begin(long bytes, int buffer, string label)
+        {
+            BufferMB = buffer;
+            Interlocked.Exchange(ref Total, bytes);
+            active.Start();
+            Stage = label;
+        }
+        // Split each batch into short requests. Pace both halves of the transfer
+        // so a large RAM buffer cannot turn a speed limit into a long write burst.
+        internal void Pace(int bytes, long elapsedTicks)
+        {
+            int limit = Limit;
+            double elapsed = elapsedTicks * 1000.0 / Stopwatch.Frequency;
+            if (limit != lastLimit) { delayCredit = 0; lastLimit = limit; }
+            if (limit == 0)
+            {
+                if (elapsed >= 60) Thread.Sleep((int)Math.Min(32,elapsed / 4));
+                return;
+            }
+            delayCredit = Math.Max(0, delayCredit + bytes * 500.0 / (1048576.0 * limit) - elapsed);
+            while (delayCredit >= 10 && limit == Limit)
+            {
+                Check();
+                long then = Stopwatch.GetTimestamp();
+                Thread.Sleep(Math.Min(40, (int)delayCredit));
+                delayCredit -= (Stopwatch.GetTimestamp() - then) * 1000.0 / Stopwatch.Frequency;
+            }
+        }
+        internal void Finish()
+        {
+            if (timer != null) timer.Dispose();
+            if (window != null) window.Dispose();
+        }
+        sealed class ProgressWindow : Form
+        {
+            protected override bool ShowWithoutActivation { get { return true; } }
+        }
+        void PaintStatus()
+        {
+            string stage = Stage;
+            if (stage == null) { if (window != null) window.Hide(); timer.Stop(); return; }
+            if (owner.IsDisposed || age.ElapsedMilliseconds < 750 || !owner.Visible) return;
+            if (window == null)
+            {
+                window = new ProgressWindow { Text = "ファイル転送", Font = owner.Font, AutoScaleDimensions = new SizeF(96,96),
+                    AutoScaleMode = AutoScaleMode.Dpi, ClientSize = new Size(458,164), BackColor = ExplorerColors.Surface,
+                    MaximizeBox = false, MinimizeBox = false, FormBorderStyle = FormBorderStyle.FixedDialog,
+                    StartPosition = FormStartPosition.Manual, ShowInTaskbar = false };
+                detail = new Label { Left=18,Top=12,Width=422,Height=24,AutoEllipsis=true,UseMnemonic=false,Font=owner.Emphasis };
+                progress = new ProgressBar { Left=18,Top=43,Width=422,Height=13,Maximum=1000 };
+                speed = new Label { Left=18,Top=65,Width=425,Height=29,AutoEllipsis=true };
+                rate = new ComboBox { Left=18,Top=111,Width=151,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="速度上限" };
+                int[] values = { 0, 10, 30, 50, 100, 200 };
+                foreach (int n in values) rate.Items.Add(n == 0 ? "速度　自動" : "上限 " + n + " MiB/s");
+                rate.SelectedIndex = Array.IndexOf(values, Limit);
+                rate.SelectedIndexChanged += (s,e) => Limit = values[rate.SelectedIndex];
+                pause = new Button { Left=223,Top=106,Width=106,Height=34,Text="一時停止" };
+                cancel = new Button { Left=338,Top=106,Width=102,Height=34,Text="中止" };
+                pause.Click += (s,e) => { Paused = !Paused; pause.Text = Paused ? "再開" : "一時停止"; };
+                cancel.Click += (s,e) => { Cancelled = true; cancel.Enabled = pause.Enabled = false; };
+                window.FormClosing += (s,e) => { if(e.CloseReason==CloseReason.UserClosing) { e.Cancel = true; if (Stage != null) cancel.PerformClick(); } };
+                window.Controls.AddRange(new Control[] { detail,progress,speed,rate,pause,cancel });
+                var area = Screen.FromControl(owner).WorkingArea;
+                window.Location = new Point(Math.Max(area.Left,Math.Min(owner.Right,area.Right)-window.Width-26),
+                    Math.Max(area.Top,Math.Min(owner.Bottom,area.Bottom)-window.Height-60));
+                window.Show(owner);
+            }
+            long done = Interlocked.Read(ref Done), total = Interlocked.Read(ref Total), ms = active.ElapsedMilliseconds;
+            if (ms - lastMs >= 750)
+            {
+                rateNow = (done - lastBytes) * 1000.0 / (ms - lastMs) / 1048576;
+                lastBytes = done; lastMs = ms;
+            }
+            detail.Text = (Cancelled ? "中止処理中" : Paused ? "一時停止中" : stage) + "　" + caption;
+            progress.Value = total == 0 ? 0 : (int)Math.Min(1000, done * 1000.0 / total);
+            pause.Enabled = rate.Enabled = total > 0 && !Cancelled;
+            speed.Text = total == 0 ? "準備が終わると転送を開始します。" :
+                String.Format("{0:N0} / {1:N0} MiB　{2:N1} MiB/s　バッファ {3} MiB",done/1048576.0,total/1048576.0,Paused ? 0 : rateNow,BufferMB);
+        }
+    }
+}

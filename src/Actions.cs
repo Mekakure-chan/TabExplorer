@@ -93,12 +93,13 @@ namespace TabExplorer
                                                      target, StringComparison.OrdinalIgnoreCase));
         }
 
-        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null, Entry singleFile = null, RecycleBatch deleted = null, string[] copies = null, bool link = false)
+        public static Task<bool> Transfer(string[] files, string destination, bool move, bool recycle, MoveReceipt receipt = null, Entry singleFile = null, RecycleBatch deleted = null, string[] copies = null, bool link = false, TransferJob job = null)
         {
             var result = new TaskCompletionSource<bool>();
             var thread = new Thread(delegate() {
                 try
                 {
+                    if (job != null && !link && !recycle) job.Enter();
                     if (link && (move || recycle)) throw new ArgumentException("ショートカット操作が不正です。");
                     if (!recycle) ValidateTransfer(files, destination, move);
                     if (link)
@@ -110,6 +111,15 @@ namespace TabExplorer
                         }
                         result.SetResult(true);
                         return;
+                    }
+                    if (job != null && !recycle)
+                    {
+                        if (!move && TryBuffered(files, destination, copies, job))
+                        {
+                            result.SetResult(true);
+                            return;
+                        }
+                        job.Shell(move && files.Any(p => !String.Equals(Path.GetPathRoot(p),Path.GetPathRoot(destination),StringComparison.OrdinalIgnoreCase)));
                     }
                     // The watcher may not have reported a replacement yet. Check on the shell thread.
                     if (recycle && singleFile != null && (files.Length != 1 || !singleFile.MatchesRecycleFile(files[0])))
@@ -166,10 +176,16 @@ namespace TabExplorer
                         Marshal.FinalReleaseComObject(op);
                     }
                 }
+                catch (OperationCanceledException)
+                {
+                    if (receipt != null) receipt.WasInterrupted = true;
+                    result.TrySetResult(false);
+                }
                 catch (Exception e)
                 {
                     result.TrySetException(e);
                 }
+                finally { if (job != null) job.Leave(); }
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();

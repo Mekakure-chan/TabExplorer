@@ -146,6 +146,7 @@ namespace TabExplorer
                             await CheckReleaseWorkflow();
                             await CheckMenus();
                             await CheckWorkspaces();
+                            await CheckBufferedCopy();
                             if (!offscreen) await CheckManyTabs();
                             if (!offscreen) await CheckFolderMove();
                             if (!offscreen) await CheckSaveAndClose();

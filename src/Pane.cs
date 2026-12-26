@@ -2230,6 +2230,7 @@ namespace TabExplorer
                             token.ThrowIfCancellationRequested();
                             try
                             {
+                                if (f.Name.StartsWith(".te-",StringComparison.OrdinalIgnoreCase) && Actions.Staging(f.FullName)) continue;
                                 // Hidden and system entries also occupy names. Keep only potential
                                 // collisions during this scan, never a second directory listing.
                                 if (f.Name.StartsWith(FolderStem, StringComparison.Ordinal)) usedNames.Add(f.Name);

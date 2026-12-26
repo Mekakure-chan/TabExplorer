@@ -30,6 +30,7 @@ namespace TabExplorer
         static readonly string[] titles = {"基本設定","画像の高画質化","サムネイル","管理と診断","作成者情報"};
         readonly Panel[] pages = new Panel[titles.Length];
         readonly RadioButton[] sections = new RadioButton[titles.Length];
+        readonly ComboBox transferMode = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName="大容量コピー" };
         readonly CheckBox help = new CheckBox(), monitor = new CheckBox();
         readonly Label hint = new Label(), dropTip = new Label(), methodTip = new Label();
         readonly Button save = new Button(), cancel = new Button();
@@ -136,10 +137,14 @@ namespace TabExplorer
                 new[]{"コピーする（元を残す）","移動する（元を残さない）"},model.MoveAcrossDrives ? 1 : 0);
             Place(basic,dropTip,24,153,534,24);
             Caption(basic,"同じドライブ内は移動します。Ctrl でコピー、Shift で移動を一時指定できます。",24,177,534,26);
-            Place(basic,new Panel { BackColor = ExplorerColors.Line },24,219,534,1);
-            Caption(basic,"画面に表示する項目",24,237,534,24,true);
-            Toggle(basic,help,"下部に「使い方」を表示",267,!model.HideHelp);
-            Caption(basic,"非表示でも下の「基本の使い方」か F1 で開けます。",24,306,534,26);
+            Caption(basic,"大容量コピー",24,219,145,27,true);
+            transferMode.Items.AddRange(new object[] { "自動（推奨）", "低負荷（上限 30 MiB/s）", "読み書きをまとめる（HDD 向け）", "Windows 標準" });
+            transferMode.SelectedIndex = model.TransferMode >= 0 && model.TransferMode <= 3 ? model.TransferMode : 0;
+            transferMode.SelectedIndexChanged += (s,e) => Changed();
+            Place(basic,transferMode,176,215,366,32);
+            Caption(basic,"内蔵 NTFS 間で 32 MiB 以上のコピーが対象です。同名の項目は Windows に任せます。",24,254,534,48);
+            Toggle(basic,help,"下部に「使い方」を表示",305,!model.HideHelp);
+            Caption(basic,"非表示でも下の「基本の使い方」か F1 で開けます。",24,340,534,26);
 
             var photo = pages[1];
             scale = Choices(photo,"拡大倍率",71,new[]{"2倍","3倍","4倍"},model.SumiScale-2);
@@ -211,7 +216,7 @@ namespace TabExplorer
             methodTip.Text = notes[Selected(method)];
             var m = host.Model;
             var changes = new System.Collections.Generic.List<string>();
-            if (m.MoveAcrossDrives != drop[1].Checked || m.HideHelp == help.Checked)
+            if (m.TransferMode != transferMode.SelectedIndex || m.MoveAcrossDrives != drop[1].Checked || m.HideHelp == help.Checked)
                 changes.Add(sections[0].Text);
             if (m.SumiScale != Selected(scale)+2 || m.SumiMode != MainWindow.modes[Selected(method)] ||
                 m.SumiType != MainWindow.formats[Selected(format)]) changes.Add(sections[1].Text);
@@ -227,6 +232,7 @@ namespace TabExplorer
         void Commit()
         {
             var m = host.Model;
+            m.TransferMode = transferMode.SelectedIndex;
             m.MoveAcrossDrives = drop[1].Checked;
             m.HideHelp = !help.Checked;
             m.MonitorDelays = monitor.Checked;

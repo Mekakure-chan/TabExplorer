@@ -1729,6 +1729,8 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         (destinationPane != null || (!move && Actions.AlreadyHere(files, dest))) ? pane.Tab : null;
     var previous = tab == null ? null : pane.Selection();
     var copies = tab == null || move ? null : new string[files.Length];
+    TransferJob job = recycle || link || Model.TransferMode == 3 ? null :
+        new TransferJob(this, Model.TransferMode, files[0], move);
     PathUndo completedMove = null;
     operations++;
     OperationMessage = recycle ? "ごみ箱へ移動中…" : link ? "ショートカット作成中…" : move ? "移動中…" : "コピー中…";
@@ -1737,7 +1739,7 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         bool ok;
         if (batch == null)
         {
-            ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile, deleted, copies, link);
+            ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile, deleted, copies, link, job);
         }
         else
         {
@@ -1747,7 +1749,7 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
             {
                 // A watcher on a descendant can block Windows from moving its parent.
                 await PausePathReads(batch);
-                ok = await Actions.Transfer(files, dest, move, recycle, receipt);
+                ok = await Actions.Transfer(files, dest, move, recycle, receipt, job: job);
             }
             finally
             {
@@ -1806,6 +1808,7 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
     }
     finally
     {
+        if (job != null) job.Finish();
         operations--;
         CapacityAfterTransfer(files, dest, move, recycle);
         RememberMoves(receipt);
