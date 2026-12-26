@@ -13,6 +13,7 @@ namespace TabExplorer
 {
     sealed partial class MainWindow : Form, IMessageFilter
     {
+        internal readonly TransferActivity Activity = new TransferActivity();
         readonly string file;
         internal readonly Session Model;
         internal readonly ThumbnailCache Cache;
@@ -105,6 +106,16 @@ namespace TabExplorer
         bool IMessageFilter.PreFilterMessage(ref Message m)
         {
             const int KeyDownMessage = 0x0100;
+            // The normal UI queue already receives these. Ignore mouse motion,
+            // background refreshes and messages to the progress dialog itself.
+            if (operations != 0 && (m.Msg == KeyDownMessage || m.Msg == 0x0104 ||
+                m.Msg == 0x0201 || m.Msg == 0x0204 || m.Msg == 0x0207 ||
+                m.Msg == 0x020A || m.Msg == 0x020B || m.Msg == 0x020E))
+            {
+                var inputControl = Control.FromChildHandle(m.HWnd);
+                if (inputControl != null && inputControl.FindForm() == this)
+                    Activity.Input(Stopwatch.GetTimestamp());
+            }
             if ((m.Msg == 0x0201 || m.Msg == 0x0204 || m.Msg == 0x0207) &&
                 Active != null && Active.EditingName && !(Control.FromHandle(m.HWnd) is TextBoxBase))
                 Active.SubmitName(false);

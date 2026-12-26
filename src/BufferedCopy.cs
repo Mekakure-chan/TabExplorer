@@ -142,6 +142,7 @@ namespace TabExplorer
                     staging.TryAdd(tree.Temporary,0);
                     try
                     {
+                        job.SetItem(tree.Final,i,trees.Count);
                         job.Stage=stage;
                         FillTree(tree,buffer,(long)job.BufferMB*MiB,job,batch,parallel);
                         job.Check();
@@ -219,6 +220,7 @@ namespace TabExplorer
                 job.Check();
                 using(var output=CreateNode(n,false))
                 {
+                    job.YieldDrive();
                     StreamBlock(output,new IntPtr(buf.ToInt64()+n.Offset),(int)n.Size,true,job);
                     if(n.Original!=null) IOCheck(FlushFileBuffers(output));
                 }
@@ -265,7 +267,7 @@ namespace TabExplorer
                 }
                 finally { if(read!=null) read.GetAwaiter().GetResult(); }
                 if(read==null && take>0) StreamBlock(input,readAt,take,false,job);
-                if(remaining>0) job.YieldDrive();
+                if(remaining>0) job.YieldDrive(true);
                 next=current; current=readAt; length=take;
             }
             IOCheck(FlushFileBuffers(output));
@@ -278,6 +280,7 @@ namespace TabExplorer
             foreach(var n in tree.Nodes)
             {
                 job.Check();
+                job.YieldDrive();
                 if(n.Folder)
                 {
                     IOCheck(CreateDirectoryW(n.Path,IntPtr.Zero));
@@ -319,9 +322,9 @@ namespace TabExplorer
                         {
                             long length=Math.Min(left,capacity);
                             for(long offset=0;offset<length;offset+=64*MiB)
-                                StreamBlock(input,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),false,job);
+                                StreamBlock(input,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),false,job,true);
                             for(long offset=0;offset<length;offset+=64*MiB)
-                                StreamBlock(output,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),true,job);
+                                StreamBlock(output,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),true,job,true);
                             left-=length;
                             pending+=length;
                             if(!direct && left>0 && (pending>=16*MiB || capacity>16*MiB))

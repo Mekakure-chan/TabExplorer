@@ -73,6 +73,7 @@ namespace TabExplorer
                             throw new IOException("移動先の内容が一致しません。");
                         Interlocked.Add(ref job.Done,n);
                         left-=n;
+                        job.YieldDrive();
                     }
                 }
 

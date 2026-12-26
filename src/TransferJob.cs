@@ -8,13 +8,51 @@ using System.Windows.Forms;
 
 namespace TabExplorer
 {
+    // UI writes timestamps only. The transfer thread checks them at existing
+    // I/O boundaries. No disk counters, polling timer or global input hooks.
+    sealed class TransferActivity
+    {
+        long input, slowListing, listing;
+        static bool Recent(long now, long stamp, int ms)
+        {
+            return stamp != 0 && now - stamp < Stopwatch.Frequency * ms / 1000;
+        }
+        internal void Input(long now) { Interlocked.Exchange(ref input, now); }
+        internal long StartListing(long now)
+        {
+            if (!Recent(now, Interlocked.Read(ref input), 500)) return 0;
+            Interlocked.Exchange(ref listing, now);
+            return now;
+        }
+        internal bool Loading(long now)
+        {
+            // Never let a slow share or a cancelled load stall a transfer.
+            return Recent(now, Interlocked.Read(ref listing), 80);
+        }
+        internal void Listed(long start, long now)
+        {
+            // Finishing an old tab must not clear a newer tab's request.
+            if (Interlocked.CompareExchange(ref listing, 0, start) != start) return;
+            if (now - start >= Stopwatch.Frequency * 120 / 1000)
+                Interlocked.Exchange(ref slowListing, now);
+        }
+        internal int Level(long now)
+        {
+            long last = Interlocked.Read(ref input);
+            if (!Recent(now, last, 1800)) return 0;
+            if (!Recent(now, last, 650)) return 1;
+            return Recent(now, Interlocked.Read(ref slowListing), 1200) ? 3 : 2;
+        }
+    }
+
     // A single copy pipeline per process. No polling or retained buffers between jobs.
     sealed class TransferJob
     {
         static readonly SemaphoreSlim lane = new SemaphoreSlim(1, 1);
         readonly System.Windows.Forms.Timer timer;
         readonly MainWindow owner;
-        readonly string caption;
+        internal volatile string Caption;
+        readonly TransferActivity activity;
         readonly bool moving;
         Form window;
         Label detail, speed;
@@ -40,12 +78,18 @@ namespace TabExplorer
             Mode = mode;
             moving = move;
             Limit = mode == 1 ? 30 : 0;
-            caption = Path.GetFileName(path.TrimEnd('\\'));
+            activity = host != null && mode == 0 ? host.Activity : null;
+            Caption = Path.GetFileName(path.TrimEnd('\\'));
             Stage = move ? "移動の準備中" : "コピーの準備中";
             if (owner == null) return;
             timer = new System.Windows.Forms.Timer { Interval = 250 };
             timer.Tick += (s,e) => PaintStatus();
             timer.Start();
+        }
+        internal void SetItem(string path, int index, int count)
+        {
+            string name = Path.GetFileName(path);
+            Caption = count > 1 ? String.Format("{0}件中 {1}件目　{2}", count, index + 1, name) : name;
         }
         internal void Enter()
         {
@@ -85,14 +129,34 @@ namespace TabExplorer
         long retryAfter, lastYield;
         // Yield with no pending I/O. After a stall we suppress read ahead. The
         // explicit rate limiter already supplies its own idle periods.
-        internal void YieldDrive()
+        internal void YieldDrive(bool pipeline = false)
         {
             if(Limit!=0) return;
             long now=Stopwatch.GetTimestamp();
-            if(now-lastYield<Stopwatch.Frequency*100/1000) return;
-            // Slow requests already caused a pause in Pace. Do not charge
-            // them a second time or hold the other buffer idle unnecessarily.
-            if(lastYield!=0 && MayReadAhead) Thread.Sleep(6);
+            if (activity != null && activity.Loading(now) &&
+                now - lastYield >= Stopwatch.Frequency / 25)
+            {
+                // Yield immediately when a foreground listing actually needs
+                // I/O. Recheck between slices, never wait for the UI to signal.
+                long until = now + Stopwatch.Frequency * 48 / 1000;
+                do
+                {
+                    Check();
+                    Thread.Sleep(6);
+                    now = Stopwatch.GetTimestamp();
+                }
+                while (now < until && Limit == 0 && activity.Loading(now));
+                lastYield = now;
+                return;
+            }
+            int level = activity == null ? 0 : activity.Level(now);
+            if (level == 0 && !pipeline) return;
+            int interval = level == 3 ? 42 : level == 2 ? 78 : level == 1 ? 95 : 100;
+            if (now - lastYield < Stopwatch.Frequency * interval / 1000) return;
+            // A delayed request already yielded in Pace. Keep parallel reads
+            // paired and joined before sleeping, also during verification.
+            if (lastYield != 0 && MayReadAhead)
+                Thread.Sleep(level == 3 ? 28 : level == 2 ? 14 : level == 1 ? 8 : 6);
             lastYield=Stopwatch.GetTimestamp();
         }
         internal bool MayReadAhead
@@ -176,7 +240,7 @@ namespace TabExplorer
                 rateNow = (done - lastBytes) * 1000.0 / (ms - lastMs) / 1048576;
                 lastBytes = done; lastMs = ms;
             }
-            detail.Text = (Finalizing ? stage : Cancelled ? "中止処理中" : Paused ? "一時停止中・" + stage : stage) + "　" + caption;
+            detail.Text = (Finalizing ? stage : Cancelled ? "中止処理中" : Paused ? "一時停止中・" + stage : stage) + "　" + Caption;
             progress.Value = total == 0 ? 0 : (int)Math.Min(1000, done * 1000.0 / total);
             cancel.Enabled = !Cancelled && !Finalizing;
             pause.Enabled = rate.Enabled = total > 0 && !Cancelled && !Finalizing;

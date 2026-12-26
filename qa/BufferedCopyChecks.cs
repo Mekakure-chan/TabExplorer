@@ -20,7 +20,30 @@ namespace TabExplorer
             Assert(Actions.VerifyBlockBytes(4)==2*1024*1024 &&
                 Actions.VerifyBlockBytes(4096)==4*1024*1024 &&
                 Actions.VerifyBlockBytes(16384)==4*1024*1024, "bulk verification block does not overflow at 4 or 16 GiB");
+            var activity = new TransferActivity();
+            long second = System.Diagnostics.Stopwatch.Frequency;
+            long at = second * 10;
+            Assert(activity.Level(at) == 0, "automatic transfer starts unrestricted");
+            activity.Input(at);
+            long firstListing = activity.StartListing(at);
+            long nextListing = activity.StartListing(at + second/100);
+            activity.Listed(firstListing, at + second/50);
+            Assert(activity.Loading(at + second/40), "previous listing cannot end current priority");
+            activity.Listed(nextListing, at + second/20);
+            Assert(!activity.Loading(at + second/20), "priority ends when listing completes");
+            Assert(activity.Level(at + second/10) == 2, "automatic transfer leaves room for interaction");
+            long slow = activity.StartListing(at + second/16);
+            Assert(!activity.Loading(at + second/6), "slow listing cannot block transfer indefinitely");
+            activity.Listed(slow, at + second/5);
+            Assert(activity.Level(at + second/4) == 3 && activity.Level(at + second) == 1 &&
+                activity.Level(at + second*2) == 0, "slow listing yields more, then returns to idle");
+            activity.Input(at + second*3);
+            Assert(activity.Level(at + second*3) == 2, "previous listing does not throttle later input");
             var adaptive=new TransferJob(null,0,root,true);
+            adaptive.SetItem(Path.Combine(root,"次の項目"),1,3);
+            Assert(adaptive.Caption=="3件中 2件目　次の項目", "progress shows current folder");
+            adaptive.SetItem(Path.Combine(root,"one"),0,1);
+            Assert(adaptive.Caption=="one", "single item progress keeps full name");
             Assert(adaptive.MayReadAhead, "bulk initial read ahead");
             adaptive.Pace(4096,System.Diagnostics.Stopwatch.Frequency/10);
             Assert(!adaptive.MayReadAhead && !new TransferJob(null,1,root,true).MayReadAhead,

@@ -75,10 +75,11 @@ namespace TabExplorer
         {
             if(!success) throw new IOException(new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()).Message);
         }
-        static void StreamBlock(SafeFileHandle handle,IntPtr buffer,int count,bool writing,TransferJob job)
+        static void StreamBlock(SafeFileHandle handle,IntPtr buffer,int count,bool writing,TransferJob job,bool serial=false)
         {
             for(int offset=0;offset<count;)
             {
+                if(serial) job.YieldDrive();
                 job.Check();
                 int piece=Math.Min(job.Limit>0 ? MiB : 4*MiB,count-offset),n;
                 long start=System.Diagnostics.Stopwatch.GetTimestamp();

@@ -2081,7 +2081,12 @@ namespace TabExplorer
                 SetStatus(host.MovePending(path) ? "移動中…" : "名前変更中…");
                 return;
             }
-            await host.TrackRead(path, ReadDirectory(remember, background));
+            long started = background || !host.IsTransferring ? 0 : host.Activity.StartListing(Stopwatch.GetTimestamp());
+            try { await host.TrackRead(path, ReadDirectory(remember, background)); }
+            finally
+            {
+                if (started != 0) host.Activity.Listed(started, Stopwatch.GetTimestamp());
+            }
         }
         const string FolderStem = "新しいフォルダー";
         string suggestedFolderName = FolderStem;
