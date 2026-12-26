@@ -41,19 +41,21 @@ namespace TabExplorer
             }
         }
 
-        internal static int BatchMB(long totalMB,long freeMB,long sizeMB)
+        internal static int BatchMB(long totalMB,long freeMB,long sizeMB,bool explicitBatch=false)
         {
             int cap = totalMB<12288 ? 256 : totalMB<24576 ? 512 : totalMB<49152 ? 1024 : totalMB<98304 ? 2048 : 4096;
+            // Leave the automatic budget conservative. Extra RAM is opt-in.
+            if(explicitBatch && totalMB>=24576) cap=(int)Math.Min(16384,totalMB/8);
             return (int)Math.Max(0,Math.Min(Math.Min(cap,sizeMB),Math.Min(freeMB/6,freeMB-1024)));
         }
-        static int Budget(long bytes,bool moving=false)
+        static int Budget(long bytes,bool moving,bool explicitBatch)
         {
             var m=new ulong[8]; m[0]=64;
             if(!GlobalMemoryStatusEx(m)) return 8;
             long free=(long)m[2]/MiB;
             // Reserve the large buffer for machines with spare RAM. A small
             // transfer window still allows verification on low-memory PCs.
-            int limit=BatchMB((long)m[1]/MiB,free,bytes/MiB+1);
+            int limit=BatchMB((long)m[1]/MiB,free,1+(bytes-1)/MiB,explicitBatch);
             return moving && free>=128 ? Math.Max(4,limit) : limit;
         }
         static bool PlainStreams(string path,bool directory)

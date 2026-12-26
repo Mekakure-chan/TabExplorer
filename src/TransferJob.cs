@@ -80,18 +80,48 @@ namespace TabExplorer
             active.Start();
             Stage = label;
         }
+        // Do not queue more I/O after a slow request or while a rate cap is active.
+        // Check on demand. No idle timer and no extra probes to the drive.
+        long retryAfter, lastYield;
+        // Yield with no pending I/O. After a stall we suppress read ahead. The
+        // explicit rate limiter already supplies its own idle periods.
+        internal void YieldDrive()
+        {
+            if(Limit!=0) return;
+            long now=Stopwatch.GetTimestamp();
+            if(now-lastYield<Stopwatch.Frequency*100/1000) return;
+            // Slow requests already caused a pause in Pace. Do not charge
+            // them a second time or hold the other buffer idle unnecessarily.
+            if(lastYield!=0 && MayReadAhead) Thread.Sleep(6);
+            lastYield=Stopwatch.GetTimestamp();
+        }
+        internal bool MayReadAhead
+        {
+            get { return Limit==0 && Stopwatch.GetTimestamp()>=Interlocked.Read(ref retryAfter); }
+        }
         // Split each batch into short requests. Pace both halves of the transfer
         // so a large RAM buffer cannot turn a speed limit into a long write burst.
         internal void Pace(int bytes, long elapsedTicks)
         {
             int limit = Limit;
             double elapsed = elapsedTicks * 1000.0 / Stopwatch.Frequency;
-            if (limit != lastLimit) { delayCredit = 0; lastLimit = limit; }
             if (limit == 0)
             {
-                if (elapsed >= 60) Thread.Sleep((int)Math.Min(32,elapsed / 4));
+                if (elapsed >= 60)
+                {
+                    Interlocked.Exchange(ref retryAfter,Stopwatch.GetTimestamp()+Stopwatch.Frequency/4);
+                    Thread.Sleep((int)Math.Min(32,elapsed / 4));
+                }
                 return;
             }
+            // In limited mode reads and writes run in order. An in-flight
+            // read may still finish just as a user selects a limit.
+            lock(pacing) PaceLimited(bytes,limit,elapsed);
+        }
+        readonly object pacing=new object();
+        void PaceLimited(int bytes,int limit,double elapsed)
+        {
+            if (limit != lastLimit) { delayCredit = 0; lastLimit = limit; }
             delayCredit = Math.Max(0, delayCredit + bytes * 500.0 / (1048576.0 * limit) - elapsed);
             while (delayCredit >= 10 && limit == Limit)
             {
@@ -151,8 +181,8 @@ namespace TabExplorer
             cancel.Enabled = !Cancelled && !Finalizing;
             pause.Enabled = rate.Enabled = total > 0 && !Cancelled && !Finalizing;
             speed.Text = total == 0 ? "準備が終わると転送を開始します。" :
-                moving ? String.Format("全体 {0:0.0}%　対象 {1:N1} MiB　{2:N1} MiB/s",
-                    Math.Min(100,done*100.0/total),total/2097152.0,Paused ? 0 : rateNow) :
+                moving ? String.Format("{0:0.0}%　{1:N0} MiB　{2:N1} MiB/s　バッファ {3} MiB",
+                    Math.Min(100,done*100.0/total),total/2097152.0,Paused ? 0 : rateNow,BufferMB) :
                 String.Format("{0:N0} / {1:N0} MiB　{2:N1} MiB/s　バッファ {3} MiB",done/1048576.0,total/1048576.0,Paused ? 0 : rateNow,BufferMB);
         }
     }

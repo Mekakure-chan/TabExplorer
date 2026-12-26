@@ -13,6 +13,18 @@ namespace TabExplorer
                 Actions.BatchMB(32768,14000,5000)==1024 && Actions.BatchMB(65536,32000,5000)==2048 &&
                 Actions.BatchMB(131072,64000,5000)==4096 && Actions.BatchMB(8192,900,5000)==0 &&
                 Actions.BatchMB(16384,1200,5000)==176, "bulk memory limits and reserve");
+            Assert(Actions.BatchMB(65536,52000,20000,true)==8192 &&
+                Actions.BatchMB(131072,110000,20000,true)==16384 &&
+                Actions.BatchMB(65536,6000,20000,true)==1000 &&
+                Actions.BatchMB(65536,52000,72,true)==72, "bulk explicit batch respects physical, free and item limits");
+            Assert(Actions.VerifyBlockBytes(4)==2*1024*1024 &&
+                Actions.VerifyBlockBytes(4096)==4*1024*1024 &&
+                Actions.VerifyBlockBytes(16384)==4*1024*1024, "bulk verification block does not overflow at 4 or 16 GiB");
+            var adaptive=new TransferJob(null,0,root,true);
+            Assert(adaptive.MayReadAhead, "bulk initial read ahead");
+            adaptive.Pace(4096,System.Diagnostics.Stopwatch.Frequency/10);
+            Assert(!adaptive.MayReadAhead && !new TransferJob(null,1,root,true).MayReadAhead,
+                "bulk slow storage and limits suppress read ahead");
             string path=Directory.CreateDirectory(Path.Combine(root,"bulk")).FullName;
             string source=Directory.CreateDirectory(Path.Combine(path,"原本")).FullName;
             string sub=Directory.CreateDirectory(Path.Combine(source,"sub")).FullName;

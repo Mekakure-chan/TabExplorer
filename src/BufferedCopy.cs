@@ -115,9 +115,13 @@ namespace TabExplorer
             bool sameRoot=String.Equals(root,target,StringComparison.OrdinalIgnoreCase);
             int second=sameRoot ? first : DiskNumber(target,out seek2);
             bool batch = job.Mode==2 || (seek1 && (sameRoot || first>=0 && first==second));
-            int budget=Budget(Math.Max(bytes,4*MiB),moving);
+            // The buffer is reused for each top-level item. A selection of many
+            // independent files should not reserve the sum of their sizes.
+            long largest=batch ? trees.Max(tree=>tree.Nodes.Sum(node=>node.Size)) : bytes;
+            int budget=Budget(Math.Max(largest,4*MiB),moving,job.Mode==2);
             if(budget<4) return false;
-            int size=batch ? budget : Math.Min(4,budget);
+            bool parallel=moving && !batch && first>=0 && second>=0 && first!=second && job.Mode==0;
+            int size=batch ? budget : 4;
             IntPtr buffer=IntPtr.Zero;
             while(size>=4)
             {
@@ -139,7 +143,7 @@ namespace TabExplorer
                     try
                     {
                         job.Stage=stage;
-                        FillTree(tree,buffer,(long)job.BufferMB*MiB,job,batch);
+                        FillTree(tree,buffer,(long)job.BufferMB*MiB,job,batch,parallel);
                         job.Check();
                         var top=tree.Nodes[0];
                         using(var h=OpenUndoItem(tree.Temporary,0x10000))
@@ -149,7 +153,7 @@ namespace TabExplorer
                             if(error!=0) throw new IOException(new System.ComponentModel.Win32Exception(error).Message);
                         }
                         committed=true;
-                        if(moving) VerifyAndRemove(tree,buffer,job,movement,i);
+                        if(moving) VerifyAndRemove(tree,buffer,job,movement,i,parallel);
                         else if(copies!=null)copies[i]=tree.Final;
                     }
                     finally
@@ -225,14 +229,49 @@ namespace TabExplorer
         static long TrimBuffer(IntPtr buffer,long capacity,TransferJob job)
         {
             if(capacity<=16*MiB) return capacity;
-            long keep=(long)Math.Max(4,Budget(capacity))*MiB;
+            long keep=(long)Math.Max(4,Budget(capacity,false,job.Mode==2))*MiB;
             if(keep>=capacity || !VirtualFree(new IntPtr(buffer.ToInt64()+keep),(UIntPtr)(ulong)(capacity-keep),0x4000))
                 return capacity;
             job.BufferMB=(int)(keep/MiB);
             return keep;
         }
 
-        static void FillTree(CopyTree tree,IntPtr buffer,long capacity,TransferJob job,bool batch)
+        // At most one read ahead. Never release or reuse its handle or buffer
+        // until the read has stopped, including cancellation and write errors.
+        static void PipeMove(SafeFileHandle input,SafeFileHandle output,IntPtr buffer,
+                             int capacity,long remaining,TransferJob job)
+        {
+            long pending=0;
+            int part=capacity/2;
+            IntPtr current=buffer, next=IntPtr.Add(buffer,part);
+            int length=(int)Math.Min(part,remaining);
+            StreamBlock(input,current,length,false,job);
+            while(remaining>0)
+            {
+                remaining-=length;
+                int take=(int)Math.Min(part,remaining);
+                IntPtr readAt=next;
+                var read=take==0 || !job.MayReadAhead ? null : System.Threading.Tasks.Task.Run(
+                    () => StreamBlock(input,readAt,take,false,job));
+                try
+                {
+                    StreamBlock(output,current,length,true,job);
+                    pending+=length;
+                    if(remaining>0 && pending>=64*MiB)
+                    {
+                        IOCheck(FlushFileBuffers(output));
+                        pending=0;
+                    }
+                }
+                finally { if(read!=null) read.GetAwaiter().GetResult(); }
+                if(read==null && take>0) StreamBlock(input,readAt,take,false,job);
+                if(remaining>0) job.YieldDrive();
+                next=current; current=readAt; length=take;
+            }
+            IOCheck(FlushFileBuffers(output));
+        }
+
+        static void FillTree(CopyTree tree,IntPtr buffer,long capacity,TransferJob job,bool batch,bool parallel)
         {
             var small=new List<CopyNode>();
             long used=0;
@@ -260,29 +299,40 @@ namespace TabExplorer
                     small.Add(n); used+=n.Size;
                     continue;
                 }
+                bool piped=parallel && n.Size>=32*MiB;
                 bool direct=n.Size%4096==0;
                 // Let Windows prefetch sequential reads on SSDs. Keep HDD read and write phases separate.
                 using(var input=ReadNode(n,direct && batch))
-                using(var output=CreateNode(n,direct))
+                using(var output=CreateNode(n,direct && !piped))
                 {
-                    long left=n.Size, pending=0;
-                    while(left>0)
+                    if(piped)
                     {
-                        long length=Math.Min(left,capacity);
-                        for(long offset=0;offset<length;offset+=64*MiB)
-                            StreamBlock(input,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),false,job);
-                        for(long offset=0;offset<length;offset+=64*MiB)
-                            StreamBlock(output,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),true,job);
-                        left-=length;
-                        pending+=length;
-                        if(!direct && left>0 && (pending>=16*MiB || capacity>16*MiB))
-                        {
-                            IOCheck(FlushFileBuffers(output));
-                            pending=0;
-                        }
-                        capacity=TrimBuffer(buffer,capacity,job);
+                        // Preallocation is only a hint. Keep the real file length
+                        // at zero until written and flush before publishing.
+                        SetFileInformationByHandle(output,5,BitConverter.GetBytes(n.Size),8);
+                        PipeMove(input,output,buffer,(int)capacity,n.Size,job);
                     }
-                    IOCheck(FlushFileBuffers(output));
+                    else
+                    {
+                        long left=n.Size, pending=0;
+                        while(left>0)
+                        {
+                            long length=Math.Min(left,capacity);
+                            for(long offset=0;offset<length;offset+=64*MiB)
+                                StreamBlock(input,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),false,job);
+                            for(long offset=0;offset<length;offset+=64*MiB)
+                                StreamBlock(output,new IntPtr(buffer.ToInt64()+offset),(int)Math.Min(64*MiB,length-offset),true,job);
+                            left-=length;
+                            pending+=length;
+                            if(!direct && left>0 && (pending>=16*MiB || capacity>16*MiB))
+                            {
+                                IOCheck(FlushFileBuffers(output));
+                                pending=0;
+                            }
+                            capacity=TrimBuffer(buffer,capacity,job);
+                        }
+                        IOCheck(FlushFileBuffers(output));
+                    }
                 }
                 CompleteNode(n);
             }

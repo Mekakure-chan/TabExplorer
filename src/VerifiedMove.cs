@@ -35,7 +35,14 @@ namespace TabExplorer
             catch { h.Dispose(); throw; }
         }
 
-        static void VerifyAndRemove(CopyTree tree,IntPtr buffer,TransferJob job,MoveReceipt receipt,int index)
+        // Clamp in MiB before converting to bytes. Half a 4 GiB buffer
+        // already exceeds Int32.MaxValue.
+        internal static int VerifyBlockBytes(int bufferMB)
+        {
+            return Math.Min(4,bufferMB/2)*MiB;
+        }
+
+        static void VerifyAndRemove(CopyTree tree,IntPtr buffer,TransferJob job,MoveReceipt receipt,int index,bool parallel)
         {
             var originals=new SafeFileHandle[tree.Nodes.Count];
             var targets=new SafeFileHandle[tree.Nodes.Count];
@@ -44,7 +51,7 @@ namespace TabExplorer
             try
             {
                 job.Stage="移動先を照合中";
-                int block=Math.Min(4*MiB,job.BufferMB/2*MiB);
+                int block=VerifyBlockBytes(job.BufferMB);
                 IntPtr other=IntPtr.Add(buffer,block);
                 for(int i=0;i<tree.Nodes.Count;i++)
                 {
@@ -56,8 +63,12 @@ namespace TabExplorer
                     for(long left=node.Size;left>0;)
                     {
                         int n=(int)Math.Min(block,left);
-                        StreamBlock(originals[i],buffer,n,false,job);
-                        StreamBlock(targets[i],other,n,false,job);
+                        var target=targets[i];
+                        var read=parallel && node.Size>=32*MiB && job.MayReadAhead ?
+                            System.Threading.Tasks.Task.Run(() => StreamBlock(target,other,n,false,job)) : null;
+                        try { StreamBlock(originals[i],buffer,n,false,job); }
+                        finally { if(read!=null) read.GetAwaiter().GetResult(); }
+                        if(read==null) StreamBlock(target,other,n,false,job);
                         if(memcmp(buffer,other,(UIntPtr)(uint)n)!=0)
                             throw new IOException("移動先の内容が一致しません。");
                         Interlocked.Add(ref job.Done,n);
