@@ -30,7 +30,7 @@ namespace TabExplorer
         static readonly string[] titles = {"基本設定","画像の高画質化","サムネイル","管理と診断","作成者情報"};
         readonly Panel[] pages = new Panel[titles.Length];
         readonly RadioButton[] sections = new RadioButton[titles.Length];
-        readonly ComboBox transferMode = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName="大容量コピー" };
+        readonly ComboBox transferMode = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName="コピー・移動" };
         readonly CheckBox help = new CheckBox(), monitor = new CheckBox();
         readonly Label hint = new Label(), dropTip = new Label(), methodTip = new Label();
         readonly Button save = new Button(), cancel = new Button();
@@ -137,12 +137,12 @@ namespace TabExplorer
                 new[]{"コピーする（元を残す）","移動する（元を残さない）"},model.MoveAcrossDrives ? 1 : 0);
             Place(basic,dropTip,24,153,534,24);
             Caption(basic,"同じドライブ内は移動します。Ctrl でコピー、Shift で移動を一時指定できます。",24,177,534,26);
-            Caption(basic,"大容量コピー",24,219,145,27,true);
+            Caption(basic,"コピー・移動",24,219,145,27,true);
             transferMode.Items.AddRange(new object[] { "自動（推奨）", "低負荷（上限 30 MiB/s）", "読み書きをまとめる（HDD 向け）", "Windows 標準" });
             transferMode.SelectedIndex = model.TransferMode >= 0 && model.TransferMode <= 3 ? model.TransferMode : 0;
             transferMode.SelectedIndexChanged += (s,e) => Changed();
             Place(basic,transferMode,176,215,366,32);
-            Caption(basic,"内蔵 NTFS 間で 32 MiB 以上のコピーが対象です。同名の項目は Windows に任せます。",24,254,534,48);
+            Caption(basic,"NTFS 間の大容量コピーと別ドライブへの移動が対象です。ドライブ間の移動は Ctrl+Z で戻せません。",24,254,534,48);
             Toggle(basic,help,"下部に「使い方」を表示",305,!model.HideHelp);
             Caption(basic,"非表示でも下の「基本の使い方」か F1 で開けます。",24,340,534,26);
 

@@ -70,6 +70,11 @@ namespace TabExplorer
         readonly Dictionary<int, int> merging = new Dictionary<int, int>();
         internal int PartialChildren { get; private set; }
         internal bool HasUnfinishedMerge { get; private set; }
+        internal void PartialMove(int count)
+        {
+            PartialChildren+=count;
+            HasUnfinishedMerge=WasInterrupted=true;
+        }
         internal int Completed { get; private set; }
         internal bool WasInterrupted { get; set; }
 

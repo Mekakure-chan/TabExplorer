@@ -24,6 +24,7 @@ namespace TabExplorer
         internal readonly bool Rename, DirectoryRename;
         internal readonly Dictionary<int,string> OriginalIds;
         internal int Unavailable;
+        internal bool CrossDrive;
         internal override int Count { get { return Identity.Count(id => id != null); } }
 
         internal PathUndo(string source, string target, string identity, bool directory)
@@ -46,6 +47,15 @@ namespace TabExplorer
             for (int i = 0; i < sources.Length; i++)
             {
                 string target = receipt.DestinationAt(i);
+                if (Actions.DifferentDrive(sources[i], destination))
+                {
+                    if (receipt.MergedAt(i) || !String.IsNullOrEmpty(target))
+                    {
+                        CrossDrive = true;
+                        Unavailable++;
+                    }
+                    continue;
+                }
                 // A merged destination is owned by the user, even if the entire source disappeared.
                 if (receipt.MergedAt(i)) { Unavailable++; continue; }
                 if (String.IsNullOrEmpty(target)) continue;
@@ -112,10 +122,9 @@ namespace TabExplorer
             var thread = new Thread(delegate() {
                 try
                 {
-                    var crossVolume = new List<int>();
                     for (int i = 0; i < batch.Paths.Length; ++i)
                     {
-                        if (batch.Identity[i] == null) continue;
+                        if (batch.Identity[i] == null || DifferentDrive(batch.Paths[i],batch.Current[i])) continue;
                         string current = batch.Current[i], original = batch.Paths[i];
                         const uint DeleteAccess = 0x10000;
                         using (var handle = OpenUndoItem(current, DeleteAccess))
@@ -132,10 +141,8 @@ namespace TabExplorer
                             if (!caseOnly && !MissingFromExistingFolder(original)) continue;
                             int error = RenameHandle(handle, original);
                             if (error == 0) result.Record(i, original);
-                            else if (!batch.Rename && error == 17) crossVolume.Add(i); // ERROR_NOT_SAME_DEVICE
                         }
                     }
-                    if (crossVolume.Count > 0) ReturnAcrossVolumes(batch, result, crossVolume);
                     done.SetResult(true);
                 }
                 catch (Exception ex) { done.TrySetException(ex); }
@@ -156,7 +163,7 @@ namespace TabExplorer
                 foreach (int i in indexes)
                 {
                     string current = batch.Current[i], original = batch.Paths[i];
-                    if (!MissingFromExistingFolder(original) || ItemIdentity(current) != batch.Identity[i]) continue;
+                    if (DifferentDrive(current,original) || !MissingFromExistingFolder(original) || ItemIdentity(current) != batch.Identity[i]) continue;
                     string parent = Path.GetDirectoryName(original);
                     ValidateTransfer(new[]{current}, parent, true);
                     IntPtr source = IntPtr.Zero, target = IntPtr.Zero;

@@ -41,6 +41,11 @@ namespace TabExplorer
                 (target.Length == source.Length || target[source.Length] == '\\');
         }
 
+        internal static bool DifferentDrive(string source, string destination)
+        {
+            return !String.Equals(Path.GetPathRoot(source), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static string TransferRoot(string path)
         {
             if (String.IsNullOrWhiteSpace(path)) return null;

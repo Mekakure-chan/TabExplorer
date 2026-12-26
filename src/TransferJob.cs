@@ -15,13 +15,14 @@ namespace TabExplorer
         readonly System.Windows.Forms.Timer timer;
         readonly MainWindow owner;
         readonly string caption;
+        readonly bool moving;
         Form window;
         Label detail, speed;
         ProgressBar progress;
         Button pause, cancel;
         ComboBox rate;
         internal readonly int Mode;
-        internal volatile bool Cancelled, Paused;
+        internal volatile bool Cancelled, Paused, Finalizing, KeptCopy;
         internal volatile int Limit;
         internal long Done, Total;
         internal volatile string Stage;
@@ -37,6 +38,7 @@ namespace TabExplorer
         {
             owner = host;
             Mode = mode;
+            moving = move;
             Limit = mode == 1 ? 30 : 0;
             caption = Path.GetFileName(path.TrimEnd('\\'));
             Stage = move ? "移動の準備中" : "コピーの準備中";
@@ -144,10 +146,13 @@ namespace TabExplorer
                 rateNow = (done - lastBytes) * 1000.0 / (ms - lastMs) / 1048576;
                 lastBytes = done; lastMs = ms;
             }
-            detail.Text = (Cancelled ? "中止処理中" : Paused ? "一時停止中" : stage) + "　" + caption;
+            detail.Text = (Finalizing ? stage : Cancelled ? "中止処理中" : Paused ? "一時停止中・" + stage : stage) + "　" + caption;
             progress.Value = total == 0 ? 0 : (int)Math.Min(1000, done * 1000.0 / total);
-            pause.Enabled = rate.Enabled = total > 0 && !Cancelled;
+            cancel.Enabled = !Cancelled && !Finalizing;
+            pause.Enabled = rate.Enabled = total > 0 && !Cancelled && !Finalizing;
             speed.Text = total == 0 ? "準備が終わると転送を開始します。" :
+                moving ? String.Format("全体 {0:0.0}%　対象 {1:N1} MiB　{2:N1} MiB/s",
+                    Math.Min(100,done*100.0/total),total/2097152.0,Paused ? 0 : rateNow) :
                 String.Format("{0:N0} / {1:N0} MiB　{2:N1} MiB/s　バッファ {3} MiB",done/1048576.0,total/1048576.0,Paused ? 0 : rateNow,BufferMB);
         }
     }

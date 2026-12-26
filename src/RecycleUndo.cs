@@ -171,7 +171,7 @@ namespace TabExplorer
             if (paths != null && paths.Count == 0)
             {
                 undoHistory.Remove(batch);
-                TabHint("結合したフォルダーや識別できない項目は元に戻せません");
+                TabHint(paths.CrossDrive ? "ドライブ間の移動は取り消せません" : "結合したフォルダーや識別できない項目は元に戻せません");
                 return;
             }
             restoring = true;

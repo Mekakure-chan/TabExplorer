@@ -15,7 +15,7 @@ namespace TabExplorer
 
         sealed class CopyNode
         {
-            internal string Source, Path, Identity;
+            internal string Source, Path, Identity, Original;
             internal FileAttributes Attributes;
             internal long Size, Offset;
             internal DateTime Created, Modified;
@@ -24,17 +24,18 @@ namespace TabExplorer
         sealed class CopyTree
         {
             internal string Final, Temporary;
+            internal bool Moving;
             internal List<CopyNode> Nodes = new List<CopyNode>();
         }
 
         // Keep the shell responsible for merges, alternate streams, links, cloud
         // placeholders, encryption and filesystems with different semantics.
-        static bool EligiblePath(string path)
+        static bool EligiblePath(string path,bool moving)
         {
             string root = Path.GetPathRoot(path);
             if(root.Length!=3 || root[1]!=':' || path.Length>242 || path.IndexOf(':',2)>=0) return false;
             var drive = new DriveInfo(root);
-            if(drive.DriveType!=DriveType.Fixed || drive.DriveFormat!="NTFS") return false;
+            if((drive.DriveType!=DriveType.Fixed && !(moving && drive.DriveType==DriveType.Removable)) || drive.DriveFormat!="NTFS") return false;
             for(var dir = new DirectoryInfo(path); dir!=null; dir=dir.Parent)
                 if(!dir.Exists || (dir.Attributes & (FileAttributes.ReparsePoint|FileAttributes.Encrypted|FileAttributes.Compressed))!=0)
                     return false;
@@ -44,7 +45,8 @@ namespace TabExplorer
                              ref long bytes, ref int entries)
         {
             job.Check();
-            if(++entries>100000 || file.FullName.Length>242 || output.Length>242 || file.Name.EndsWith(".") ||
+            if(++entries>100000 || file.FullName.Length>242 || output.Length>242 ||
+                tree.Final.Length+output.Length-tree.Temporary.Length>242 || file.Name.EndsWith(".") ||
                 file.Name.EndsWith(" ")) return false;
             var attr=file.Attributes;
             const FileAttributes allowed=FileAttributes.Directory|FileAttributes.ReadOnly|FileAttributes.Archive|
@@ -57,6 +59,12 @@ namespace TabExplorer
             if(folder) file.Refresh();
             var node=new CopyNode { Source=file.FullName, Path=output, Attributes=attr,
                 Created=file.CreationTimeUtc, Modified=file.LastWriteTimeUtc };
+            if(tree.Moving)
+            {
+                if((attr & FileAttributes.ReadOnly)!=0 || tree.Nodes.Count>=8192) return false;
+                node.Original=ItemIdentity(node.Source);
+                if(node.Original==null) return false;
+            }
             tree.Nodes.Add(node);
             if(folder)
             {
@@ -71,8 +79,9 @@ namespace TabExplorer
             return true;
         }
 
-        static bool TryBuffered(string[] files,string destination,string[] copies,TransferJob job)
+        static bool TryBuffered(string[] files,string destination,string[] copies,TransferJob job,MoveReceipt movement)
         {
+            bool moving=movement!=null;
             if(files.Length==0 || files.Length>100000 || AlreadyHere(files,destination)) return false;
             var trees=new List<CopyTree>();
             long bytes=0;
@@ -80,18 +89,18 @@ namespace TabExplorer
             string root=Path.GetPathRoot(files[0]),target=Path.GetPathRoot(destination);
             try
             {
-                if(!EligiblePath(destination) || root.Length!=3) return false;
-                if(files.Length==1 && File.Exists(files[0]) && new FileInfo(files[0]).Length<32*MiB) return false;
+                if(!EligiblePath(destination,moving) || root.Length!=3) return false;
+                if(!moving && files.Length==1 && File.Exists(files[0]) && new FileInfo(files[0]).Length<32*MiB) return false;
                 var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var parents=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach(string source in files)
                 {
                     if(!String.Equals(root,Path.GetPathRoot(source),StringComparison.OrdinalIgnoreCase)) return false;
                     string parent=Path.GetDirectoryName(source);
-                    if(parents.Add(parent) && !EligiblePath(parent)) return false;
+                    if(parents.Add(parent) && !EligiblePath(parent,moving)) return false;
                     string name=Path.GetFileName(source),final=Path.Combine(destination,name);
                     if(name.Length==0 || !names.Add(name) || Directory.Exists(final) || File.Exists(final)) return false;
-                    var tree=new CopyTree { Final=final, Temporary=Path.Combine(destination,".te-"+Guid.NewGuid().ToString("N")+".part") };
+                    var tree=new CopyTree { Moving=moving, Final=final, Temporary=Path.Combine(destination,".te-"+Guid.NewGuid().ToString("N")+".part") };
                     FileSystemInfo item = Directory.Exists(source) ? (FileSystemInfo)new DirectoryInfo(source) : new FileInfo(source);
                     if(!PlanNode(tree,item,tree.Temporary,job,ref bytes,ref count)) return false;
                     trees.Add(tree);
@@ -100,13 +109,13 @@ namespace TabExplorer
             catch(IOException){return false;}
             catch(UnauthorizedAccessException){return false;}
             catch(NotSupportedException){return false;}
-            if(bytes<32*MiB) return false;
+            if(!moving && bytes<32*MiB) return false;
             bool seek1,seek2;
             int first=DiskNumber(root,out seek1);
             bool sameRoot=String.Equals(root,target,StringComparison.OrdinalIgnoreCase);
             int second=sameRoot ? first : DiskNumber(target,out seek2);
             bool batch = job.Mode==2 || (seek1 && (sameRoot || first>=0 && first==second));
-            int budget=Budget(bytes);
+            int budget=Budget(Math.Max(bytes,4*MiB),moving);
             if(budget<4) return false;
             int size=batch ? budget : Math.Min(4,budget);
             IntPtr buffer=IntPtr.Zero;
@@ -119,7 +128,8 @@ namespace TabExplorer
             if(buffer==IntPtr.Zero)return false;
             try
             {
-                job.Begin(bytes,size,batch ? "まとめてコピー中" : "コピー中");
+                string stage=moving ? (batch ? "まとめて移動中" : "移動中") : (batch ? "まとめてコピー中" : "コピー中");
+                job.Begin(moving ? checked(bytes*2) : bytes,size,stage);
                 for(int i=0;i<trees.Count;i++)
                 {
                     job.Check();
@@ -128,7 +138,8 @@ namespace TabExplorer
                     staging.TryAdd(tree.Temporary,0);
                     try
                     {
-                        FillTree(tree,buffer,(long)size*MiB,job,batch);
+                        job.Stage=stage;
+                        FillTree(tree,buffer,(long)job.BufferMB*MiB,job,batch);
                         job.Check();
                         var top=tree.Nodes[0];
                         using(var h=OpenUndoItem(tree.Temporary,0x10000))
@@ -138,7 +149,8 @@ namespace TabExplorer
                             if(error!=0) throw new IOException(new System.ComponentModel.Win32Exception(error).Message);
                         }
                         committed=true;
-                        if(copies!=null)copies[i]=tree.Final;
+                        if(moving) VerifyAndRemove(tree,buffer,job,movement,i);
+                        else if(copies!=null)copies[i]=tree.Final;
                     }
                     finally
                     {
@@ -160,7 +172,7 @@ namespace TabExplorer
                 IOCheck(!h.IsInvalid);
                 FileInformation info;
                 IOCheck(GetFileInformationByHandle(h,out info));
-                if((long)info.SizeHigh*4294967296L+info.SizeLow!=n.Size || info.Attributes!=(uint)n.Attributes ||
+                if((n.Original!=null && IdentityOf(h)!=n.Original) || (long)info.SizeHigh*4294967296L+info.SizeLow!=n.Size || info.Attributes!=(uint)n.Attributes ||
                     ((long)info.WriteHigh<<32 | info.WriteLow)!=n.Modified.ToFileTimeUtc())
                     throw new IOException("コピー元が変更されました。");
                 return h;
@@ -202,7 +214,10 @@ namespace TabExplorer
             {
                 job.Check();
                 using(var output=CreateNode(n,false))
+                {
                     StreamBlock(output,new IntPtr(buf.ToInt64()+n.Offset),(int)n.Size,true,job);
+                    if(n.Original!=null) IOCheck(FlushFileBuffers(output));
+                }
                 CompleteNode(n);
             }
             batch.Clear();

@@ -163,6 +163,20 @@ namespace TabExplorer
                 merge.FinishMerges(new[]{folder},dest);
                 var mergedUndo = new PathUndo(new[]{folder},dest,merge);
                 Assert(mergedUndo.Count == 0 && mergedUndo.Unavailable == 1, "undo never takes a merged destination");
+                string foreign = String.Equals(Path.GetPathRoot(dest),Path.GetPathRoot(@"X:\from\one"),StringComparison.OrdinalIgnoreCase)
+                    ? @"Y:\from\one" : @"X:\from\one";
+                var mixedReceipt = new MoveReceipt(2) { TrackUndo=true };
+                mixedReceipt.Record(0,Path.Combine(dest,"external"));
+                mixedReceipt.RecordShellMove(1,target);
+                var subset=new PathUndo(new[]{foreign,folder},dest,mixedReceipt);
+                Assert(subset.CrossDrive && subset.Count==1 && subset.Identity[0]==null && subset.Current[0]==null &&
+                       subset.Identity[1]!=null && subset.Unavailable==1,"mixed move undo excludes the other drive");
+                Assert(mixedReceipt.Completed==2 && mixedReceipt.Paths.Count==2,"cross drive result retained in move history");
+                var external=new MoveReceipt(1){ TrackUndo=true };
+                external.RecordShellMove(0,target);
+                var blocked=new PathUndo(new[]{foreign},dest,external);
+                Assert(blocked.CrossDrive && blocked.Count==0 && blocked.Current[0]==null &&
+                    blocked.Identity[0]==null,"cross drive undo disabled even for a shell receipt");
                 w.Close();
                 await Until(() => w.IsDisposed,5000,"closed folder move test");
             }

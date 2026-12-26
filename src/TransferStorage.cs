@@ -46,11 +46,15 @@ namespace TabExplorer
             int cap = totalMB<12288 ? 256 : totalMB<24576 ? 512 : totalMB<49152 ? 1024 : totalMB<98304 ? 2048 : 4096;
             return (int)Math.Max(0,Math.Min(Math.Min(cap,sizeMB),Math.Min(freeMB/6,freeMB-1024)));
         }
-        static int Budget(long bytes)
+        static int Budget(long bytes,bool moving=false)
         {
             var m=new ulong[8]; m[0]=64;
             if(!GlobalMemoryStatusEx(m)) return 8;
-            return BatchMB((long)m[1]/MiB,(long)m[2]/MiB,bytes/MiB+1);
+            long free=(long)m[2]/MiB;
+            // Reserve the large buffer for machines with spare RAM. A small
+            // transfer window still allows verification on low-memory PCs.
+            int limit=BatchMB((long)m[1]/MiB,free,bytes/MiB+1);
+            return moving && free>=128 ? Math.Max(4,limit) : limit;
         }
         static bool PlainStreams(string path,bool directory)
         {

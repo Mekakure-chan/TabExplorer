@@ -1,0 +1,111 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+namespace TabExplorer
+{
+    static partial class Actions
+    {
+        [DllImport("msvcrt.dll", CallingConvention=CallingConvention.Cdecl)]
+        static extern int memcmp(IntPtr a, IntPtr b, UIntPtr count);
+
+        // Verify the published name, not just the temporary output. Pin both
+        // identities until deletion. Never delete by path or recursively.
+        static SafeFileHandle PinMoveNode(CopyNode n,string path,bool original)
+        {
+            uint access=(n.Folder ? 0x80u : 0x80000000u) | (original ? 0x10000u : 0u);
+            var h=CreateFile(path,access,n.Folder ? FileShare.ReadWrite : FileShare.Read,IntPtr.Zero,
+                FileMode.Open,n.Folder ? 0x02200000u : 0x08200000u,IntPtr.Zero);
+            try
+            {
+                IOCheck(!h.IsInvalid);
+                FileInformation f;
+                IOCheck(GetFileInformationByHandle(h,out f));
+                var attr=(FileAttributes)f.Attributes;
+                if(IdentityOf(h)!=(original ? n.Original : n.Identity) ||
+                   (attr & FileAttributes.ReparsePoint)!=0 || ((attr & FileAttributes.Directory)!=0)!=n.Folder ||
+                   (!n.Folder && (long)f.SizeHigh*4294967296L+f.SizeLow!=n.Size) ||
+                   (original && (attr!=n.Attributes || !PlainStreams(path,n.Folder) ||
+                     (!n.Folder && ((long)f.WriteHigh<<32 | f.WriteLow)!=n.Modified.ToFileTimeUtc()))))
+                    throw new IOException("移動中に項目が変更されました。");
+                return h;
+            }
+            catch { h.Dispose(); throw; }
+        }
+
+        static void VerifyAndRemove(CopyTree tree,IntPtr buffer,TransferJob job,MoveReceipt receipt,int index)
+        {
+            var originals=new SafeFileHandle[tree.Nodes.Count];
+            var targets=new SafeFileHandle[tree.Nodes.Count];
+            int removed=0;
+            job.KeptCopy=true;
+            try
+            {
+                job.Stage="移動先を照合中";
+                int block=Math.Min(4*MiB,job.BufferMB/2*MiB);
+                IntPtr other=IntPtr.Add(buffer,block);
+                for(int i=0;i<tree.Nodes.Count;i++)
+                {
+                    job.Check();
+                    var node=tree.Nodes[i];
+                    string path=tree.Final+node.Path.Substring(tree.Temporary.Length);
+                    targets[i]=PinMoveNode(node,path,false);
+                    originals[i]=PinMoveNode(node,node.Source,true);
+                    for(long left=node.Size;left>0;)
+                    {
+                        int n=(int)Math.Min(block,left);
+                        StreamBlock(originals[i],buffer,n,false,job);
+                        StreamBlock(targets[i],other,n,false,job);
+                        if(memcmp(buffer,other,(UIntPtr)(uint)n)!=0)
+                            throw new IOException("移動先の内容が一致しません。");
+                        Interlocked.Add(ref job.Done,n);
+                        left-=n;
+                    }
+                }
+
+                // Cancellation is honored up to the commit boundary. The short
+                // deletion phase cannot cancel half a selected folder by request.
+                job.Check();
+                job.Finalizing=true;
+                job.Stage="移動を確定中";
+                for(int i=originals.Length-1;i>=0;i--)
+                {
+                    // Refuse to discard a newly added stream, including on a directory.
+                    var item=tree.Nodes[i];
+                    if(!PlainStreams(item.Source,item.Folder) || ItemIdentity(item.Source)!=item.Original)
+                        throw new IOException("確定前に移動元が変更されました。");
+                    IOCheck(SetFileInformationByHandle(originals[i],4,new byte[]{1},1));
+                    originals[i].Dispose();
+                    removed++;
+                }
+                receipt.Record(index,tree.Final);
+                job.KeptCopy=false;
+            }
+            catch(OperationCanceledException) { throw; }
+            catch(Exception e)
+            {
+                if(removed>0)
+                {
+                    receipt.BeginMerge(index);
+                    for(int i=tree.Nodes.Count-removed;i<tree.Nodes.Count;i++)
+                        receipt.Record(index,tree.Final+tree.Nodes[i].Path.Substring(tree.Temporary.Length));
+                    receipt.PartialMove(removed);
+                }
+                throw new IOException((removed==0 ? "原本は削除していません。" :
+                    "照合済みの移動先を残しました。移動元に未削除の項目があります。")+
+                    "\r\n"+tree.Final+"\r\n"+e.Message,e);
+            }
+            finally
+            {
+                for(int i=originals.Length-1;i>=0;i--)
+                {
+                    if(originals[i]!=null) originals[i].Dispose();
+                    if(targets[i]!=null) targets[i].Dispose();
+                }
+                job.Finalizing=false;
+            }
+        }
+    }
+}

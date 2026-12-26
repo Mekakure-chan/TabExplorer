@@ -112,14 +112,16 @@ namespace TabExplorer
                         result.SetResult(true);
                         return;
                     }
+                    bool across = move && !recycle && files.Any(p => DifferentDrive(p,destination));
                     if (job != null && !recycle)
                     {
-                        if (!move && TryBuffered(files, destination, copies, job))
+                        if ((!move || across) && TryBuffered(files, destination, copies, job,
+                            move ? receipt ?? new MoveReceipt(files.Length) : null))
                         {
                             result.SetResult(true);
                             return;
                         }
-                        job.Shell(move && files.Any(p => !String.Equals(Path.GetPathRoot(p),Path.GetPathRoot(destination),StringComparison.OrdinalIgnoreCase)));
+                        job.Shell(across);
                     }
                     // The watcher may not have reported a replacement yet. Check on the shell thread.
                     if (recycle && singleFile != null && (files.Length != 1 || !singleFile.MatchesRecycleFile(files[0])))
@@ -136,7 +138,7 @@ namespace TabExplorer
                         // Conflicts with files in other folders still go to the shell.
                         const uint RenameOnCollision = 0x8;
                         bool duplicate = !move && !recycle && AlreadyHere(files, destination);
-                        op.SetOperationFlags(AllowUndo | (duplicate ? RenameOnCollision : 0) | (recycle ? RecycleOnDelete : 0) |
+                        op.SetOperationFlags((across ? 0u : AllowUndo) | (duplicate ? RenameOnCollision : 0) | (recycle ? RecycleOnDelete : 0) |
                                              (singleFile != null ? Silent : 0));
                         if (!recycle)
                             target = Item(destination);

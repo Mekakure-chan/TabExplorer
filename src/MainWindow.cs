@@ -723,7 +723,9 @@ namespace TabExplorer
                 guide.Available = Model.HideHelp;
                 int selected = Active.List.SelectedIndices.Count;
                 undoCommand.Text = (recycling || LastUndo == null ? "削除" : LastUndo.Action) + "を元に戻す";
-                undoCommand.Available = recycling || LastUndo != null;
+                var latestPath = LastUndo as PathUndo;
+                bool blocked = latestPath != null && latestPath.CrossDrive && latestPath.Count == 0;
+                undoCommand.Available = recycling || (LastUndo != null && !blocked);
                 undoCommand.Enabled = undoCommand.Available && !restoring && (recycling || !IsTransferring);
                 singleAtOpen = selected == 1 ? Active.RecycleSelection() : null;
                 var previous = Active.PreviousTab;
@@ -1780,7 +1782,9 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         if (receipt != null && (!ok || receipt.Completed < files.Length))
         {
             int left = files.Length - receipt.Completed;
-            if (receipt.HasUnfinishedMerge)
+            if (job != null && job.KeptCopy)
+                OperationMessage = "照合を中止しました。確認中の項目は移動元と移動先の両方に残しました";
+            else if (receipt.HasUnfinishedMerge)
                 OperationMessage = receipt.UnfinishedSummary(ok);
             else
                 OperationMessage = ok ? String.Format("{0:N0} 件移動・{1:N0} 件スキップ", receipt.Completed, left)
@@ -1794,7 +1798,8 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
                 move ? String.Format("{0:N0} 件移動", files.Length) : "コピー処理終了";
             string leaf = ResultDestination(dest, files);
             string hint = completedMove != null ?
-                (completedMove.Unavailable > 0 ? "　結合など一部は取り消し対象外" : "　Ctrl+Z で戻す") : "";
+                (completedMove.CrossDrive && completedMove.Count == 0 ? "　ドライブ間の移動は取り消せません" :
+                 completedMove.Unavailable > 0 ? "　結合など一部は取り消し対象外" : "　Ctrl+Z で戻す") : "";
             SetResult(action + " → " + dest + hint, action + " → " + leaf + hint);
             if (move) recentMove = MovedVisit(receipt, files.Length, dest);
         }
@@ -1815,7 +1820,7 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         if (batch != null && requestedMove == batch)
         {
             requestedMove = null;
-            if (completedMove != null && LastUndo == completedMove && !IsTransferring)
+            if (completedMove != null && completedMove.Count > 0 && LastUndo == completedMove && !IsTransferring)
                 UndoLast();
         }
     }
