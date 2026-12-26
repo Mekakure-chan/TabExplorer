@@ -50,10 +50,10 @@ namespace TabExplorer
             }, IntPtr.Zero);
             return list;
         }
-        static async Task Popup(string app, string[] paths, bool properties = false, bool archive = false)
+        static async Task Popup(string app, string[] paths, bool properties = false, bool archive = false, bool paste = false)
         {
             using (var proc = Process.Start(new ProcessStartInfo(
-                       app, "--shell 100 100" + (properties ? " properties" : archive ? " archive" : "")) { UseShellExecute = false, RedirectStandardInput = true,
+                       app, "--shell 100 100" + (properties ? " properties" : paste ? " archive-paste" : archive ? " archive" : "")) { UseShellExecute = false, RedirectStandardInput = true,
                                                  RedirectStandardError = true, CreateNoWindow = true }))
             {
                 try
@@ -93,7 +93,7 @@ namespace TabExplorer
                             (paths.Length > 1 ? "multiple" : Directory.Exists(paths[0]) ? "folder" : "file"));
                         return;
                     }
-                    bool foundApp = false, foundExtract = false;
+                    bool foundApp = false, foundExtract = false, foundPaste = false;
                     int count = 0;
                     while (clock.ElapsedMilliseconds < 12000 && !proc.HasExited)
                     {
@@ -108,6 +108,7 @@ namespace TabExplorer
                                     var label = new StringBuilder(512);
                                     GetMenuString(menu, i, label, label.Capacity, 0x400);
                                     if (label.ToString() == "TabExplorer の操作…") foundApp = true;
+                                    if (label.ToString() == "このタブに貼り付け") foundPaste = true;
                                     string caption = label.ToString().Replace("&", "");
                                     if (caption.StartsWith("すべて展開", StringComparison.Ordinal) ||
                                         caption.StartsWith("Extract All", StringComparison.OrdinalIgnoreCase))
@@ -122,6 +123,7 @@ namespace TabExplorer
                     if (!proc.HasExited || proc.ExitCode != 1 || count == 0)
                         throw new Exception("Shell popup did not open and cancel cleanly: items=" + count +
                             ", exit=" + (proc.HasExited ? proc.ExitCode + ", stderr=" + proc.StandardError.ReadToEnd() : "running"));
+                    if (archive && foundPaste != paste) throw new Exception("Wrong ZIP paste availability");
                     if (archive && (!foundApp || count < 3))
                         throw new Exception("Missing Windows or app commands on ZIP");
                     if (archive)
@@ -198,7 +200,12 @@ namespace TabExplorer
             var emptyZip = new byte[22]; // ZIP end-of-central-directory record
             emptyZip[0] = 0x50; emptyZip[1] = 0x4b; emptyZip[2] = 5; emptyZip[3] = 6;
             File.WriteAllBytes(zip, emptyZip);
-            try { await Popup(app, new[] { zip }, archive: true); }
+            try
+            {
+                await Popup(app, new[] { zip }, archive: true);
+                await Popup(app, new[] { zip }, archive: true, paste: true);
+                Console.WriteLine("PASS ZIP offers paste alongside extraction only when requested");
+            }
             finally { File.Delete(zip); }
             string unrar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                                         "WinRAR", "UnRAR.exe");

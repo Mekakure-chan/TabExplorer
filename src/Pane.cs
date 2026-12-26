@@ -216,6 +216,12 @@ namespace TabExplorer
             FinishRange();
             base.OnItemDrag(e);
         }
+        // The native details control asks for each cell separately. Reuse
+        // the previous row only inside one paint, never across a refresh.
+        internal ListViewItem PaintedItem;
+        internal Entry PaintedEntry;
+        internal bool PaintingDetails;
+        bool paintHighContrast;
         int lastThumbnailClick;
         bool scrolledAfterClick;
         bool RecentThumbnailClick
@@ -335,11 +341,22 @@ namespace TabExplorer
                 return;
             }
 
-            base.WndProc(ref m);
+            if (m.Msg == 0x000F && View == View.Details && !PaintingDetails)
+            {
+                paintHighContrast = SystemInformation.HighContrast;
+                PaintingDetails = true;
+                try { base.WndProc(ref m); }
+                finally { PaintingDetails = false; PaintedEntry = null; PaintedItem = null; }
+            }
+            else base.WndProc(ref m);
             if (m.Msg == 0x204E && m.LParam != IntPtr.Zero && IsHandleCreated && !IsDisposed)
             {
                 ObserveFocus(m.LParam);
-                if (!SystemInformation.HighContrast) PaintFileItem(ref m);
+                // Only NM_CUSTOMDRAW needs colour information, not the frequent
+                // virtual cell requests. Re-read the setting on every new paint.
+                if (Marshal.ReadInt32(m.LParam, 2 * IntPtr.Size) == -12 &&
+                    !(PaintingDetails ? paintHighContrast : SystemInformation.HighContrast))
+                    PaintFileItem(ref m);
             }
             if (m.Msg == 0x000F && rowDrag != null && !rowDrag.Box.IsEmpty)
             {
@@ -577,6 +594,11 @@ namespace TabExplorer
                     return;
                 }
                 Entry r = rows[e.ItemIndex];
+                if (List.PaintingDetails && List.PaintedEntry == r)
+                {
+                    e.Item = List.PaintedItem;
+                    return;
+                }
                 int image = r.Folder ? 0 : !Tab.Pictures && r.Image ? 2 : 1, slot;
                 if (Tab.Pictures && (r.Image || r.Cover))
                 {
@@ -602,6 +624,11 @@ namespace TabExplorer
                         (dateOnly ? r.Date.ToString("yyyy/MM/dd HH:mm") : e.Item.SubItems[1].Text) +
                         (r.Folder ? "" : "　" + e.Item.SubItems[3].Text);
                 else if (label != r.Caption) e.Item.ToolTipText = r.Name;
+                if (List.PaintingDetails)
+                {
+                    List.PaintedItem = e.Item;
+                    List.PaintedEntry = r;
+                }
             };
             List.Enter += (s, e) => { host.ActivatePane(this); RevealTab(); };
             List.Leave += (s, e) => CancelDeferredPreview();
@@ -1239,7 +1266,10 @@ namespace TabExplorer
                 FocusFiles();
                 return;
             }
-            host.ActivatePane(this);
+            // Commit any pending filter on the old tab without updating
+            // the same pane's address and summary again before switching.
+            if (host.Active == this) host.FlushFilter();
+            else host.ActivatePane(this);
             Remember();
             var previous = Tab;
             bool folded = previous.GroupFolded || t.GroupFolded;

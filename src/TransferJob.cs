@@ -159,11 +159,16 @@ namespace TabExplorer
                 Thread.Sleep(level == 3 ? 28 : level == 2 ? 14 : level == 1 ? 8 : 6);
             lastYield=Stopwatch.GetTimestamp();
         }
-        // Keep the existing idle checkpoint. During interaction do not build
-        // up as large a buffered write before asking Windows to flush it.
+        // Bound write-back bursts even when the foreground work belongs to
+        // another process. No global input hooks or drive polling are needed.
+        internal static int FlushIntervalMiB(int limit, int activityLevel)
+        {
+            if (limit != 0) return 64;
+            return activityLevel >= 2 ? 8 : 16;
+        }
         internal int FlushMiB
         {
-            get { return Limit == 0 && activity != null && activity.Level(Stopwatch.GetTimestamp()) >= 2 ? 32 : 64; }
+            get { return FlushIntervalMiB(Limit, activity == null ? 0 : activity.Level(Stopwatch.GetTimestamp())); }
         }
         internal bool MayReadAhead
         {

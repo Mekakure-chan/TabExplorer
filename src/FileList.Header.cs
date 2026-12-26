@@ -45,6 +45,12 @@ namespace TabExplorer
                 TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct LineRect { public int Left, Top, Right, Bottom; }
+        [DllImport("gdi32.dll")] static extern IntPtr GetStockObject(int index);
+        [DllImport("gdi32.dll")] static extern uint SetDCBrushColor(IntPtr dc, uint color);
+        [DllImport("user32.dll")] static extern int FillRect(IntPtr dc, ref LineRect rect, IntPtr brush);
+
         void PaintFileItem(ref Message message)
         {
             var header = (NoticeHeader)Marshal.PtrToStructure(message.LParam, typeof(NoticeHeader));
@@ -63,13 +69,21 @@ namespace TabExplorer
                     message.Result = new IntPtr(message.Result.ToInt64() | 0x10);
                 else if (draw.Stage == 0x10002 && draw.Bottom > draw.Top)
                 {
+                    // Keep ordinary rows on the native drawing path. Only the
+                    // custom cut and selection overlays need a GDI+ surface.
+                    var line = new LineRect { Left=draw.Left, Top=draw.Bottom-1,
+                        Right=draw.Right, Bottom=draw.Bottom };
+                    var brush = GetStockObject(18); // DC_BRUSH
+                    uint prior = SetDCBrushColor(draw.Dc, (uint)ColorTranslator.ToWin32(ExplorerColors.Rail));
+                    FillRect(draw.Dc, ref line, brush);
+                    SetDCBrushColor(draw.Dc, prior);
+                    bool cut = IsCutRow != null && IsCutRow(index);
+                    bool detailSelected = SelectedIndices.Contains(index);
+                    if (!cut && !detailSelected) return;
                     using (var g = Graphics.FromHdc(draw.Dc))
-                    using (var edge = new Pen(ExplorerColors.Rail))
                     {
-                        g.DrawLine(edge, draw.Left, draw.Bottom - 1, draw.Right, draw.Bottom - 1);
-                        if (IsCutRow != null && IsCutRow(index))
-                            PaintCut(g, GetItemRect(index, ItemBoundsPortion.Icon));
-                        if (!SystemInformation.HighContrast && SelectedIndices.Contains(index))
+                        if (cut) PaintCut(g, GetItemRect(index, ItemBoundsPortion.Icon));
+                        if (detailSelected)
                         {
                             bool current = Focused && FocusIndex == index;
                             // Retain the native text, icons and focus cue. Windows 11's

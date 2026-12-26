@@ -1577,7 +1577,7 @@ namespace TabExplorer
             else if (pane.List.SelectedIndices.Count > 0)
                 pane.List.EnsureVisible(pane.List.SelectedIndices[0]);
         }
-        void FlushFilter()
+        internal void FlushFilter()
         {
             if (!filterDelay.Enabled)
                 return;
@@ -1671,13 +1671,13 @@ namespace TabExplorer
             Shell(pane, paths, pane.List.PointToScreen(new Point(24, 32)), true);
         }
         public async void Shell(Pane pane, string[] paths, Point point, bool properties = false,
-                                Action archiveMenu = null, Action archiveDelete = null)
+                                Action archiveMenu = null, Action archiveDelete = null, Action archivePaste = null)
         {
             var tab = pane.Tab;
             string origin = tab.Path;
             var info = new ProcessStartInfo(Application.ExecutablePath,
                                             "--shell " + point.X + " " + point.Y +
-                                                (properties ? " properties" : archiveMenu != null ? " archive" : (ModifierKeys & Keys.Shift) != 0 ? " shift" : "")) {
+                                                (properties ? " properties" : archivePaste != null ? " archive-paste" : archiveMenu != null ? " archive" : (ModifierKeys & Keys.Shift) != 0 ? " shift" : "")) {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardError = true
             };
@@ -1710,6 +1710,9 @@ namespace TabExplorer
                 break;
             case ShellMenu.AppMenu:
                 if (archiveMenu != null) archiveMenu();
+                break;
+            case ShellMenu.AppPaste:
+                if (archivePaste != null) archivePaste();
                 break;
             case ShellMenu.AppDelete:
                 if (archiveDelete != null) archiveDelete();

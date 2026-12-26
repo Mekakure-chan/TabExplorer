@@ -74,7 +74,8 @@ namespace TabExplorer
             if (preferShell && ArchiveSelection(items))
             {
                 Shell(pane, paths, point, archiveMenu: guarded(() => SelectionMenu(pane, point, false)),
-                      archiveDelete: guarded(Delete));
+                      archiveDelete: guarded(Delete),
+                      archivePaste: CanPasteFiles() ? MenuPaste(pane, tab, origin) : null);
                 return;
             }
             var menu = CreatePopupMenu(true);
@@ -114,8 +115,20 @@ namespace TabExplorer
                 menu.Items.Add(new ToolStripSeparator());
             PopupAction(menu, "コピー", guarded(() => Copy(false)), "Ctrl+C");
             PopupAction(menu, "切り取り", guarded(() => Copy(true)), "Ctrl+X");
-            if (folders && single && CanPasteFiles())
-                PopupAction(menu, PasteLabel("この中に貼り付け"), guarded(MenuPaste(pane, tab, paths[0])));
+            if (CanPasteFiles())
+            {
+                bool moving = cutPaths != null && cutSequence == Actions.GetClipboardSequenceNumber();
+                string action = moving ? cutPaths.Count.ToString("N0") + "件を" : "";
+                string verb = moving ? "に移動" : "に貼り付け";
+                PopupAction(menu, action + "このタブ" + verb, MenuPaste(pane, tab, origin), "Ctrl+V")
+                    .ToolTipText = origin;
+                if (folders && single)
+                {
+                    string name = Entry.FitName(items[0].Name, Font, LogicalToDeviceUnits(165));
+                    PopupAction(menu, action + "「" + MenuText(name) + "」" + verb,
+                        guarded(MenuPaste(pane, tab, paths[0]))).ToolTipText = paths[0];
+                }
+            }
             if (single) PopupAction(menu, "名前の変更", guarded(RenameSelection), "F2");
             PopupAction(menu, RecycleReview.Required(items) ? "ごみ箱へ…" : "ごみ箱へ", guarded(Delete), "Delete");
             menu.Items.Add(new ToolStripSeparator());

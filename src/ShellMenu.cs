@@ -72,9 +72,9 @@ namespace TabExplorer
     }
     sealed class ShellMenu : Form
     {
-        internal const int AppMenu = 6, AppDelete = 7;
+        internal const int AppMenu = 6, AppDelete = 7, AppPaste = 8;
         // QueryContextMenu owns 1..0x7fff. Keep our entry outside that range.
-        const uint AppCommand = 0x8000;
+        const uint AppCommand = 0x8000, PasteCommand = 0x8001;
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool AppendMenu(IntPtr menu, uint flags, UIntPtr id, string label);
         internal static DragDropEffects ChooseDrop(IntPtr owner, int x, int y, DragDropEffects allowed)
@@ -250,7 +250,8 @@ namespace TabExplorer
                     SetForegroundWindow(w.Handle);
                     return w.Choose(files, args.Length > 3 && args[3] == "shift",
                                     properties: args.Length > 3 && args[3] == "properties",
-                                    archive: args.Length > 3 && args[3] == "archive");
+                                    archive: args.Length > 3 && (args[3] == "archive" || args[3] == "archive-paste"),
+                                    paste: args.Length > 3 && args[3] == "archive-paste");
                 }
             }
             catch (Exception e)
@@ -259,7 +260,7 @@ namespace TabExplorer
                 return 9;
             }
         }
-        internal int Choose(List<string> files, bool extended, Func<IntPtr, uint> select = null, bool properties = false, bool archive = false)
+        internal int Choose(List<string> files, bool extended, Func<IntPtr, uint> select = null, bool properties = false, bool archive = false, bool paste = false)
         {
             var allocations = new List<IntPtr>();
             IntPtr hm = IntPtr.Zero, array = Marshal.AllocCoTaskMem(files.Count * IntPtr.Size);
@@ -299,6 +300,7 @@ namespace TabExplorer
                     Marshal.ThrowExceptionForHR(
                         menu.QueryContextMenu(hm, 0, 1, 0x7fff, 0x10u | (extended ? 0x100u : 0)));
                     if (archive && (!AppendMenu(hm, 0x800, UIntPtr.Zero, null) ||
+                        (paste && !AppendMenu(hm, 0, (UIntPtr)PasteCommand, "このタブに貼り付け")) ||
                         !AppendMenu(hm, 0, (UIntPtr)AppCommand, "TabExplorer の操作…")))
                         return AppMenu;
                     uint chosen = select == null
@@ -307,6 +309,7 @@ namespace TabExplorer
                     if (chosen == 0)
                         return 1;
                     if (archive && chosen == AppCommand) return AppMenu;
+                    if (archive && paste && chosen == PasteCommand) return AppPaste;
                     offset = chosen - 1;
                     verb = "";
                     IntPtr buf = Marshal.AllocCoTaskMem(1024);

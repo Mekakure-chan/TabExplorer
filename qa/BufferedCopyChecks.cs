@@ -2,9 +2,55 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Runtime.InteropServices;
 
 namespace TabExplorer
 {
+    static partial class Actions
+    {
+        // Test the actual commit boundary using only two fresh fixture files.
+        internal static bool RejectDamagedTail(string root)
+        {
+            string source=Path.Combine(root,"verify-source.bin");
+            string dest=Path.Combine(root,"verify-target.bin");
+            using(var stream=new FileStream(source,FileMode.CreateNew,FileAccess.Write))
+            {
+                stream.SetLength(32*MiB+1);
+                stream.Position=stream.Length-1;
+                stream.WriteByte(42);
+            }
+            File.Copy(source,dest);
+            var job=new TransferJob(null,0,source,true);
+            var receipt=new MoveReceipt(1);
+            var tree=new CopyTree{Moving=true, Temporary=dest, Final=dest};
+            long bytes=0;
+            int count=0;
+            if(!PlanNode(tree,new FileInfo(source),dest,job,ref bytes,ref count)) return false;
+            tree.Nodes[0].Identity=ItemIdentity(dest);
+            using(var stream=File.OpenWrite(dest))
+            {
+                stream.Position=bytes-1;
+                stream.WriteByte(43);
+            }
+            using(var h=PinMoveNode(tree.Nodes[0],dest,false))
+                Console.WriteLine("Verification low priority accepted: "+PreferInteractiveIO(h));
+            var buffer=Marshal.AllocHGlobal(4*MiB);
+            try
+            {
+                job.Begin(bytes,4,"verification");
+                try { VerifyAndRemove(tree,buffer,job,receipt,0,true); }
+                catch(IOException ex)
+                {
+                    return ex.InnerException is IOException && ex.InnerException.Message.Contains("内容が一致しません") &&
+                        receipt.Completed==0 && job.KeptCopy && job.Done==bytes-1 &&
+                        File.Exists(source) && File.Exists(dest);
+                }
+                return false;
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+    }
+
     static partial class Check
     {
         static async Task CheckBufferedCopy()
@@ -20,6 +66,9 @@ namespace TabExplorer
             Assert(Actions.VerifyBlockBytes(4)==2*1024*1024 &&
                 Actions.VerifyBlockBytes(4096)==4*1024*1024 &&
                 Actions.VerifyBlockBytes(16384)==4*1024*1024, "bulk verification block does not overflow at 4 or 16 GiB");
+            Assert(TransferJob.FlushIntervalMiB(0, 3)==8 && TransferJob.FlushIntervalMiB(0, 2)==8 &&
+                TransferJob.FlushIntervalMiB(0, 1)==16 && TransferJob.FlushIntervalMiB(0, 0)==16 &&
+                TransferJob.FlushIntervalMiB(30, 2)==64, "bulk checkpoints preserve manual limits and ease write bursts");
             var activity = new TransferActivity();
             long second = System.Diagnostics.Stopwatch.Frequency;
             long at = second * 10;
@@ -57,6 +106,7 @@ namespace TabExplorer
             Assert(!adaptive.MayReadAhead && !new TransferJob(null,1,root,true).MayReadAhead,
                 "bulk slow storage and limits suppress read ahead");
             string path=Directory.CreateDirectory(Path.Combine(root,"bulk")).FullName;
+            Assert(Actions.RejectDamagedTail(path),"verification rejects a changed final byte and retains both files");
             string source=Directory.CreateDirectory(Path.Combine(path,"原本")).FullName;
             string sub=Directory.CreateDirectory(Path.Combine(source,"sub")).FullName;
             Directory.CreateDirectory(Path.Combine(sub,"empty"));

@@ -42,6 +42,16 @@ namespace TabExplorer
             return Math.Min(4,bufferMB/2)*MiB;
         }
 
+        // Give interactive reads precedence over the two sequential verification
+        // streams. This hint is local to the open handle, including reads issued
+        // by the worker pool. An unsupported hint never skips a data check.
+        static readonly byte[] lowPriority = BitConverter.GetBytes(1); // IoPriorityHintLow
+        static bool PreferInteractiveIO(SafeFileHandle file)
+        {
+            const int FileIoPriorityHintInfo = 12;
+            return SetFileInformationByHandle(file,FileIoPriorityHintInfo,lowPriority,4);
+        }
+
         static void VerifyAndRemove(CopyTree tree,IntPtr buffer,TransferJob job,MoveReceipt receipt,int index,bool parallel)
         {
             var originals=new SafeFileHandle[tree.Nodes.Count];
@@ -60,6 +70,11 @@ namespace TabExplorer
                     string path=tree.Final+node.Path.Substring(tree.Temporary.Length);
                     targets[i]=PinMoveNode(node,path,false);
                     originals[i]=PinMoveNode(node,node.Source,true);
+                    if(node.Size>=32*MiB)
+                    {
+                        PreferInteractiveIO(targets[i]);
+                        PreferInteractiveIO(originals[i]);
+                    }
                     for(long left=node.Size;left>0;)
                     {
                         int n=(int)Math.Min(block,left);
