@@ -122,6 +122,7 @@ namespace TabExplorer
                 string verb = moving ? "に移動" : "に貼り付け";
                 PopupAction(menu, action + "このタブ" + verb, MenuPaste(pane, tab, origin), "Ctrl+V")
                     .ToolTipText = origin;
+                AddMemoryMove(menu, pane, tab);
                 if (folders && single)
                 {
                     string name = Entry.FitName(items[0].Name, Font, LogicalToDeviceUnits(165));
@@ -148,7 +149,7 @@ namespace TabExplorer
 
         // Capture identity only. Opening a menu must not retrieve delayed shell data.
         // A tab context menu explicitly targets the clicked tab, even in the background.
-        Action MenuPaste(Pane pane, FolderTab tab, string destination, bool tabMenu = false)
+        Action MenuPaste(Pane pane, FolderTab tab, string destination, bool tabMenu = false, bool memoryMove = false)
         {
             string origin = tab.Path;
             uint sequence = Actions.GetClipboardSequenceNumber();
@@ -161,8 +162,19 @@ namespace TabExplorer
                     PasteChanged();
                     return;
                 }
-                if (!tabMenu || !WorkspaceBusy()) PasteInto(destination, sequence);
+                if (!tabMenu || !WorkspaceBusy()) PasteInto(destination, sequence, memoryMove);
             };
+        }
+
+        // Only our own cut has a known origin without reading delayed clipboard data.
+        void AddMemoryMove(ContextMenuStrip menu, Pane pane, FolderTab tab, bool tabMenu=false)
+        {
+            if (cutPaths == null || cutSequence != Actions.GetClipboardSequenceNumber() ||
+                !Actions.DifferentDrive(cutPaths.First(), tab.Path)) return;
+            var item = PopupAction(menu, "メモリを使ってこのタブに移動",
+                MenuPaste(pane, tab, tab.Path, tabMenu, true));
+            item.Enabled = !IsTransferring;
+            item.ToolTipText = tab.Path + "\r\n今回だけ読み書きをまとめます。対象外なら移動を開始しません。";
         }
 
         void PasteChanged()
@@ -177,6 +189,7 @@ namespace TabExplorer
             var paste = PopupAction(menu, PasteLabel("このタブに貼り付け"), MenuPaste(pane, tab, tab.Path, true));
             paste.Enabled = !IsTransferring;
             paste.ToolTipText = tab.Path;
+            AddMemoryMove(menu, pane, tab, true);
         }
 
         public void BackgroundMenu(Pane pane, Point at)
@@ -184,7 +197,11 @@ namespace TabExplorer
             var menu = CreatePopupMenu(true);
             var folder = pane.Tab.Path;
             PopupAction(menu, "新しいフォルダー", NewFolder, "Ctrl+Shift+N");
-            if (CanPasteFiles()) PopupAction(menu, PasteLabel("貼り付け"), MenuPaste(pane, pane.Tab, folder), "Ctrl+V");
+            if (CanPasteFiles())
+            {
+                PopupAction(menu, PasteLabel("貼り付け"), MenuPaste(pane, pane.Tab, folder), "Ctrl+V");
+                AddMemoryMove(menu, pane, pane.Tab);
+            }
             menu.Items.Add(new ToolStripSeparator());
             PopupAction(menu, pane.Tab.Pictures ? "詳細一覧" : "画像サムネイル",
                 () => pane.SetView(!pane.Tab.Pictures), pane.Tab.Pictures ? "Ctrl+Shift+4" : null);

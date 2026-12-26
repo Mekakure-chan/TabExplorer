@@ -1727,12 +1727,16 @@ namespace TabExplorer
         Error(e);
     }
 }
+internal void TransferRoute(string message)
+{
+    if (operations == 1 && !closing && !IsDisposed) OperationMessage = message;
+}
 internal async void Transfer(string[] files, string dest, bool move, bool recycle, Pane destinationPane = null, bool link = false)
 {
     await TransferAsync(files, dest, move, recycle, destinationPane: destinationPane, link: link);
 }
 internal async Task<bool> TransferAsync(string[] files, string dest, bool move, bool recycle, MoveReceipt receipt = null,
-                                        Entry singleFile = null, RecycleBatch deleted = null, Pane destinationPane = null, bool link = false)
+                                        Entry singleFile = null, RecycleBatch deleted = null, Pane destinationPane = null, bool link = false, bool memoryMove = false)
 {
     if (restoring || files.Length == 0)
         return false;
@@ -1745,11 +1749,12 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         (destinationPane != null || (!move && Actions.AlreadyHere(files, dest))) ? pane.Tab : null;
     var previous = tab == null ? null : pane.Selection();
     var copies = tab == null || move ? null : new string[files.Length];
-    TransferJob job = recycle || link || Model.TransferMode == 3 ? null :
-        new TransferJob(this, Model.TransferMode, files[0], move);
+    TransferJob job = recycle || link || (Model.TransferMode == 3 && !memoryMove) ? null :
+        new TransferJob(this, Model.TransferMode, files[0], move, memoryMove);
     PathUndo completedMove = null;
     operations++;
-    OperationMessage = recycle ? "ごみ箱へ移動中…" : link ? "ショートカット作成中…" : move ? "移動中…" : "コピー中…";
+    OperationMessage = recycle ? "ごみ箱へ移動中…" : link ? "ショートカット作成中…" : move ?
+        (memoryMove ? "メモリを使って移動中…" : Model.TransferMode == 3 ? "設定によりWindows標準で移動中…" : "移動中…") : "コピー中…";
     try
     {
         bool ok;
@@ -1793,6 +1798,11 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
                 pane.Reload(false);
             }
         }
+        if (job != null && job.Refused)
+        {
+            OperationMessage = "移動を開始できません　" + (job.WindowsReason ?? "別ドライブへの移動専用です");
+            return false;
+        }
         if (receipt != null && (!ok || receipt.Completed < files.Length))
         {
             int left = files.Length - receipt.Completed;
@@ -1814,6 +1824,8 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
             string hint = completedMove != null ?
                 (completedMove.CrossDrive && completedMove.Count == 0 ? "　ドライブ間の移動は取り消せません" :
                  completedMove.Unavailable > 0 ? "　結合など一部は取り消し対象外" : "　Ctrl+Z で戻す") : "";
+            string route = job == null ? null : job.Route;
+            if (route != null) action += "　" + route;
             SetResult(action + " → " + dest + hint, action + " → " + leaf + hint);
             if (move) recentMove = MovedVisit(receipt, files.Length, dest);
         }
@@ -1889,7 +1901,7 @@ static bool CanPasteFiles()
     return IsClipboardFormatAvailable(CF_HDROP);
 }
 void Paste() { PasteInto(Active.Tab.Path); }
-async void PasteInto(string destination, uint? expectedSequence = null)
+async void PasteInto(string destination, uint? expectedSequence = null, bool memoryMove = false)
 {
     try
     {
@@ -1905,6 +1917,12 @@ async void PasteInto(string destination, uint? expectedSequence = null)
             return;
         }
         if (paths == null || paths.Length == 0) return;
+        if (memoryMove && (!cut || cutPaths == null || cutSequence != sequence || IsTransferring ||
+            !cutPaths.SetEquals(paths)))
+        {
+            PasteChanged();
+            return;
+        }
         if (Actions.ContainsDestination(paths, destination))
         {
             OperationMessage = "自身やその中には貼り付けできません。別のフォルダーを選んでください。";
@@ -1926,7 +1944,7 @@ async void PasteInto(string destination, uint? expectedSequence = null)
         try
         {
             var receipt = new MoveReceipt(paths.Length);
-            bool finished = await TransferAsync(paths, destination, true, false, receipt, destinationPane: Active);
+            bool finished = await TransferAsync(paths, destination, true, false, receipt, destinationPane: Active, memoryMove: memoryMove);
             if (sequence != Actions.GetClipboardSequenceNumber()) return;
             if (receipt.Completed == paths.Length)
                 Clipboard.Clear();

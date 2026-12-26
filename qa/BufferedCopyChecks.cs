@@ -8,6 +8,59 @@ namespace TabExplorer
 {
     static partial class Actions
     {
+        // Call the cross-volume worker with isolated files, without asking
+        // Windows to show prompts for the items we expect it to handle.
+        internal static bool SeparateMoves(string path)
+        {
+            string src=Directory.CreateDirectory(Path.Combine(path,"mixed")).FullName;
+            string dst=Directory.CreateDirectory(Path.Combine(path,"mixed-out")).FullName;
+            string[] files=Enumerable.Range(0,4).Select(i=>Path.Combine(src,"f"+i+".txt")).ToArray();
+            for(int i=0;i<4;i++) File.WriteAllText(files[i],"content"+i);
+            File.SetAttributes(files[0],FileAttributes.ReadOnly);
+            File.SetAttributes(files[2],FileAttributes.ReadOnly);
+            try
+            {
+                bool[] shell;
+                string conflict=Path.Combine(dst,"f3.txt");
+                File.WriteAllText(conflict,"keep");
+                var job=new TransferJob(null,0,files[0],true);
+                var receipt=new MoveReceipt(4);
+                if(TryBuffered(files,dst,null,job,receipt,out shell) || shell!=null || receipt.Completed!=0 ||
+                    !files.All(File.Exists) || File.ReadAllText(conflict)!="keep" || !job.Route.Contains("同名")) return false;
+                File.Delete(conflict);
+                string folder=Directory.CreateDirectory(Path.Combine(src,"folder")).FullName;
+                if(TryBuffered(new[]{files[0],folder},dst,null,job,receipt,out shell) ||
+                   !Directory.Exists(folder) || Directory.EnumerateFileSystemEntries(dst).Any()) return false;
+                var strict=new TransferJob(null,3,files[0],true,true);
+                if(strict.Mode!=2 || TryBuffered(files,dst,null,strict,receipt,out shell) || shell!=null ||
+                    !strict.WindowsReason.Contains("読み取り専用") || !files.All(File.Exists) ||
+                    Directory.EnumerateFileSystemEntries(dst).Any()) return false;
+                var cancel=new TransferJob(null,0,files[0],true){Cancelled=true};
+                try { TryBuffered(files,dst,null,cancel,receipt,out shell); return false; }
+                catch(OperationCanceledException)
+                {
+                    if(receipt.Completed!=0 || !files.All(File.Exists) || Directory.EnumerateFileSystemEntries(dst).Any()) return false;
+                }
+                job=new TransferJob(null,0,files[0],true);
+                if(!TryBuffered(files,dst,null,job,receipt,out shell) || shell==null ||
+                    !shell.SequenceEqual(new[]{true,false,true,false}) || receipt.Completed!=2 ||
+                    !receipt.Remaining(files).SequenceEqual(new[]{files[0],files[2]}) ||
+                    !job.Route.Contains("2件はWindows標準") || !job.Route.Contains("読み取り専用")) return false;
+                for(int i=0;i<4;i++)
+                {
+                    string target=Path.Combine(dst,Path.GetFileName(files[i]));
+                    if(File.Exists(files[i])!=shell[i] || File.Exists(target)==shell[i] ||
+                        receipt.DestinationAt(i)!=(shell[i]?null:target) ||
+                        File.ReadAllText(shell[i]?files[i]:target)!="content"+i) return false;
+                }
+                return job.Done==job.Total && job.Done>0;
+            }
+            finally
+            {
+                foreach(string f in files) if(File.Exists(f)) File.SetAttributes(f,FileAttributes.Normal);
+            }
+        }
+
         // Test the actual commit boundary using only two fresh fixture files.
         internal static bool RejectDamagedTail(string root)
         {
@@ -96,6 +149,13 @@ namespace TabExplorer
                     activity.Level(press + second*179/100)==1 && activity.Level(press + second*18/10)==0,
                     "automatic transfer releases on repeated idle cycle " + i/4);
             }
+            var stalled=new TransferJob(null,0,root,true);
+            stalled.Flushed(second/100);
+            Assert(stalled.FlushMiB==16 && stalled.MayReadAhead,"bulk fast flush keeps normal pacing");
+            stalled.Flushed(second/10);
+            Assert(stalled.FlushMiB==8 && !stalled.MayReadAhead,"bulk slow flush reduces burst and pauses read ahead");
+            stalled.Limit=30;
+            Assert(stalled.FlushMiB==64,"bulk manual rate suppresses automatic flush changes");
             var adaptive=new TransferJob(null,0,root,true);
             adaptive.SetItem(Path.Combine(root,"次の項目"),1,3);
             Assert(adaptive.Caption=="3件中 2件目　次の項目", "progress shows current folder");
@@ -106,6 +166,7 @@ namespace TabExplorer
             Assert(!adaptive.MayReadAhead && !new TransferJob(null,1,root,true).MayReadAhead,
                 "bulk slow storage and limits suppress read ahead");
             string path=Directory.CreateDirectory(Path.Combine(root,"bulk")).FullName;
+            Assert(Actions.SeparateMoves(path),"bulk mixed files isolate exceptions and preserve original indices, conflicts and cancellation");
             Assert(Actions.RejectDamagedTail(path),"verification rejects a changed final byte and retains both files");
             string source=Directory.CreateDirectory(Path.Combine(path,"原本")).FullName;
             string sub=Directory.CreateDirectory(Path.Combine(source,"sub")).FullName;

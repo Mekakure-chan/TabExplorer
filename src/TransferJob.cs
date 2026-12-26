@@ -60,10 +60,28 @@ namespace TabExplorer
         Button pause, cancel;
         ComboBox rate;
         internal readonly int Mode;
+        internal readonly bool MemoryMove;
+        internal bool Refused;
         internal volatile bool Cancelled, Paused, Finalizing, KeptCopy;
         internal volatile int Limit;
         internal long Done, Total;
         internal volatile string Stage;
+        internal volatile string WindowsReason;
+        internal volatile int WindowsCount;
+        bool routeShown;
+        internal bool UseWindows(string reason, string path = null)
+        {
+            WindowsReason = reason + (path == null ? "" : "　" + Path.GetFileName(path));
+            return false;
+        }
+        internal string Route
+        {
+            get
+            {
+                if (!moving || MemoryMove || WindowsReason == null) return null;
+                return (WindowsCount > 0 ? WindowsCount + "件は" : "") + "Windows標準で移動　" + WindowsReason;
+            }
+        }
         internal volatile int BufferMB;
         bool acquired;
         readonly Stopwatch age = Stopwatch.StartNew(), active = new Stopwatch();
@@ -72,13 +90,14 @@ namespace TabExplorer
         int lastLimit;
         [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
         [DllImport("kernel32.dll")] static extern bool SetThreadPriority(IntPtr thread, int priority);
-        internal TransferJob(MainWindow host, int mode, string path, bool move)
+        internal TransferJob(MainWindow host, int mode, string path, bool move, bool memoryMove = false)
         {
             owner = host;
-            Mode = mode;
+            MemoryMove = memoryMove;
+            Mode = memoryMove ? 2 : mode;
             moving = move;
             Limit = mode == 1 ? 30 : 0;
-            activity = host != null && mode == 0 ? host.Activity : null;
+            activity = host != null && (mode == 0 || memoryMove) ? host.Activity : null;
             Caption = Path.GetFileName(path.TrimEnd('\\'));
             Stage = move ? "移動の準備中" : "コピーの準備中";
             if (owner == null) return;
@@ -126,7 +145,15 @@ namespace TabExplorer
         }
         // Do not queue more I/O after a slow request or while a rate cap is active.
         // Check on demand. No idle timer and no extra probes to the drive.
-        long retryAfter, lastYield;
+        long retryAfter, lastYield, slowFlushUntil;
+        // Flush time is not included in the WriteFile timings. A slow commit
+        // can block foreground I/O even when every buffered write was fast.
+        internal void Flushed(long elapsedTicks)
+        {
+            if (Limit!=0 || elapsedTicks < Stopwatch.Frequency * 60 / 1000) return;
+            slowFlushUntil=Stopwatch.GetTimestamp()+Stopwatch.Frequency;
+            Pace(0,elapsedTicks);
+        }
         // Yield with no pending I/O. After a stall we suppress read ahead. The
         // explicit rate limiter already supplies its own idle periods.
         internal void YieldDrive(bool pipeline = false)
@@ -168,7 +195,13 @@ namespace TabExplorer
         }
         internal int FlushMiB
         {
-            get { return FlushIntervalMiB(Limit, activity == null ? 0 : activity.Level(Stopwatch.GetTimestamp())); }
+            get
+            {
+                long now=Stopwatch.GetTimestamp();
+                int limit=Limit;
+                if (limit==0 && now<slowFlushUntil) return 8;
+                return FlushIntervalMiB(limit, activity == null ? 0 : activity.Level(now));
+            }
         }
         internal bool MayReadAhead
         {
@@ -218,6 +251,11 @@ namespace TabExplorer
         void PaintStatus()
         {
             string stage = Stage;
+            if (!routeShown && !owner.IsDisposed && (stage == null || WindowsCount > 0) && Route != null)
+            {
+                routeShown = true;
+                owner.TransferRoute(Route);
+            }
             if (stage == null) { if (window != null) window.Hide(); timer.Stop(); return; }
             if (owner.IsDisposed || age.ElapsedMilliseconds < 750 || !owner.Visible) return;
             if (window == null)

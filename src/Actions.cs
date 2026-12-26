@@ -113,12 +113,19 @@ namespace TabExplorer
                         return;
                     }
                     bool across = move && !recycle && files.Any(p => DifferentDrive(p,destination));
+                    bool[] shellItems = null;
                     if (job != null && !recycle)
                     {
                         if ((!move || across) && TryBuffered(files, destination, copies, job,
-                            move ? receipt ?? new MoveReceipt(files.Length) : null))
+                            move ? receipt ?? new MoveReceipt(files.Length) : null, out shellItems) && shellItems == null)
                         {
                             result.SetResult(true);
+                            return;
+                        }
+                        if (job.MemoryMove)
+                        {
+                            job.Refused = true;
+                            result.SetResult(false);
                             return;
                         }
                         job.Shell(across);
@@ -144,6 +151,7 @@ namespace TabExplorer
                             target = Item(destination);
                         for (int i = 0; i < files.Length; i++)
                         {
+                            if (shellItems != null && !shellItems[i]) continue;
                             IntPtr source = Item(files[i]);
                             try
                             {

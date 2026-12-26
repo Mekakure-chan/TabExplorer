@@ -24,36 +24,48 @@ namespace TabExplorer
         sealed class CopyTree
         {
             internal string Final, Temporary;
-            internal bool Moving;
+            internal bool Moving, SeparateFile;
+            internal int Index;
             internal List<CopyNode> Nodes = new List<CopyNode>();
         }
 
         // Keep the shell responsible for merges, alternate streams, links, cloud
         // placeholders, encryption and filesystems with different semantics.
-        static bool EligiblePath(string path,bool moving)
+        static bool EligiblePath(string path,bool moving,TransferJob job)
         {
             string root = Path.GetPathRoot(path);
-            if(root.Length!=3 || root[1]!=':' || path.Length>242 || path.IndexOf(':',2)>=0) return false;
+            if(root.Length!=3 || root[1]!=':') return job.UseWindows("ローカルドライブ以外");
+            if(path.Length>242 || path.IndexOf(':',2)>=0) return job.UseWindows("長いパスまたは特殊な場所");
             var drive = new DriveInfo(root);
-            if((drive.DriveType!=DriveType.Fixed && !(moving && drive.DriveType==DriveType.Removable)) || drive.DriveFormat!="NTFS") return false;
+            var type=drive.DriveType;
+            if(type!=DriveType.Fixed && !(moving && type==DriveType.Removable))
+                return job.UseWindows(root+" はローカルディスク以外");
+            string format=drive.DriveFormat;
+            if(format!="NTFS") return job.UseWindows(root+" は "+format);
             for(var dir = new DirectoryInfo(path); dir!=null; dir=dir.Parent)
                 if(!dir.Exists || (dir.Attributes & (FileAttributes.ReparsePoint|FileAttributes.Encrypted|FileAttributes.Compressed))!=0)
-                    return false;
+                    return job.UseWindows("リンク・暗号化・圧縮または参照できない場所",dir.FullName);
             return true;
         }
         static bool PlanNode(CopyTree tree, FileSystemInfo file, string output, TransferJob job,
                              ref long bytes, ref int entries)
         {
             job.Check();
-            if(++entries>100000 || file.FullName.Length>242 || output.Length>242 ||
+            if(++entries>100000) return job.UseWindows("件数上限を超過");
+            if(file.FullName.Length>242 || output.Length>242 ||
                 tree.Final.Length+output.Length-tree.Temporary.Length>242 || file.Name.EndsWith(".") ||
-                file.Name.EndsWith(" ")) return false;
+                file.Name.EndsWith(" ")) return job.UseWindows("長いパスまたは特殊な名前",file.FullName);
             var attr=file.Attributes;
             const FileAttributes allowed=FileAttributes.Directory|FileAttributes.ReadOnly|FileAttributes.Archive|
                 FileAttributes.Normal|FileAttributes.Hidden|FileAttributes.NotContentIndexed;
-            if((attr & ~allowed)!=0) return false;
+            if((attr & ~allowed)!=0) return job.UseWindows("特殊なファイル属性",file.FullName);
             bool folder=(attr & FileAttributes.Directory)!=0;
-            if(!PlainStreams(file.FullName,folder)) return false;
+            string reason;
+            if(!PlainStreams(file.FullName,folder,out reason))
+            {
+                tree.SeparateFile=!folder && tree.Nodes.Count==0;
+                return job.UseWindows(reason,file.FullName);
+            }
             // A parent directory's index can still contain the timestamp from
             // before the last child was created. Query the directory itself.
             if(folder) file.Refresh();
@@ -61,9 +73,14 @@ namespace TabExplorer
                 Created=file.CreationTimeUtc, Modified=file.LastWriteTimeUtc };
             if(tree.Moving)
             {
-                if((attr & FileAttributes.ReadOnly)!=0 || tree.Nodes.Count>=8192) return false;
+                if((attr & FileAttributes.ReadOnly)!=0)
+                {
+                    tree.SeparateFile=!folder && tree.Nodes.Count==0;
+                    return job.UseWindows("読み取り専用",file.FullName);
+                }
+                if(tree.Nodes.Count>=8192) return job.UseWindows("フォルダー内の件数上限を超過");
                 node.Original=ItemIdentity(node.Source);
-                if(node.Original==null) return false;
+                if(node.Original==null) return job.UseWindows("ファイルの識別情報を確認できません",file.FullName);
             }
             tree.Nodes.Add(node);
             if(folder)
@@ -79,37 +96,59 @@ namespace TabExplorer
             return true;
         }
 
-        static bool TryBuffered(string[] files,string destination,string[] copies,TransferJob job,MoveReceipt movement)
+        static bool TryBuffered(string[] files,string destination,string[] copies,TransferJob job,MoveReceipt movement,
+                                out bool[] shellItems)
         {
+            shellItems=null;
             bool moving=movement!=null;
-            if(files.Length==0 || files.Length>100000 || AlreadyHere(files,destination)) return false;
+            bool[] deferred=null;
+            int pending=0;
+            bool flat=true;
+            if(files.Length>100000) return job.UseWindows("件数上限を超過");
+            if(files.Length==0 || AlreadyHere(files,destination)) return false;
             var trees=new List<CopyTree>();
             long bytes=0;
             int count=0;
             string root=Path.GetPathRoot(files[0]),target=Path.GetPathRoot(destination);
             try
             {
-                if(!EligiblePath(destination,moving) || root.Length!=3) return false;
+                if(!EligiblePath(destination,moving,job)) return false;
+                if(root.Length!=3) return job.UseWindows("移動元がローカルドライブ以外");
                 if(!moving && files.Length==1 && File.Exists(files[0]) && new FileInfo(files[0]).Length<32*MiB) return false;
                 var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var parents=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach(string source in files)
+                for(int index=0;index<files.Length;index++)
                 {
-                    if(!String.Equals(root,Path.GetPathRoot(source),StringComparison.OrdinalIgnoreCase)) return false;
+                    string source=files[index];
+                    if(!String.Equals(root,Path.GetPathRoot(source),StringComparison.OrdinalIgnoreCase)) return job.UseWindows("複数ドライブからの選択");
                     string parent=Path.GetDirectoryName(source);
-                    if(parents.Add(parent) && !EligiblePath(parent,moving)) return false;
+                    if(parents.Add(parent) && !EligiblePath(parent,moving,job)) return false;
                     string name=Path.GetFileName(source),final=Path.Combine(destination,name);
-                    if(name.Length==0 || !names.Add(name) || Directory.Exists(final) || File.Exists(final)) return false;
-                    var tree=new CopyTree { Moving=moving, Final=final, Temporary=Path.Combine(destination,".te-"+Guid.NewGuid().ToString("N")+".part") };
+                    if(name.Length==0 || !names.Add(name) || Directory.Exists(final) || File.Exists(final)) return job.UseWindows("同名の項目あり",source);
+                    var tree=new CopyTree { Index=index, Moving=moving, Final=final, Temporary=Path.Combine(destination,".te-"+Guid.NewGuid().ToString("N")+".part") };
                     FileSystemInfo item = Directory.Exists(source) ? (FileSystemInfo)new DirectoryInfo(source) : new FileInfo(source);
-                    if(!PlanNode(tree,item,tree.Temporary,job,ref bytes,ref count)) return false;
+                    // Only split independent files. Never break up a directory,
+                    // a merge or a mixed set of roots. Plan everything before writing.
+                    if(item is DirectoryInfo)
+                    {
+                        flat=false;
+                        if(deferred!=null) return false;
+                    }
+                    if(!PlanNode(tree,item,tree.Temporary,job,ref bytes,ref count))
+                    {
+                        if(!moving || job.MemoryMove || !flat || !tree.SeparateFile) return false;
+                        if(deferred==null) deferred=new bool[files.Length];
+                        deferred[index]=true;
+                        pending++;
+                        continue;
+                    }
                     trees.Add(tree);
                 }
             }
-            catch(IOException){return false;}
-            catch(UnauthorizedAccessException){return false;}
-            catch(NotSupportedException){return false;}
-            if(!moving && bytes<32*MiB) return false;
+            catch(IOException){return job.UseWindows("転送条件を確認できません");}
+            catch(UnauthorizedAccessException){return job.UseWindows("転送条件を確認できません");}
+            catch(NotSupportedException){return job.UseWindows("転送条件を確認できません");}
+            if(trees.Count==0 || (!moving && bytes<32*MiB)) return false;
             bool seek1,seek2;
             int first=DiskNumber(root,out seek1);
             bool sameRoot=String.Equals(root,target,StringComparison.OrdinalIgnoreCase);
@@ -119,7 +158,7 @@ namespace TabExplorer
             // independent files should not reserve the sum of their sizes.
             long largest=batch ? trees.Max(tree=>tree.Nodes.Sum(node=>node.Size)) : bytes;
             int budget=Budget(Math.Max(largest,4*MiB),moving,job.Mode==2);
-            if(budget<4) return false;
+            if(budget<4) return job.UseWindows("空きメモリ不足");
             bool parallel=moving && !batch && first>=0 && second>=0 && first!=second && job.Mode==0;
             int size=batch ? budget : 4;
             IntPtr buffer=IntPtr.Zero;
@@ -129,10 +168,11 @@ namespace TabExplorer
                 if(buffer!=IntPtr.Zero)break;
                 size/=2;
             }
-            if(buffer==IntPtr.Zero)return false;
+            if(buffer==IntPtr.Zero)return job.UseWindows("バッファを確保できません");
             try
             {
                 string stage=moving ? (batch ? "まとめて移動中" : "移動中") : (batch ? "まとめてコピー中" : "コピー中");
+                job.WindowsCount=pending;
                 job.Begin(moving ? checked(bytes*2) : bytes,size,stage);
                 for(int i=0;i<trees.Count;i++)
                 {
@@ -154,8 +194,8 @@ namespace TabExplorer
                             if(error!=0) throw new IOException(new System.ComponentModel.Win32Exception(error).Message);
                         }
                         committed=true;
-                        if(moving) VerifyAndRemove(tree,buffer,job,movement,i,parallel);
-                        else if(copies!=null)copies[i]=tree.Final;
+                        if(moving) VerifyAndRemove(tree,buffer,job,movement,tree.Index,parallel);
+                        else if(copies!=null)copies[tree.Index]=tree.Final;
                     }
                     finally
                     {
@@ -163,6 +203,9 @@ namespace TabExplorer
                         finally { byte unused; staging.TryRemove(tree.Temporary,out unused); }
                     }
                 }
+                // Only hand off after every planned move has been verified.
+                // An exception or cancellation never starts a second operation.
+                shellItems=deferred;
                 return true;
             }
             finally { VirtualFree(buffer,UIntPtr.Zero,0x8000); }
@@ -261,7 +304,9 @@ namespace TabExplorer
                     pending+=length;
                     if(remaining>0 && pending>=job.FlushMiB*MiB)
                     {
+                        long start=System.Diagnostics.Stopwatch.GetTimestamp();
                         IOCheck(FlushFileBuffers(output));
+                        job.Flushed(System.Diagnostics.Stopwatch.GetTimestamp()-start);
                         pending=0;
                     }
                 }

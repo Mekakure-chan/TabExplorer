@@ -60,13 +60,23 @@ namespace TabExplorer
         }
         static bool PlainStreams(string path,bool directory)
         {
+            string reason;
+            return PlainStreams(path,directory,out reason);
+        }
+        static bool PlainStreams(string path,bool directory,out string reason)
+        {
+            reason="追加データの確認不可";
             byte[] data=new byte[608];
             IntPtr h=FindFirstStreamW(path,0,data,0);
             if(h==new IntPtr(-1)) return Marshal.GetLastWin32Error()==38 && directory;
             try
             {
-                return !directory && System.Text.Encoding.Unicode.GetString(data,8,16)=="::$DATA\0" &&
-                    !FindNextStreamW(h,data) && Marshal.GetLastWin32Error()==38;
+                if(!directory && System.Text.Encoding.Unicode.GetString(data,8,16)=="::$DATA\0" &&
+                   !FindNextStreamW(h,data)) return Marshal.GetLastWin32Error()==38;
+                string stream=System.Text.Encoding.Unicode.GetString(data,8,data.Length-8);
+                reason=stream.StartsWith(":Zone.Identifier:$DATA\0",StringComparison.OrdinalIgnoreCase)
+                    ? "ダウンロード情報付き" : "追加データ付き";
+                return false;
             }
             finally { FindClose(h); }
         }
