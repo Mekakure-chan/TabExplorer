@@ -99,7 +99,7 @@ namespace TabExplorer
             var thread = new Thread(delegate() {
                 try
                 {
-                    if (job != null && !link && !recycle) job.Enter();
+                    if (job != null && !link && !recycle) job.Check();
                     if (link && (move || recycle)) throw new ArgumentException("ショートカット操作が不正です。");
                     if (!recycle) ValidateTransfer(files, destination, move);
                     if (link)
@@ -195,7 +195,6 @@ namespace TabExplorer
                 {
                     result.TrySetException(e);
                 }
-                finally { if (job != null) job.Leave(); }
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();

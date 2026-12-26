@@ -106,6 +106,60 @@ namespace TabExplorer
 
     static partial class Check
     {
+        static async Task CheckQueue(string path)
+        {
+            string src=Directory.CreateDirectory(Path.Combine(path,"queue-src")).FullName;
+            string dst=Directory.CreateDirectory(Path.Combine(path,"queue-dst")).FullName;
+            var names=new[]{"large","a","b","c","d"}.Select(n=>Path.Combine(src,n+".bin")).ToArray();
+            long[] sizes={5000001,3000000,2000000,2000001,1};
+            for(int i=0;i<names.Length;i++)
+                using(var f=File.Open(names[i],FileMode.CreateNew,FileAccess.Write)) f.SetLength(sizes[i]);
+            Func<bool,string[],TransferJob> job=(move,files)=>new TransferJob(null,0,files[0],move)
+                { Files=files, Destination=dst };
+            var main=job(false,new[]{names[0]});
+            var other=job(true,new[]{names[1],names[2]});
+            var previous=new[]{main};
+            Assert(Actions.CanPass(other,previous) &&
+                !Actions.CanPass(job(true,new[]{names[1],names[3]}),previous) &&
+                !Actions.CanPass(job(false,other.Files),previous),
+                "bulk queue respects total size, 5000000 boundary and copy exclusion");
+            Assert(!Actions.CanPass(job(true,new[]{src}),previous) &&
+                !Actions.CanPass(other,new[]{job(false,new[]{src})}) &&
+                !Actions.CanPass(other,new[]{job(false,new[]{names[1]})}),
+                "bulk queue blocks folders, ancestors and same source");
+            var alias=job(false,new[]{Path.Combine(src,"sub","a.bin")});
+            Directory.CreateDirectory(Path.GetDirectoryName(alias.Files[0]));
+            File.WriteAllText(alias.Files[0],"collision");
+            Assert(!Actions.CanPass(other,new[]{alias}),"bulk queue blocks same output name");
+            string existing=Path.Combine(dst,"a.bin");
+            File.WriteAllText(existing,"keep");
+            Assert(!Actions.CanPass(other,previous) && File.ReadAllText(existing)=="keep",
+                "bulk queue blocks an existing target");
+            File.Delete(existing);
+            var q=new TransferQueue();
+            Assert(await q.Enqueue(null,main,main.Files,dst),"bulk queue starts head");
+            var first=job(false,new[]{names[0]});
+            var next=job(false,new[]{names[0]});
+            var extra=job(true,new[]{names[4]});
+            var firstTurn=q.Enqueue(null,first,first.Files,dst);
+            var nextTurn=q.Enqueue(null,next,next.Files,dst);
+            var side=q.Enqueue(null,other,other.Files,dst);
+            var tail=q.Enqueue(null,extra,extra.Files,dst);
+            Assert(await Task.WhenAny(side,Task.Delay(5000))==side && await side &&
+                !firstTurn.IsCompleted && !nextTurn.IsCompleted && !tail.IsCompleted,
+                "bulk queue one independent small move only");
+            extra.Cancel();
+            Assert(!await tail,"bulk queue cancel pending job before any file operations");
+            q.Remove(extra);
+            q.Remove(other);
+            q.Remove(main);
+            Assert(firstTurn.IsCompleted && await firstTurn && !nextTurn.IsCompleted,
+                "bulk queue resumes in submission order");
+            q.Remove(first);
+            Assert(nextTurn.IsCompleted && await nextTurn,"bulk queue drains last request");
+            q.Remove(next);
+        }
+
         static async Task CheckBufferedCopy()
         {
             Assert(Actions.BatchMB(8192,4096,5000)==256 && Actions.BatchMB(16384,8000,5000)==512 &&
@@ -156,6 +210,11 @@ namespace TabExplorer
             Assert(stalled.FlushMiB==8 && !stalled.MayReadAhead,"bulk slow flush reduces burst and pauses read ahead");
             stalled.Limit=30;
             Assert(stalled.FlushMiB==64,"bulk manual rate suppresses automatic flush changes");
+            var snapshot=new TransferJob(null,0,root,true) { Running=true, Total=1600, Done=150 };
+            int progress=snapshot.Progress;
+            snapshot.Done=300;
+            Assert(snapshot.Statistics(progress).StartsWith((progress/10.0).ToString("0.0")+"%"),
+                "bulk queue progress label uses the selected row snapshot");
             var adaptive=new TransferJob(null,0,root,true);
             adaptive.SetItem(Path.Combine(root,"次の項目"),1,3);
             Assert(adaptive.Caption=="3件中 2件目　次の項目", "progress shows current folder");
@@ -166,6 +225,7 @@ namespace TabExplorer
             Assert(!adaptive.MayReadAhead && !new TransferJob(null,1,root,true).MayReadAhead,
                 "bulk slow storage and limits suppress read ahead");
             string path=Directory.CreateDirectory(Path.Combine(root,"bulk")).FullName;
+            await CheckQueue(path);
             Assert(Actions.SeparateMoves(path),"bulk mixed files isolate exceptions and preserve original indices, conflicts and cancellation");
             Assert(Actions.RejectDamagedTail(path),"verification rejects a changed final byte and retains both files");
             string source=Directory.CreateDirectory(Path.Combine(path,"原本")).FullName;

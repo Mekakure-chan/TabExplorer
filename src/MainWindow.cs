@@ -1727,6 +1727,7 @@ namespace TabExplorer
         Error(e);
     }
 }
+readonly TransferQueue transfers = new TransferQueue();
 internal void TransferRoute(string message)
 {
     if (operations == 1 && !closing && !IsDisposed) OperationMessage = message;
@@ -1757,6 +1758,12 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         (memoryMove ? "メモリを使って移動中…" : Model.TransferMode == 3 ? "設定によりWindows標準で移動中…" : "移動中…") : "コピー中…";
     try
     {
+        if (job != null && !await transfers.Enqueue(this, job, files, dest))
+        {
+            if (receipt != null) receipt.WasInterrupted = true;
+            OperationMessage = "待機中の転送を中止しました";
+            return false;
+        }
         bool ok;
         if (batch == null)
         {
@@ -1839,9 +1846,9 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
     }
     finally
     {
-        if (job != null) job.Finish();
+        if (job != null) transfers.Remove(job);
         operations--;
-        CapacityAfterTransfer(files, dest, move, recycle);
+        if (job == null || job.Running) CapacityAfterTransfer(files, dest, move, recycle);
         RememberMoves(receipt);
         if (batch != null && requestedMove == batch)
         {
