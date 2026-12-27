@@ -189,9 +189,9 @@ namespace TabExplorer
                    !MainWindow.ArchiveSelection(new[]{zip,new Entry{Path="a.zip.txt"}}) &&
                    !MainWindow.ArchiveSelection(new[]{new Entry{Path="photo.001"}}),
                    "folders, mixed selections and unrelated numbered files keep the app menu");
-            Assert(commands.Single(i=>i.Text=="別の枠へ移動").DropDownItems.Count==3 &&
-                   commands.Single(i=>i.Text=="別の枠へコピー").DropDownItems.Count==3,
-                   "context targets exclude current pane");
+            Assert(!commands.Any(i=>i.Text=="別の枠へ移動" || i.Text=="別の枠へコピー") &&
+                   commands.Any(i=>i.Text=="コピー") && commands.Any(i=>i.Text=="切り取り"),
+                   "selection context keeps clipboard commands without pane submenus");
             var aliases = w.Panes.Select(pane=>pane.Tab.Alias).ToArray();
             try
             {
@@ -202,7 +202,7 @@ namespace TabExplorer
             finally { for (int i=0; i<w.Panes.Length; i++) w.Panes[i].Tab.Alias = aliases[i]; }
             p.List.SelectedIndices.Clear();
             p.List.SelectedIndices.Add(2);
-            commands.Single(i=>i.Text=="別の枠へ移動").DropDownItems[0].PerformClick();
+            commands.Single(i=>i.Text.Contains("見比べる")).PerformClick();
             if(!popup.IsDisposed)popup.Close();
             await Until(()=>popup.IsDisposed,2000,"dismiss stale menu");
             Assert(w.OwnedForms.Length==0 && !w.IsTransferring && p.Selection().Single().EndsWith("c.txt"),
@@ -309,6 +309,9 @@ namespace TabExplorer
                 Assert(new[]{"開く","別タブで開く","パスをコピー","Windows のメニュー…"}.All(label =>
                     singleFolder.Items.OfType<ToolStripMenuItem>().Count(item => item.Enabled && item.Text == label) == 1),
                     "open and copy path accessible directly for folders");
+                Assert(singleFolder.Items[0].Text=="開く" &&
+                    !singleFolder.Items.OfType<ToolStripMenuItem>().Any(i=>i.Text=="別の枠へコピー" || i.Text=="別の枠へ移動"),
+                    "folder context begins with open and omits pane submenus");
                 singleFolder.Close();
                 await Until(() => singleFolder.IsDisposed, 2000, "single folder popup disposed");
                 browser.List.SelectedIndices.Add(1);

@@ -61,24 +61,54 @@ namespace TabExplorer
         static bool PlainStreams(string path,bool directory)
         {
             string reason;
-            return PlainStreams(path,directory,out reason);
+            long size;
+            return InspectStreams(path,directory,false,out size,out reason);
         }
-        static bool PlainStreams(string path,bool directory,out string reason)
+
+        // Only the unnamed stream and a single known download marker can be
+        // handled by a move. Enumeration order is not part of the contract.
+        const string ZoneSuffix=":Zone.Identifier";
+        static bool InspectStreams(string path,bool directory,bool allowZone,out long size,out string reason)
         {
+            size=-1;
             reason="追加データの確認不可";
             byte[] data=new byte[608];
             IntPtr h=FindFirstStreamW(path,0,data,0);
             if(h==new IntPtr(-1)) return Marshal.GetLastWin32Error()==38 && directory;
             try
             {
-                if(!directory && System.Text.Encoding.Unicode.GetString(data,8,16)=="::$DATA\0" &&
-                   !FindNextStreamW(h,data)) return Marshal.GetLastWin32Error()==38;
-                string stream=System.Text.Encoding.Unicode.GetString(data,8,data.Length-8);
-                reason=stream.StartsWith(":Zone.Identifier:$DATA\0",StringComparison.OrdinalIgnoreCase)
-                    ? "ダウンロード情報付き" : "追加データ付き";
-                return false;
+                bool main=false;
+                do
+                {
+                    if(!directory && !main && System.Text.Encoding.Unicode.GetString(data,8,16)=="::$DATA\0")
+                        main=true;
+                    else if(!directory && allowZone && size<0 &&
+                        System.Text.Encoding.Unicode.GetString(data,8,data.Length-8)
+                            .StartsWith(ZoneSuffix+":$DATA\0",StringComparison.OrdinalIgnoreCase))
+                    {
+                        size=BitConverter.ToInt64(data,0);
+                        if(size<0 || size>MiB)
+                        {
+                            reason="ダウンロード情報のサイズが対象外";
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        reason="追加データ付き";
+                        return false;
+                    }
+                }while(FindNextStreamW(h,data));
+                return Marshal.GetLastWin32Error()==38 && main;
             }
             finally { FindClose(h); }
+        }
+
+        static bool SameStreams(CopyNode node,string path)
+        {
+            string reason;
+            long size;
+            return InspectStreams(path,node.Folder,node.ZoneSize>=0,out size,out reason) && size==node.ZoneSize;
         }
 
         static void IOCheck(bool success)

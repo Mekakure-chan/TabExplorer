@@ -83,30 +83,6 @@ namespace TabExplorer
             if (images)
                 PopupAction(menu, single ? "プレビュー" : items.Length + " 枚を見比べる",
                             guarded(() => pane.PreviewSelection(!single)), single ? "Space" : "Ctrl+Shift+P");
-            if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
-            if (Panes.Any(p => p.Live && p != pane))
-            {
-                foreach (bool copy in new[]{false, true})
-                {
-                    var group = new ToolStripMenuItem(copy ? "別の枠へコピー" : "別の枠へ移動");
-                    menu.Items.Add(group);
-                    for (int i = 0; i < Panes.Length; i++)
-                    {
-                        var target = Panes[i];
-                        if (target == pane || !target.Live) continue;
-                        var destination = target.Tab.Path;
-                        var option = AddCommand(group, ContextDestination(i), guarded(() => {
-                            BeginInvoke((Action)(() => {
-                                if (!closing && !IsDisposed && pane.StillSelected(items))
-                                    ConfirmTransfer(pane, tab, paths, destination, target, !copy);
-                            }));
-                        }), copy ? "Ctrl+Alt+" + (i+1) : null);
-                        option.Enabled = !IsTransferring && CanCopyToPane(pane, target, paths);
-                        option.ToolTipText = destination;
-                    }
-                    group.Enabled = group.DropDownItems.Cast<ToolStripItem>().Any(i => i.Enabled);
-                }
-            }
             if (single && folders) PopupAction(menu, "開く", guarded(pane.OpenSelection), "Enter");
             if (folderCount > 0)
                 PopupAction(menu, FolderOpenLabel(folderCount, items.Length),

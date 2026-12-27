@@ -61,6 +61,76 @@ namespace TabExplorer
             }
         }
 
+        // Call the real movement and commit paths against isolated NTFS files.
+        static void SetTestStream(string path,string stream,byte[] data)
+        {
+            using(var h=CreateFile(path+stream,0x40000000,FileShare.Read,IntPtr.Zero,
+                                    FileMode.Create,0,IntPtr.Zero))
+            {
+                IOCheck(!h.IsInvalid);
+                using(var file=new FileStream(h,FileAccess.Write)) file.Write(data,0,data.Length);
+            }
+        }
+
+        internal static bool CheckZoneMove(string root,string scenario)
+        {
+            string src=Directory.CreateDirectory(Path.Combine(root,"zone-"+scenario)).FullName;
+            string dst=Directory.CreateDirectory(Path.Combine(src,"dest")).FullName;
+            string dir=Directory.CreateDirectory(Path.Combine(src,"sub")).FullName;
+            string source=Path.Combine(dir,"video.avi");
+            File.WriteAllText(source,"video");
+            var zone=scenario=="empty" ? new byte[0] : new byte[]{239,187,191,91,97,93,13,10,65,0,255};
+            SetTestStream(source,ZoneSuffix,zone);
+            bool folder=scenario=="folder";
+            var job=new TransferJob(null,2,source,true,true);
+            var receipt=new MoveReceipt(1);
+            string final=Path.Combine(dst,"video.avi");
+            if(scenario=="tamper" || scenario=="lost" || scenario=="changed")
+            {
+                var tree=new CopyTree{Moving=true,Temporary=final,Final=final};
+                long bytes=0;
+                int count=0;
+                if(!PlanNode(tree,new FileInfo(source),final,job,ref bytes,ref count)) return false;
+                File.WriteAllText(final,"video");
+                tree.Nodes[0].Identity=ItemIdentity(final);
+                var altered=(byte[])zone.Clone();
+                altered[0]^=1;
+                if(scenario!="lost") SetTestStream(final,ZoneSuffix,scenario=="tamper" ? altered : zone);
+                if(scenario=="changed")
+                {
+                    SetTestStream(source,ZoneSuffix,altered);
+                    File.SetLastWriteTimeUtc(source,tree.Nodes[0].Modified);
+                }
+                IntPtr ptr=Marshal.AllocHGlobal(4*MiB);
+                try
+                {
+                    job.Begin(2*bytes,4,"verification");
+                    try { VerifyAndRemove(tree,ptr,job,receipt,0,false); }
+                    catch(IOException ex)
+                    {
+                        return receipt.Completed==0 && job.KeptCopy && File.Exists(source) && File.Exists(final)
+                            && ex.InnerException!=null && (ex.InnerException.Message.Contains("ダウンロード情報") ||
+                               ex.InnerException.Message.Contains("追加データ"));
+                    }
+                    return false;
+                }
+                finally { Marshal.FreeHGlobal(ptr); }
+            }
+            if(scenario=="other") SetTestStream(source,":other",zone);
+            if(scenario=="oversize") SetTestStream(source,ZoneSuffix,new byte[MiB+1]);
+            bool[] shell;
+            bool moved=TryBuffered(new[]{folder ? dir : source},dst,null,job,receipt,out shell);
+            if(scenario=="other" || scenario=="oversize")
+                return !moved && shell==null && receipt.Completed==0 && File.Exists(source)
+                    && !Directory.EnumerateFileSystemEntries(dst).Any();
+            if(folder) final=Path.Combine(dst,"sub","video.avi");
+            if(!moved || shell!=null || receipt.Completed!=1 || File.Exists(source) ||
+               File.ReadAllText(final)!="video") return false;
+            using(var h=OpenZone(final,ItemIdentity(final),false,false))
+                return ReadZone(h,zone.Length).SequenceEqual(zone);
+        }
+
+
         // Test the actual commit boundary using only two fresh fixture files.
         internal static bool RejectDamagedTail(string root)
         {
@@ -226,6 +296,8 @@ namespace TabExplorer
                 "bulk slow storage and limits suppress read ahead");
             string path=Directory.CreateDirectory(Path.Combine(root,"bulk")).FullName;
             await CheckQueue(path);
+            foreach(string scenario in new[]{"file","empty","folder","tamper","lost","changed","other","oversize"})
+                Assert(Actions.CheckZoneMove(path,scenario),"bulk download marker "+scenario);
             Assert(Actions.SeparateMoves(path),"bulk mixed files isolate exceptions and preserve original indices, conflicts and cancellation");
             Assert(Actions.RejectDamagedTail(path),"verification rejects a changed final byte and retains both files");
             string source=Directory.CreateDirectory(Path.Combine(path,"原本")).FullName;

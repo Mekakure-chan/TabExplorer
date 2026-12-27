@@ -17,7 +17,7 @@ namespace TabExplorer
         {
             internal string Source, Path, Identity, Original;
             internal FileAttributes Attributes;
-            internal long Size, Offset;
+            internal long Size, Offset, ZoneSize=-1;
             internal DateTime Created, Modified;
             internal bool Folder { get { return (Attributes & FileAttributes.Directory)!=0; } }
         }
@@ -29,7 +29,7 @@ namespace TabExplorer
             internal List<CopyNode> Nodes = new List<CopyNode>();
         }
 
-        // Keep the shell responsible for merges, alternate streams, links, cloud
+        // Keep the shell responsible for merges, unknown streams, links, cloud
         // placeholders, encryption and filesystems with different semantics.
         static bool EligiblePath(string path,bool moving,TransferJob job)
         {
@@ -61,7 +61,8 @@ namespace TabExplorer
             if((attr & ~allowed)!=0) return job.UseWindows("特殊なファイル属性",file.FullName);
             bool folder=(attr & FileAttributes.Directory)!=0;
             string reason;
-            if(!PlainStreams(file.FullName,folder,out reason))
+            long zoneSize;
+            if(!InspectStreams(file.FullName,folder,tree.Moving,out zoneSize,out reason))
             {
                 tree.SeparateFile=!folder && tree.Nodes.Count==0;
                 return job.UseWindows(reason,file.FullName);
@@ -69,7 +70,7 @@ namespace TabExplorer
             // A parent directory's index can still contain the timestamp from
             // before the last child was created. Query the directory itself.
             if(folder) file.Refresh();
-            var node=new CopyNode { Source=file.FullName, Path=output, Attributes=attr,
+            var node=new CopyNode { Source=file.FullName, Path=output, Attributes=attr, ZoneSize=zoneSize,
                 Created=file.CreationTimeUtc, Modified=file.LastWriteTimeUtc };
             if(tree.Moving)
             {
@@ -250,6 +251,7 @@ namespace TabExplorer
             }
             else
             {
+                if(n.ZoneSize>=0) CopyZone(n);
                 File.SetCreationTimeUtc(n.Path,n.Created);
                 File.SetLastWriteTimeUtc(n.Path,n.Modified);
             }

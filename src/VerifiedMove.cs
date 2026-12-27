@@ -27,7 +27,7 @@ namespace TabExplorer
                 if(IdentityOf(h)!=(original ? n.Original : n.Identity) ||
                    (attr & FileAttributes.ReparsePoint)!=0 || ((attr & FileAttributes.Directory)!=0)!=n.Folder ||
                    (!n.Folder && (long)f.SizeHigh*4294967296L+f.SizeLow!=n.Size) ||
-                   (original && (attr!=n.Attributes || !PlainStreams(path,n.Folder) ||
+                   (original && (attr!=n.Attributes || !SameStreams(n,path) ||
                      (!n.Folder && ((long)f.WriteHigh<<32 | f.WriteLow)!=n.Modified.ToFileTimeUtc()))))
                     throw new IOException("移動中に項目が変更されました。");
                 return h;
@@ -70,6 +70,7 @@ namespace TabExplorer
                     string path=tree.Final+node.Path.Substring(tree.Temporary.Length);
                     targets[i]=PinMoveNode(node,path,false);
                     originals[i]=PinMoveNode(node,node.Source,true);
+                    if(node.ZoneSize>=0) VerifyZone(node,path);
                     if(node.Size>=32*MiB)
                     {
                         PreferInteractiveIO(targets[i]);
@@ -101,9 +102,21 @@ namespace TabExplorer
                 {
                     // Refuse to discard a newly added stream, including on a directory.
                     var item=tree.Nodes[i];
-                    if(!PlainStreams(item.Source,item.Folder) || ItemIdentity(item.Source)!=item.Original)
+                    if(!SameStreams(item,item.Source) || ItemIdentity(item.Source)!=item.Original)
                         throw new IOException("確定前に移動元が変更されました。");
-                    IOCheck(SetFileInformationByHandle(originals[i],4,new byte[]{1},1));
+                    // The default stream lock does not prevent writes to a named
+                    // stream. Reopen and hold both markers across the delete.
+                    string target=tree.Final+item.Path.Substring(tree.Temporary.Length);
+                    if(item.ZoneSize>=0)
+                    {
+                        using(var a=OpenZone(item.Source,item.Original,false,true))
+                        using(var b=OpenZone(target,item.Identity,false,false))
+                        {
+                            CompareZone(a,b,item.ZoneSize);
+                            IOCheck(SetFileInformationByHandle(originals[i],4,new byte[]{1},1));
+                        }
+                    }
+                    else IOCheck(SetFileInformationByHandle(originals[i],4,new byte[]{1},1));
                     originals[i].Dispose();
                     removed++;
                 }
