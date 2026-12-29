@@ -51,6 +51,25 @@ namespace TabExplorer
             HandleCreated += (s, e) => Fit();
         }
 
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.Handled || ReadOnly || e.KeyData != (Keys.Control | Keys.Back)) return;
+            // A plain EDIT inserts DEL for Ctrl+Backspace. Use its own Ctrl+Left
+            // word boundary and make one undoable edit without touching the clipboard.
+            e.SuppressKeyPress = true;
+            if (SelectionLength == 0)
+            {
+                int end = SelectionStart;
+                if (end == 0) return;
+                SendMessage(Handle, 0x100, (IntPtr)Keys.Left, IntPtr.Zero);
+                int start = SelectionStart;
+                if (start >= end) return;
+                Select(start, end - start);
+            }
+            SendMessage(Handle, 0xC2, (IntPtr)1, String.Empty); // EM_REPLACESEL
+        }
+
         // Only picker dialogs opt in. Keep text editing keys and IME input native.
         internal void NavigateResults(ListBox list)
         {

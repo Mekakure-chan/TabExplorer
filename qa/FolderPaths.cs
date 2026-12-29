@@ -413,6 +413,26 @@ namespace TabExplorer
             pane.List.SelectedIndices.Clear();
             Command(w, Keys.Control | Keys.F);
             var split = w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>().Single(b => b.Text == "分割");
+            filter.Text = "画像 test";
+            filter.Select(filter.TextLength, 0);
+            var savedKeys = new byte[256];
+            if (!GetKeyboardState(savedKeys)) throw new Exception("Cannot read keyboard state");
+            var controlKeys = (byte[])savedKeys.Clone();
+            controlKeys[(int)Keys.ControlKey] = 0x80;
+            try
+            {
+                if (!SetKeyboardState(controlKeys)) throw new Exception("Cannot press Ctrl");
+                EditorKey(filter, Keys.Back);
+                Assert(filter.Text == "画像 " && filter.CanUndo, "Ctrl-Backspace removes one filter word");
+                filter.Undo();
+                Assert(filter.Text == "画像 test", "filter word removal is one undo step");
+                filter.Select(0, 2);
+                EditorKey(filter, Keys.Back);
+                Assert(filter.Text == " test", "Ctrl-Backspace respects highlighted filter text");
+                EditorKey(filter, Keys.Back);
+                Assert(filter.Text == " test", "Ctrl-Backspace at the beginning is harmless");
+            }
+            finally { SetKeyboardState(savedKeys); }
             filter.Text = "画像";
             split.Select();
             EditorKey(filter, Keys.Enter);

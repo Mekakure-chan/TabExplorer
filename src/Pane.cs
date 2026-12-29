@@ -132,6 +132,7 @@ namespace TabExplorer
         internal int ScrollOffset { get { return IsHandleCreated ? GetScrollPos(Handle, 1) : 0; } }
         public event Func<bool> PreviewRequested;
         int wheelRemainder;
+        internal void ResetZoomInput() { wheelRemainder = 0; }
         [DllImport("user32.dll")]
         static extern int GetScrollPos(IntPtr window, int bar);
         // Native icon view spans the outer columns when a Shift range wraps to
@@ -1540,6 +1541,7 @@ namespace TabExplorer
         void SetListView(bool pictures)
         {
             ScheduleTileRelease();
+            if (!pictures) List.ResetZoomInput();
             List.View = pictures ? View.LargeIcon : View.Details;
             if (pictures && List.IsHandleCreated)
             {
@@ -2106,6 +2108,9 @@ namespace TabExplorer
         }
         internal async Task ReloadAsync(bool remember, bool background, bool retryShare = false)
         {
+            // The control is reused across tabs. Carry partial wheel input only
+            // through refreshes of the same listing.
+            if (!remember) List.ResetZoomInput();
             if (!live) return;
             UpdateFilterCaption();
             host.UpdateLetterWatch();
