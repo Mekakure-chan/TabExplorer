@@ -140,16 +140,18 @@ namespace TabExplorer
             box.TextChanged += (s,e) => ShowNameHint();
             box.CompositionChanged += () => { if (nameBox == box) ShowNameHint(); };
             box.PreviewKeyDown += (s,e) => {
-                if (e.KeyData == Keys.Enter || e.KeyData == Keys.Escape || e.KeyData == Keys.F2)
+                if (e.KeyData == Keys.Enter || e.KeyData == Keys.Escape || e.KeyData == Keys.F2 ||
+                    e.KeyData == Keys.Tab || e.KeyData == (Keys.Shift | Keys.Tab))
                     e.IsInputKey = true;
             };
             box.KeyDown += (s,e) => {
                 if (box.Composing) return;
-                if (e.KeyData != Keys.Enter && e.KeyData != Keys.Escape && e.KeyData != Keys.F2) return;
+                int step = e.KeyData == Keys.Tab ? 1 : e.KeyData == (Keys.Shift | Keys.Tab) ? -1 : 0;
+                if (step == 0 && e.KeyData != Keys.Enter && e.KeyData != Keys.Escape && e.KeyData != Keys.F2) return;
                 e.SuppressKeyPress = true;
                 if (box.ReadOnly) return;
                 if (e.KeyData == Keys.Escape) CloseNameBox(true);
-                else if (e.KeyData == Keys.Enter) SubmitName(true);
+                else if (e.KeyData == Keys.Enter || step != 0) SubmitName(true, step);
                 else SelectName(box.SelectionLength != box.TextLength);
             };
             box.LostFocus += (s,e) => { if (box == nameBox && !box.ReadOnly) SubmitName(false); };
@@ -242,7 +244,19 @@ namespace TabExplorer
             box.Dispose();
         }
 
-        internal async void SubmitName(bool enter)
+        void ContinueRename(FolderTab tab, string target)
+        {
+            if (target == null || IsDisposed || !live || !loaded || applyingRows || nameBox != null ||
+                host.Active != this || Tab != tab || !List.Focused || rows.Length != List.VirtualListSize) return;
+            int index = Array.FindIndex(rows, r => r.Path == target);
+            if (index < 0) return;
+            List.SelectedIndices.Clear();
+            List.Items[index].Selected = List.Items[index].Focused = true;
+            SendMessage(List.Handle, SetSelectionMark, IntPtr.Zero, (IntPtr)index);
+            StartRename(target);
+        }
+
+        internal async void SubmitName(bool enter, int step = 0)
         {
             var box = nameBox;
             if (box == null || box.ReadOnly || Disposing || host.IsDisposed || host.Disposing) return;
@@ -252,7 +266,16 @@ namespace TabExplorer
                 return;
             }
             string value = box.Text;
-            if (editingTab != Tab || value == editing.Name) { CloseNameBox(enter); return; }
+            if (editingTab != Tab) { CloseNameBox(enter); return; }
+            // Remember the neighbour before sorting can move the edited item.
+            int adjacent = editingIndex + step;
+            string target = step != 0 && adjacent >= 0 && adjacent < rows.Length ? rows[adjacent].Path : null;
+            if (value == editing.Name)
+            {
+                CloseNameBox(enter);
+                ContinueRename(Tab, target);
+                return;
+            }
             string error = Actions.NameError(value);
             if (error.Length != 0)
             {
@@ -268,7 +291,14 @@ namespace TabExplorer
             try
             {
                 await host.ApplyNameAsync(this, sourceTab, source, value, identity);
-                if (box == nameBox) CloseNameBox(enter);
+                if (box == nameBox) CloseNameBox(enter && box.Focused);
+                if (target != null && !IsDisposed && host.Active == this && Tab == sourceTab && List.Focused)
+                {
+                    int listing = version;
+                    var refresh = renameListing;
+                    if (refresh != null) await refresh;
+                    if (listing == version) ContinueRename(sourceTab, target);
+                }
             }
             catch (Exception ex)
             {

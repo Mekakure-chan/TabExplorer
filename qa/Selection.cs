@@ -117,6 +117,15 @@ namespace TabExplorer
                     new[]{0}.Concat(Enumerable.Range(4,end-3))),
                     "Ctrl+Shift keeps disjoint selection in " + list.View);
             }
+            list.SelectedIndices.Clear();
+            list.Items[3].Selected = true;
+            list.Items[5].Focused = true;
+            SendMessage(list.Handle, 0x1043, IntPtr.Zero, (IntPtr)3);
+            pane.SetView(false);
+            await pane.ReloadAsync(true, false);
+            Assert(list.FocusIndex == 5 && list.SelectedIndices.Cast<int>().SequenceEqual(new[]{3}) &&
+                SendMessage(list.Handle, 0x1042, IntPtr.Zero, IntPtr.Zero).ToInt32() == 3,
+                "single selection keeps independent Shift anchor after view change and refresh");
             pane.CloseTab(tab);
         }
 
@@ -427,6 +436,25 @@ namespace TabExplorer
             catch (InvalidOperationException) { refused = true; }
             Assert(refused && File.ReadAllText(original) == "second" && File.ReadAllText(saved) == "first" &&
                    !File.Exists(Path.Combine(race, "wrong.txt")), "rename refuses a replacement at the edited path");
+            await pane.ReloadAsync(false, false);
+            pane.FocusFiles();
+            pane.List.SelectedIndices.Clear();
+            pane.List.SelectedIndices.Add(RowNamed(pane, "original.txt"));
+            Command(window, Keys.F2);
+            var chainEditor = pane.List.Controls.OfType<TextBox>().Single(b => b.Name == "inlineRename");
+            chainEditor.Text = "saved.txt";
+            SendMessage(chainEditor.Handle, 0x100, (IntPtr)Keys.Tab, (IntPtr)1);
+            await Until(() => !window.IsTransferring, 5000, "Tab conflict");
+            Assert(chainEditor.Focused && chainEditor.Text == "saved.txt" && File.ReadAllText(saved) == "first",
+                "Tab collision keeps typed text and destination bytes");
+            chainEditor.Text = "z-final.txt";
+            SendMessage(chainEditor.Handle, 0x100, (IntPtr)Keys.Tab, (IntPtr)1);
+            await Until(() => pane.List.Controls.OfType<TextBox>().Any(b => b.Name == "inlineRename" &&
+                b.Focused && b.Text == "saved.txt" && b != chainEditor), 5000, "Tab opens old neighbour after sorting");
+            var nextEditor = pane.List.Controls.OfType<TextBox>().Single(b => b.Name == "inlineRename");
+            SendMessage(nextEditor.Handle, 0x100, (IntPtr)Keys.Escape, (IntPtr)1);
+            Assert(File.ReadAllText(Path.Combine(race, "z-final.txt")) == "second" && File.ReadAllText(saved) == "first",
+                "rename chain follows the neighbour without changing it on Escape");
             pane.CloseTab(pane.Tab);
             pane.SelectTab(oldPane);
             other.SelectTab(oldOther);

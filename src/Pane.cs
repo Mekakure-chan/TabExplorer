@@ -647,7 +647,7 @@ namespace TabExplorer
                 if ((e.KeyData == Keys.Down || e.KeyData == Keys.Up) && ResumeAfterRemoval(e.KeyData == Keys.Down))
                     e.Handled = true;
                 else if (e.KeyCode >= Keys.PageUp && e.KeyCode <= Keys.Down)
-                    nextAfterRemoval = previousAfterRemoval = null;
+                    Tab.ClearRemovalPosition();
             };
             string middleFolder=null;
             bool rightClick = false;
@@ -656,7 +656,7 @@ namespace TabExplorer
                 rightClick = e.Button == MouseButtons.Right;
                 middleFolder=e.Button==MouseButtons.Middle?FolderAt(e.Location):null;
                 EndReview();
-                nextAfterRemoval = previousAfterRemoval = null;
+                Tab.ClearRemovalPosition();
                 host.ActivatePane(this);
                 RevealTab();
                 if (e.Button == MouseButtons.Right)
@@ -1551,6 +1551,7 @@ namespace TabExplorer
         {
             if(column<0 || column>3 || (Tab.SortColumn==column && Tab.Descending==descending))return;
             Remember();
+            Tab.ClearRemovalPosition();
             Tab.SortColumn=column;
             Tab.Descending=descending;
             if (host.Active == this) host.UpdateOrder();
@@ -1568,6 +1569,7 @@ namespace TabExplorer
         internal void ToggleHidden()
         {
             Remember();
+            Tab.ClearRemovalPosition();
             Tab.ShowHidden = !Tab.ShowHidden;
             RenderTabs();
             // Remove hidden selections immediately, before another file command can run.
@@ -1601,7 +1603,8 @@ namespace TabExplorer
         {
             if (live && rename.AffectsListing(Tab.Path)) Stop();
         }
-        public void FollowRename(PathRename rename)
+        Task renameListing;
+        public async void FollowRename(PathRename rename)
         {
             string currentPath = Tab.Path;
             bool refresh = live && rename.AffectsListing(currentPath);
@@ -1621,7 +1624,11 @@ namespace TabExplorer
             // Renaming a parent can change multiple captions. Rewrap once and reveal the active row.
             if (strip.Controls.OfType<FolderButton>().Any(b => b.AccessibleName != ((FolderTab)b.Tag).Path))
                 RenderTabs();
-            if (refresh) Reload(false);
+            if (refresh)
+            {
+                renameListing = ReloadAsync(false, false);
+                await renameListing;
+            }
         }
         public void SetThumbnailSize(int setting)
         {
@@ -1814,6 +1821,7 @@ namespace TabExplorer
             }
             if (reveal != null || String.IsNullOrEmpty(value) || value != Tab.Filter)
                 Tab.PendingRenameReveal = null;
+            Tab.ClearRemovalPosition();
             Tab.Filter = value;
             UpdateFilterCaption();
             Apply();
@@ -2066,7 +2074,6 @@ namespace TabExplorer
             CloseFolderBar();
             CancelNameClick();
             CloseNameBox(EditingName);
-            nextAfterRemoval = previousAfterRemoval = null;
             host.EndFileDrop(this);
             loaded = false;
             emptyMessage.Visible = false;
@@ -2350,8 +2357,8 @@ namespace TabExplorer
                 }
                 loaded = true;
                 // Sorting or filtering can change while this scan is in flight.
-                Apply(background && preserve, Tab.Filter == filter && Tab.SortColumn == column &&
-                    Tab.Descending == descending ? ordered : null);
+                bool sameView = Tab.Filter == filter && Tab.SortColumn == column && Tab.Descending == descending;
+                Apply(background && preserve, sameView ? ordered : null, preserve && sameView);
                 var requested = afterFilterLoad;
                 afterFilterLoad = FilterAction.None;
                 if (requested != FilterAction.None && List.Focused)
@@ -2467,13 +2474,11 @@ namespace TabExplorer
 
         // Wait for an explicit arrow press: another Delete must never silently
         // recycle the neighbour. Store paths so later writes cannot shift the target.
-        string nextAfterRemoval, previousAfterRemoval;
-
         bool ResumeAfterRemoval(bool forward)
         {
-            string target = forward ? nextAfterRemoval : previousAfterRemoval;
-            string alternate = forward ? previousAfterRemoval : nextAfterRemoval;
-            nextAfterRemoval = previousAfterRemoval = null;
+            string target = forward ? Tab.NextAfterRemoval : Tab.PreviousAfterRemoval;
+            string alternate = forward ? Tab.PreviousAfterRemoval : Tab.NextAfterRemoval;
+            Tab.ClearRemovalPosition();
             if (!loaded || applyingRows || (target == null && alternate == null) ||
                 List.SelectedIndices.Count != 0 || List.VirtualListSize != rows.Length) return false;
             int index = Array.FindIndex(rows, r => String.Equals(r.Path, target, StringComparison.OrdinalIgnoreCase));
@@ -2488,19 +2493,19 @@ namespace TabExplorer
         }
 
         const int GetSelectionMark = 0x1042, SetSelectionMark = 0x1043;
-        void Apply(bool background = false, Entry[] ordered = null)
+        void Apply(bool background = false, Entry[] ordered = null, bool trackRemoval = false)
         {
             List.EndRows(false);
             resizeAnchor = resizeFocus = -1;
             host.EndFileDrop(this);
             ResetQueue();
             var t = Tab;
-            if (!background || t.Selected.Length != 0)
-                nextAfterRemoval = previousAfterRemoval = null;
+            if (t.Selected.Length != 0) t.ClearRemovalPosition();
             int mark = background && List.IsHandleCreated ?
                 (int)SendMessage(List.Handle, GetSelectionMark, IntPtr.Zero, IntPtr.Zero) : -1;
-            string origin = mark >= 0 && mark < rows.Length ? rows[mark].Path :
-                t.Selected.Length > 1 ? t.RangeOrigin : null;
+            // Ctrl+arrows can move the focus away from a single selected anchor.
+            bool keepOrigin = t.Selected.Length > 1 || (t.Selected.Length == 1 && t.Selected[0] == t.RangeOrigin);
+            string origin = mark >= 0 && mark < rows.Length ? rows[mark].Path : keepOrigin ? t.RangeOrigin : null;
             var next = ordered ?? OrderedRows(all, t.Filter, t.SortColumn, t.Descending);
             if (background && CanRefreshInPlace(next, mark))
             {
@@ -2517,7 +2522,9 @@ namespace TabExplorer
                 return;
             }
             var old = rows;
-            int removed = background && List.SelectedIndices.Count > 0 ? List.SelectedIndices[0] : -1;
+            // F5 can observe a deletion before the watcher. Use the old row
+            // only for a rescan of the same view, never for a new filter.
+            int removed = trackRemoval && List.SelectedIndices.Count > 0 ? List.SelectedIndices[0] : -1;
             int anchor = -1, restoredMark = -1;
             review = null;
             applyingRows = true;
@@ -2552,14 +2559,14 @@ namespace TabExplorer
                 if (origin != null)
                     SendMessage(List.Handle, SetSelectionMark, IntPtr.Zero, (IntPtr)restoredMark);
                 if (rows.Length == 0)
-                    nextAfterRemoval = previousAfterRemoval = null;
+                    Tab.ClearRemovalPosition();
                 else if (removed >= 0 && List.SelectedIndices.Count == 0)
                 {
                     // Walk the old visible order, including filtering and descending sorts.
                     int following = removed + 1;
                     while (following < old.Length && selected.Contains(old[following].Path)) following++;
-                    nextAfterRemoval = following < old.Length ? old[following].Path : null;
-                    previousAfterRemoval = removed > 0 ? old[removed - 1].Path : null;
+                    Tab.NextAfterRemoval = following < old.Length ? old[following].Path : null;
+                    Tab.PreviousAfterRemoval = removed > 0 ? old[removed - 1].Path : null;
                     if (anchor < 0) anchor = Math.Min(removed, rows.Length - 1);
                 }
             }
@@ -2716,6 +2723,7 @@ namespace TabExplorer
             if (selected > 0)
             {
                 Tab.PendingRenameReveal = null;
+                Tab.ClearRemovalPosition();
                 count += String.Format("　{0:N0} 件選択", selected);
             }
             if (selected > 0 && selected <= 500 && List.VirtualListSize == rows.Length)

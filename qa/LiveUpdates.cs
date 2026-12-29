@@ -186,6 +186,8 @@ namespace TabExplorer
             Assert(pane.Selection().Length == 0, "removal does not arm another Delete");
             File.WriteAllText(Path.Combine(dir, "step4.txt"), "insert before pressing Down");
             await Until(() => RowNamed(pane, "step1.txt") == 2, 5000, "neighbour shifted by insertion");
+            await pane.ReloadAsync(true, false);
+            Assert(pane.Selection().Length == 0, "refresh after removal never selects a new delete target");
             SendMessage(pane.List.Handle, 0x0100, (IntPtr)Keys.Down, IntPtr.Zero);
             Assert(pane.Selection().SequenceEqual(new[]{following}) && pane.List.FocusedItem.Index == 2,
                    "Down follows the visible neighbour after deletion and insertion");

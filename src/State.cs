@@ -7,9 +7,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("2.13")]
-[assembly:System.Reflection.AssemblyVersion("2.0.13.0")]
-[assembly:System.Reflection.AssemblyFileVersion("2.0.13.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("2.14")]
+[assembly:System.Reflection.AssemblyVersion("2.0.14.0")]
+[assembly:System.Reflection.AssemblyFileVersion("2.0.14.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -44,6 +44,7 @@ namespace TabExplorer
         {
             tab.Path = Path;
             tab.PendingRenameReveal = null;
+            tab.ClearRemovalPosition();
             tab.Filter = Filter;
             tab.Anchor = Anchor;
             tab.AnchorY = AnchorY;
@@ -82,6 +83,9 @@ namespace TabExplorer
         public string[] Selected = new string[0];
         // The last F2 target hidden by this tab's filter. Never persisted or copied.
         internal string PendingRenameReveal;
+        // A one-shot keyboard continuation, local to this tab and never saved.
+        internal string NextAfterRemoval, PreviousAfterRemoval;
+        internal void ClearRemovalPosition() { NextAfterRemoval = PreviousAfterRemoval = null; }
         // Only the automatic home after closing the last tab, never saved or cloned.
         internal bool TemporaryHome;
         internal readonly List<FolderVisit> Back = new List<FolderVisit>(), Forward = new List<FolderVisit>();

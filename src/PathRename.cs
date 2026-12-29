@@ -140,6 +140,8 @@ namespace TabExplorer
             tab.Anchor = Map(tab.Anchor);
             tab.FocusedPath = Map(tab.FocusedPath);
             tab.RangeOrigin = Map(tab.RangeOrigin);
+            tab.NextAfterRemoval = Map(tab.NextAfterRemoval);
+            tab.PreviousAfterRemoval = Map(tab.PreviousAfterRemoval);
             for (int i = 0; i < tab.Selected.Length; i++) tab.Selected[i] = Map(tab.Selected[i]);
         }
     }
