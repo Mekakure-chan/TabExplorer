@@ -72,6 +72,47 @@ namespace TabExplorer
             }
         }
 
+        internal static bool CheckMoveMetadata(string root)
+        {
+            string folder=Directory.CreateDirectory(Path.Combine(root,"move-stamps")).FullName;
+            string src=Directory.CreateDirectory(Path.Combine(folder,"in")).FullName;
+            string dst=Directory.CreateDirectory(Path.Combine(folder,"out")).FullName;
+            var stamp=new DateTime(2025,1,10,1,2,3,DateTimeKind.Utc).AddTicks(1234);
+            var attr=FileAttributes.Hidden|FileAttributes.NotContentIndexed|FileAttributes.Archive;
+            string file=Path.Combine(src,"data.bin");
+            File.WriteAllText(file,"check");
+            SetTestStream(file,ZoneSuffix,new byte[]{1,2,3});
+            File.SetAttributes(file,attr);
+            File.SetCreationTimeUtc(file,stamp);
+            File.SetLastWriteTimeUtc(file,stamp.AddMinutes(2));
+            Directory.SetCreationTimeUtc(src,stamp);
+            Directory.SetLastWriteTimeUtc(src,stamp.AddMinutes(3));
+            var job=new TransferJob(null,0,src,true);
+            var receipt=new MoveReceipt(1);
+            bool[] shell;
+            if(!TryBuffered(new[]{src},dst,null,job,receipt,out shell) || shell!=null ||
+               receipt.Completed!=1 || Directory.Exists(src)) return false;
+            string dir=Path.Combine(dst,"in"), final=Path.Combine(dir,"data.bin");
+            if(File.GetCreationTimeUtc(final)!=stamp || File.GetLastWriteTimeUtc(final)!=stamp.AddMinutes(2) ||
+               Directory.GetCreationTimeUtc(dir)!=stamp || Directory.GetLastWriteTimeUtc(dir)!=stamp.AddMinutes(3) ||
+               (File.GetAttributes(final)&attr)!=attr || File.ReadAllText(final)!="check") return false;
+            using(var z=OpenZone(final,ItemIdentity(final),false,false))
+                if(!ReadZone(z,3).SequenceEqual(new byte[]{1,2,3})) return false;
+
+            string other=Path.Combine(folder,"other.bin");
+            File.WriteAllText(other,"keep");
+            var node=new CopyNode{Path=other,Identity=ItemIdentity(final),Created=stamp,Modified=stamp,Attributes=attr};
+            var before=File.GetLastWriteTimeUtc(other);
+            try { CompleteMoveNode(node); }
+            catch(IOException)
+            {
+                return File.GetLastWriteTimeUtc(other)==before &&
+                       (File.GetAttributes(other)&FileAttributes.Hidden)==0 && File.ReadAllText(other)=="keep";
+            }
+            return false;
+        }
+
+
         internal static bool CheckZoneMove(string root,string scenario)
         {
             string src=Directory.CreateDirectory(Path.Combine(root,"zone-"+scenario)).FullName;
@@ -273,6 +314,17 @@ namespace TabExplorer
                     activity.Level(press + second*179/100)==1 && activity.Level(press + second*18/10)==0,
                     "automatic transfer releases on repeated idle cycle " + i/4);
             }
+            var between=new TransferJob(null,0,root,true);
+            between.BeginMoveCommit(false);
+            between.Cancel();
+            Assert(!between.Finalizing && between.Cancelled,"bulk cancel accepted while committing a nonfinal folder");
+            bool stopped=false;
+            try { between.Check(); } catch(OperationCanceledException) { stopped=true; }
+            Assert(stopped,"bulk stop before next item or shell fallback");
+            var ending=new TransferJob(null,0,root,true);
+            ending.BeginMoveCommit(true);
+            ending.Cancel();
+            Assert(ending.Finalizing && !ending.Cancelled,"bulk last commit remains protected");
             var stalled=new TransferJob(null,0,root,true);
             stalled.Flushed(second/100);
             Assert(stalled.FlushMiB==16 && stalled.MayReadAhead,"bulk fast flush keeps normal pacing");
@@ -298,6 +350,7 @@ namespace TabExplorer
             await CheckQueue(path);
             foreach(string scenario in new[]{"file","empty","folder","tamper","lost","changed","other","oversize"})
                 Assert(Actions.CheckZoneMove(path,scenario),"bulk download marker "+scenario);
+            Assert(Actions.CheckMoveMetadata(path),"bulk move preserves times, flags and marker and refuses replaced staging files");
             Assert(Actions.SeparateMoves(path),"bulk mixed files isolate exceptions and preserve original indices, conflicts and cancellation");
             Assert(Actions.RejectDamagedTail(path),"verification rejects a changed final byte and retains both files");
             string source=Directory.CreateDirectory(Path.Combine(path,"原本")).FullName;

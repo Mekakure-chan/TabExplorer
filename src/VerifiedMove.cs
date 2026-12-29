@@ -24,7 +24,7 @@ namespace TabExplorer
                 FileInformation f;
                 IOCheck(GetFileInformationByHandle(h,out f));
                 var attr=(FileAttributes)f.Attributes;
-                if(IdentityOf(h)!=(original ? n.Original : n.Identity) ||
+                if(FileIdentity(f)!=(original ? n.Original : n.Identity) ||
                    (attr & FileAttributes.ReparsePoint)!=0 || ((attr & FileAttributes.Directory)!=0)!=n.Folder ||
                    (!n.Folder && (long)f.SizeHigh*4294967296L+f.SizeLow!=n.Size) ||
                    (original && (attr!=n.Attributes || !SameStreams(n,path) ||
@@ -52,7 +52,7 @@ namespace TabExplorer
             return SetFileInformationByHandle(file,FileIoPriorityHintInfo,lowPriority,4);
         }
 
-        static void VerifyAndRemove(CopyTree tree,IntPtr buffer,TransferJob job,MoveReceipt receipt,int index,bool parallel)
+        static void VerifyAndRemove(CopyTree tree,IntPtr buffer,TransferJob job,MoveReceipt receipt,int index,bool parallel,bool lastItem=true)
         {
             var originals=new SafeFileHandle[tree.Nodes.Count];
             var targets=new SafeFileHandle[tree.Nodes.Count];
@@ -96,7 +96,9 @@ namespace TabExplorer
                 // Cancellation is honored up to the commit boundary. The short
                 // deletion phase cannot cancel half a selected folder by request.
                 job.Check();
-                job.Finalizing=true;
+                // Keep accepting pause/cancel while there is more work. No
+                // interruption is allowed inside the deletion loop itself.
+                job.BeginMoveCommit(lastItem);
                 job.Stage="移動を確定中";
                 for(int i=originals.Length-1;i>=0;i--)
                 {

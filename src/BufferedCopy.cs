@@ -195,7 +195,8 @@ namespace TabExplorer
                             if(error!=0) throw new IOException(new System.ComponentModel.Win32Exception(error).Message);
                         }
                         committed=true;
-                        if(moving) VerifyAndRemove(tree,buffer,job,movement,tree.Index,parallel);
+                        if(moving) VerifyAndRemove(tree,buffer,job,movement,tree.Index,parallel,
+                                                   i==trees.Count-1 && pending==0);
                         else if(copies!=null)copies[tree.Index]=tree.Final;
                     }
                     finally
@@ -206,6 +207,7 @@ namespace TabExplorer
                 }
                 // Only hand off after every planned move has been verified.
                 // An exception or cancellation never starts a second operation.
+                if(deferred!=null) job.Check();
                 shellItems=deferred;
                 return true;
             }
@@ -221,7 +223,7 @@ namespace TabExplorer
                 IOCheck(!h.IsInvalid);
                 FileInformation info;
                 IOCheck(GetFileInformationByHandle(h,out info));
-                if((n.Original!=null && IdentityOf(h)!=n.Original) || (long)info.SizeHigh*4294967296L+info.SizeLow!=n.Size || info.Attributes!=(uint)n.Attributes ||
+                if((n.Original!=null && FileIdentity(info)!=n.Original) || (long)info.SizeHigh*4294967296L+info.SizeLow!=n.Size || info.Attributes!=(uint)n.Attributes ||
                     ((long)info.WriteHigh<<32 | info.WriteLow)!=n.Modified.ToFileTimeUtc())
                     throw new IOException("コピー元が変更されました。");
                 return h;
@@ -241,8 +243,38 @@ namespace TabExplorer
             }
             catch{h.Dispose();throw;}
         }
+        // FileBasicInfo sets both UTC timestamps and optional attributes on
+        // the exact staging object. No delete sharing until the update ends.
+        // Set timestamps after the zone stream closes or a directory is filled.
+        static void CompleteMoveNode(CopyNode n)
+        {
+            const uint readWriteAttributes=0x80 | 0x100;
+            using(var h=CreateFile(n.Path,readWriteAttributes,FileShare.ReadWrite,IntPtr.Zero,
+                                   FileMode.Open,0x02200000,IntPtr.Zero))
+            {
+                FileInformation info;
+                if(n.Identity==null || h.IsInvalid || !GetFileInformationByHandle(h,out info) ||
+                   FileIdentity(info)!=n.Identity || ((FileAttributes)info.Attributes &
+                       (FileAttributes.Directory|FileAttributes.ReparsePoint))!=(n.Attributes & FileAttributes.Directory))
+                    throw new IOException("転送先が変更されました。");
+                if(n.ZoneSize>=0) CopyZone(n);
+                SetMoveMetadata(n,h);
+            }
+        }
+
+        static void SetMoveMetadata(CopyNode n,SafeFileHandle h)
+        {
+            byte[] basic=new byte[40];
+            BitConverter.GetBytes(n.Created.ToFileTimeUtc()).CopyTo(basic,0);
+            BitConverter.GetBytes(n.Modified.ToFileTimeUtc()).CopyTo(basic,16);
+            var attr=n.Attributes & ~FileAttributes.Directory;
+            if(attr!=FileAttributes.Archive) BitConverter.GetBytes((uint)attr).CopyTo(basic,32);
+            IOCheck(SetFileInformationByHandle(h,0,basic,40));
+        }
+
         static void CompleteNode(CopyNode n)
         {
+            if(n.Original!=null) { CompleteMoveNode(n); return; }
             if(n.Identity==null || n.Identity!=ItemIdentity(n.Path)) throw new IOException("転送先が変更されました。");
             if(n.Folder)
             {
@@ -251,7 +283,6 @@ namespace TabExplorer
             }
             else
             {
-                if(n.ZoneSize>=0) CopyZone(n);
                 File.SetCreationTimeUtc(n.Path,n.Created);
                 File.SetLastWriteTimeUtc(n.Path,n.Modified);
             }
@@ -267,7 +298,20 @@ namespace TabExplorer
                 {
                     job.YieldDrive();
                     StreamBlock(output,new IntPtr(buf.ToInt64()+n.Offset),(int)n.Size,true,job);
-                    if(n.Original!=null) IOCheck(FlushFileBuffers(output));
+                    if(n.Original!=null)
+                    {
+                        long start=System.Diagnostics.Stopwatch.GetTimestamp();
+                        IOCheck(FlushFileBuffers(output));
+                        job.Flushed(System.Diagnostics.Stopwatch.GetTimestamp()-start);
+                        // As before, flush the data first. A new, unshared-for-delete
+                        // output handle still identifies our file. Files with zone
+                        // data get their timestamps only after that stream closes.
+                        if(n.ZoneSize<0)
+                        {
+                            SetMoveMetadata(n,output);
+                            continue;
+                        }
+                    }
                 }
                 CompleteNode(n);
             }

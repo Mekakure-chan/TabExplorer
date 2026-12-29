@@ -114,6 +114,12 @@ namespace TabExplorer
             Stage = null;
             if (Mode == 1 || crossVolumeMove) SetThreadPriority(GetCurrentThread(), 0x10000);
         }
+        internal void BeginMoveCommit(bool lastItem)
+        {
+            // Disable controls only at the final point of no return. During
+            // earlier commits, the next Check observes the user's request.
+            Finalizing=lastItem;
+        }
         internal void Cancel()
         {
             if (Finalizing || Stage == null) return;

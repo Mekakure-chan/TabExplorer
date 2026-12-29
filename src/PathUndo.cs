@@ -92,8 +92,12 @@ namespace TabExplorer
         static string IdentityOf(SafeFileHandle handle)
         {
             FileInformation f;
-            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out f) ||
-                (f.IndexHigh == 0 && f.IndexLow == 0)) return null;
+            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out f)) return null;
+            return FileIdentity(f);
+        }
+        static string FileIdentity(FileInformation f)
+        {
+            if (f.IndexHigh == 0 && f.IndexLow == 0) return null;
             return String.Format("{0:X8}{1:X8}{2:X8}", f.Volume, f.IndexHigh, f.IndexLow);
         }
         internal static string ItemIdentity(string path)
