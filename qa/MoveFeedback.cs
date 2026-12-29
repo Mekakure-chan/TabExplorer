@@ -55,6 +55,56 @@ namespace TabExplorer
                 source.List.SelectedIndices.Add(0);
                 source.List.SelectedIndices.Add(1);
                 var label = w.Controls.OfType<Label>().Single();
+                source.List.SelectedIndices.Clear();
+                source.List.SelectedIndices.Add(0);
+                Command(w, Keys.Control | Keys.X);
+                Command(w, Keys.Control | Keys.V);
+                Assert(w.IsCut(paths[0]) && !w.IsTransferring && label.Text.Contains("Ctrl+V") &&
+                    label.Text.Contains("すでに"), "paste at source explains how to retry");
+                target.FocusFiles();
+                Assert(!label.Text.Contains("すでに") && label.Text.Contains("移動待ち") &&
+                    Clipboard.GetFileDropList().Contains(paths[0]), "source warning clears at destination without losing cut");
+                target.Navigate(paths[0]);
+                target.FocusFiles();
+                await Until(() => target.Tab.Path == paths[0] && target.List.VirtualListSize == 0, 5000, "inside cut folder");
+                Command(w, Keys.Control | Keys.V);
+                Assert(!w.IsTransferring && w.IsCut(paths[0]) && label.Text.Contains("自身やその中") &&
+                    !Directory.EnumerateFileSystemEntries(paths[0]).Any(), "recursive paste refused without losing cut");
+                source.FocusFiles();
+                bool warningFollowed = label.Text.Contains("自身やその中");
+                source.List.SelectedIndices.Clear();
+                source.List.SelectedIndices.Add(2);
+                Command(w, Keys.Control | Keys.C);
+                await Task.Delay(200);
+                Assert(Clipboard.GetFileDropList().Contains(other) && !w.IsCut(paths[0]), "copy replaces blocked cut");
+                Assert(!label.Text.Contains("自身やその中") && !label.Text.Contains("移動待ち"),
+                    "blocked paste warning clears for next copy");
+                Assert(!warningFollowed, "blocked paste warning stays with its destination");
+                source.List.SelectedIndices.Clear();
+                source.List.SelectedIndices.Add(0);
+                Command(w, Keys.Control | Keys.X);
+                target.FocusFiles();
+                Command(w, Keys.Control | Keys.V);
+                Assert(w.IsCut(paths[0]) && label.Text.Contains("自身やその中"), "cut still pending on blocked target");
+                // The private service session has no keyboard focus. Exercise the same
+                // guarded cancellation and wait for the real clipboard notification.
+                uint pending = Actions.GetClipboardSequenceNumber();
+                Assert(Actions.CancelCut(w.Handle, pending), "cancel blocked cut");
+                await Until(() => !w.IsCut(paths[0]) && !Clipboard.ContainsFileDropList(), 3000, "cancel notification");
+                Assert(!label.Text.Contains("自身やその中") && !label.Text.Contains("移動待ち"),
+                    "cancelling a cut retires the blocked paste warning");
+                Actions.ToClipboard(new[] { paths[0] }, false);
+                Command(w, Keys.Control | Keys.V);
+                Assert(label.Text.Contains("自身やその中"), "recursive copy also explains refusal");
+                Actions.ToClipboard(new[] { other }, false);
+                await Until(() => !label.Text.Contains("自身やその中"), 3000, "changed copy clears blocked paste notice");
+                Assert(Clipboard.GetFileDropList().Contains(other), "external clipboard stays intact after refusal");
+                target.Navigate(dst);
+                await Until(() => target.List.VirtualListSize == 1, 5000, "restore target");
+                source.FocusFiles();
+                source.List.SelectedIndices.Clear();
+                source.List.SelectedIndices.Add(0);
+                source.List.SelectedIndices.Add(1);
                 Command(w, Keys.Control | Keys.X);
                 Command(w, Keys.F6);
                 Assert(paths.All(w.IsCut) && label.Text.Contains("2件を移動待ち"), "cut feedback survives pane change");
@@ -80,7 +130,11 @@ namespace TabExplorer
                 source.List.SelectedIndices.Add(0);
                 source.List.SelectedIndices.Add(1);
                 Command(w, Keys.Control | Keys.X);
+                Command(w, Keys.Control | Keys.V);
+                Assert(paths.All(w.IsCut) && paths.All(Directory.Exists) && label.Text.Contains("Ctrl+V"),
+                    "retry starts with both source folders intact");
                 Command(w, Keys.F6);
+                Assert(!label.Text.Contains("すでに") && paths.All(w.IsCut), "retry in another pane keeps both sources");
                 WithMenu(w, "操作", items => Assert(FindCommand(items, "2件をここに移動").Enabled,
                     "edit menu announces move with number of items"));
                 Command(w, Keys.Control | Keys.V);

@@ -27,7 +27,7 @@ namespace TabExplorer
 
         void ClipboardChanged()
         {
-            if (cutPaths == null && !retrySequence.HasValue) return;
+            if (cutPaths == null && !retrySequence.HasValue && !pasteHintSequence.HasValue) return;
             uint current = Actions.GetClipboardSequenceNumber();
             bool retireRetry = retrySequence.HasValue && retrySequence.Value != current;
             if (retireRetry) retrySequence = null;
@@ -36,7 +36,9 @@ namespace TabExplorer
                 cutPaths = null;
                 foreach (var pane in Panes) if (pane.Live) pane.List.Invalidate();
             }
-            if (retireRetry && !IsTransferring) OperationMessage = "";
+            // A rejected destination describes this clipboard snapshot only.
+            bool retireHint = pasteHintSequence.HasValue && pasteHintSequence.Value != current;
+            if ((retireRetry || retireHint) && !IsTransferring) OperationMessage = "";
             else RefreshSummary();
         }
 

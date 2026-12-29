@@ -159,6 +159,15 @@ namespace TabExplorer
                 tabs.RemoveRange(tabs.Count-3,3);
                 Command(w,Keys.Control | Keys.D);
                 Assert(w.Model.Favorites.SequenceEqual(new[]{original.Tab.Path}),"Ctrl+D stores location");
+                var repeatedD = Message.Create(original.List.Handle, 0x100, (IntPtr)Keys.D, (IntPtr)0x40000001);
+                var shortcut = typeof(MainWindow).GetMethod("ProcessCmdKey",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                shortcut.Invoke(w, new object[] { repeatedD, Keys.Control | Keys.D });
+                Assert(w.Model.Favorites.SequenceEqual(new[]{original.Tab.Path}), "holding Ctrl+D keeps new favorite");
+                Command(w, Keys.Control | Keys.D);
+                shortcut.Invoke(w, new object[] { repeatedD, Keys.Control | Keys.D });
+                Assert(w.Model.Favorites.Count == 0, "holding Ctrl+D does not restore removed favorite");
+                Command(w, Keys.Control | Keys.D);
                 WithMenu(w,"場所・ドライブ", items => Assert(items.Any(x => x.Text.StartsWith("★") && x.ToolTipText.Split('\n')[0] == original.Tab.Path && x.ToolTipText.Contains("Ctrl+Enter")),"favorite listed by full path"));
                 WithMenu(w,"場所・ドライブ",items=>Assert(items.Any(x=>x.Text.StartsWith("お気に入り一覧・検索…") && x.Enabled),
                     "favorite picker available after registration"));

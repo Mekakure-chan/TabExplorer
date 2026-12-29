@@ -269,12 +269,14 @@ namespace TabExplorer
         }
         bool tabHintVisible;
         bool renameHintVisible;
-        internal void TabHint(string message, string compact = null)
+        uint? pasteHintSequence;
+        internal void TabHint(string message, string compact = null, uint? clipboardSequence = null)
         {
             // Do not hide an interrupted cut/paste or an ongoing transfer.
             if (retrySequence.HasValue || IsTransferring || saveError != null) return;
             SetResult(message, compact ?? message);
             tabHintVisible = true;
+            pasteHintSequence = clipboardSequence;
             resultTimeout.Interval = 4500;
         }
         void SetResult(string message, string compact)
@@ -282,6 +284,7 @@ namespace TabExplorer
             resultTimeout.Stop();
             recentMove = null;
             tabHintVisible = false;
+            pasteHintSequence = null;
             renameHintVisible = false;
             resultTimeout.Interval = 10000;
             retrySequence = null;
@@ -1951,7 +1954,8 @@ async void PasteInto(string destination, uint? expectedSequence = null, bool mem
         }
         if (Actions.ContainsDestination(paths, destination))
         {
-            OperationMessage = "自身やその中には貼り付けできません。別のフォルダーを選んでください。";
+            TabHint("自身やその中には貼り付けできません。別のフォルダーを選んでください。",
+                clipboardSequence: sequence);
             return;
         }
         if (!cut)
@@ -1961,9 +1965,8 @@ async void PasteInto(string destination, uint? expectedSequence = null, bool mem
         }
         if (Actions.AlreadyHere(paths, destination))
         {
-            OperationMessage = "切り取った項目はすでにこのフォルダーにあります";
-            retrySequence = sequence;
-            RefreshSummary();
+            TabHint("切り取った項目はすでにこのフォルダーにあります。移動先で Ctrl+V を押してください。",
+                "すでにこの場所にあります。移動先で Ctrl+V", sequence);
             return;
         }
         if (!activeCuts.Add(sequence)) return;
@@ -2158,7 +2161,7 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     // Holding a shortcut must not close a whole group or start duplicate transfers.
     if ((msg.LParam.ToInt64() & 0x40000000L) != 0 &&
         (key == (Keys.Control | Keys.W) || key == (Keys.Control | Keys.T) ||
-         key == (Keys.Control | Keys.Shift | Keys.T) ||
+         key == (Keys.Control | Keys.Shift | Keys.T) || key == (Keys.Control | Keys.D) ||
          (!address.Focused && !filter.Focused && (key == Keys.Delete || key == (Keys.Control | Keys.V) ||
           key == (Keys.Control | Keys.Enter)))))
         return true;
