@@ -101,7 +101,7 @@ namespace TabExplorer
                 {
                     if (job != null && !link && !recycle) job.Check();
                     if (link && (move || recycle)) throw new ArgumentException("ショートカット操作が不正です。");
-                    if (!recycle) ValidateTransfer(files, destination, move);
+                    bool quietMove = !recycle && ValidateTransfer(files, destination, move);
                     if (link)
                     {
                         for (int i = 0; i < files.Length; ++i)
@@ -139,14 +139,14 @@ namespace TabExplorer
                     try
                     {
                         // The shell progress window can take the keyboard while a single
-                        // file is being recycled. Keep warnings and confirmations enabled.
+                        // file is recycled or a local move finishes. Keep all prompts enabled.
                         const uint AllowUndo = 0x40, RecycleOnDelete = 0x80000, Silent = 0x4;
                         // Only duplicates in their own directory get a new name.
                         // Conflicts with files in other folders still go to the shell.
                         const uint RenameOnCollision = 0x8;
                         bool duplicate = !move && !recycle && AlreadyHere(files, destination);
                         op.SetOperationFlags((across ? 0u : AllowUndo) | (duplicate ? RenameOnCollision : 0) | (recycle ? RecycleOnDelete : 0) |
-                                             (singleFile != null ? Silent : 0));
+                                             (singleFile != null || quietMove ? Silent : 0));
                         if (!recycle)
                             target = Item(destination);
                         for (int i = 0; i < files.Length; i++)

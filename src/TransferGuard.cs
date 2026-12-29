@@ -54,10 +54,16 @@ namespace TabExplorer
                 (root.StartsWith(@"\\", StringComparison.Ordinal) || root.EndsWith(@"\", StringComparison.Ordinal)) ? root : null;
         }
 
-        internal static void ValidateTransfer(string[] sources, string destination, bool move)
+        // True only for short local moves that need no copy progress.
+        // Compare resolved device names, since a mount can share a drive letter.
+        internal static bool ValidateTransfer(string[] sources, string destination, bool move)
         {
             string target = FolderAddress.TrimEndSeparators(Path.GetFullPath(destination));
             string resolved = ResolvedDirectory(target);
+            bool quiet = move && sources.Length <= 32 && resolved != null &&
+                resolved.StartsWith(@"\Device\HarddiskVolume", StringComparison.OrdinalIgnoreCase);
+            int slash = quiet ? resolved.IndexOf('\\', 8) : -1;
+            string volume = slash < 0 ? resolved : resolved.Substring(0, slash);
             var parents = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             foreach (string source in sources)
             {
@@ -75,7 +81,11 @@ namespace TabExplorer
                 if (move && (String.Equals(parent, target, StringComparison.OrdinalIgnoreCase) ||
                              (actual != null && String.Equals(actual, resolved, StringComparison.OrdinalIgnoreCase))))
                     throw new IOException("移動元と移動先が同じです。別のフォルダーを選んでください。");
+                // A merge can be a long operation. Retain normal progress for it.
+                if (quiet && (actual == null || !Inside(actual, volume) || DifferentDrive(path, target) ||
+                    Directory.Exists(Path.Combine(target, Path.GetFileName(path))))) quiet = false;
             }
+            return quiet;
         }
     }
 }

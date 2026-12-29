@@ -229,6 +229,21 @@ namespace TabExplorer
                 else ResumeUnchangedPaths(change);
                 if (!batch.Rename) RememberMoves(result);
             }
+            // Watcher notifications are debounced. Reconcile both parents before
+            // announcing completion so a new selection uses the restored rows.
+            if (!batch.Rename && result.Completed > 0 && !IsDisposed)
+            {
+                var parents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < batch.Paths.Length; i++)
+                {
+                    string restored = result.DestinationAt(i);
+                    if (String.IsNullOrEmpty(restored)) continue;
+                    parents.Add(PathKey(Path.GetDirectoryName(batch.Current[i])));
+                    parents.Add(PathKey(Path.GetDirectoryName(restored)));
+                }
+                await Task.WhenAll(Panes.Where(p => p.Live && parents.Contains(PathKey(p.Tab.Path)))
+                    .Select(p => p.ReloadAsync(true, true)));
+            }
             return Enumerable.Range(0, batch.Paths.Length).Select(result.DestinationAt)
                 .Where(path => !String.IsNullOrEmpty(path)).ToArray();
         }

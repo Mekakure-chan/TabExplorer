@@ -2086,6 +2086,10 @@ namespace TabExplorer
         }
         public async void Reload(bool remember, bool background = false, bool retryShare = false)
         {
+            await ReloadAsync(remember, background, retryShare);
+        }
+        internal async Task ReloadAsync(bool remember, bool background, bool retryShare = false)
+        {
             if (!live) return;
             UpdateFilterCaption();
             host.UpdateLetterWatch();
