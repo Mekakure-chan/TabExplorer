@@ -159,7 +159,8 @@ namespace TabExplorer
                             var drive = controls.OfType<Label>().Single(l => l.Text.StartsWith("ドライブ容量"));
                             Assert(drive.Top == drive.Parent.Controls.OfType<Label>().Where(l => l.Visible).Min(l => l.Top),
                                 "contextual drive instructions come first");
-                            foreach (string query in new[]{"Ｆ８", "Ctrl+,", "ctrl+shift+a", "作成者", "高画質化　4倍"})
+                            foreach (string query in new[]{"Ｆ８", "Ctrl+,", "ctrl+shift+a", "作成者", "高画質化　4倍",
+                                "Ctrl+H", "Ｆ７", "Ctrl+Shift+H", "Ctrl+Shift+C", "Alt+4"})
                             {
                                 search.Text = query;
                                 Assert(controls.OfType<Label>().Any(l => l.Visible && l.Text.StartsWith("1 / ")),

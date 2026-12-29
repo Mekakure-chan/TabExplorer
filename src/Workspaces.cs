@@ -167,19 +167,26 @@ namespace TabExplorer
             {
                 string layout = SetPicker.Summary(Model.Layout, Panes.Sum(p => p.State.Tabs.Count));
                 var label = new Label { Text = "セット名　（保存する配置　" + layout + "）", AutoSize = true, Left = 17, Top = 17 };
-                var input = new TextBox { AccessibleName = "セット名", MaxLength = 48, Width = 384, Left = 20, Top = 46 };
+                const int nameLimit = 48;
+                var input = new TextBox { AccessibleName = "セット名", MaxLength = 2048, Width = 384, Left = 20, Top = 46 };
                 var saveSet = new Button { Text = "保存", Left = 208, Top = 120, Width = 92, Height = 32, Enabled = false };
                 var cancel = new Button { Text = "キャンセル", Left = 308, Top = 120, Width = 96, Height = 32, DialogResult = DialogResult.Cancel };
                 var hint=new Label {Left=17,Top=80,Width=390,Height=32,UseMnemonic=false,AutoEllipsis=true};
-                Func<string> entered=()=>TabPalette.CleanAlias(input.Text).Trim();
-                Func<TabSet> existing=()=>Model.TabSets.FirstOrDefault(x=>String.Equals(x.Name,entered(),StringComparison.OrdinalIgnoreCase));
+                Func<string> entered=()=>input.TextLength > nameLimit ? "" : TabPalette.CleanAlias(input.Text);
+                Func<TabSet> existing=()=>{
+                    string nameToFind = entered();
+                    return nameToFind.Length == 0 ? null : Model.TabSets.FirstOrDefault(x =>
+                        String.Equals(x.Name,nameToFind,StringComparison.OrdinalIgnoreCase));
+                };
                 Action refresh=()=>{
+                    bool tooLong = input.TextLength > nameLimit;
                     var found=existing();
                     saveSet.Enabled=entered().Length>0;
                     saveSet.Text=found==null?"保存":"上書き…";
-                    hint.ForeColor=found==null?ExplorerColors.SecondaryInk:ExplorerColors.ErrorInk;
-                    hint.Text=found!=null?"同名の登録あり　"+SetPicker.Summary(found):
-                        saveSet.Enabled?"新しいタブセットとして保存します。":"あとで見分けやすい名前を入力してください。";
+                    hint.ForeColor=found==null && !tooLong ? ExplorerColors.SecondaryInk : ExplorerColors.ErrorInk;
+                    hint.Text=tooLong ? "セット名を " + nameLimit + " 文字以内にしてください。　" + input.TextLength + " / " + nameLimit :
+                        found!=null?"同名の登録あり　"+SetPicker.Summary(found):
+                        saveSet.Enabled?"新しいタブセットとして保存します。":"セット名を " + nameLimit + " 文字以内で入力してください。";
                 };
                 input.TextChanged+=(s,e)=>refresh();
                 refresh();
@@ -301,12 +308,13 @@ namespace TabExplorer
                 tools.Controls.AddRange(new Control[]{description,clear,suggest});
                 var list = new ListView { Dock = DockStyle.Fill, CheckBoxes = true, View = View.Details, FullRowSelect = true,
                     HideSelection = false, ShowItemToolTips = true, MultiSelect = false, AccessibleName = "閉じるタブ" };
-                list.Columns.Add("枠・位置", 109);
-                list.Columns.Add("タブ名", 164);
-                list.Columns.Add("絞り込み", 130);
-                list.Columns.Add("状態", 145);
-                list.Columns.Add("表示", 100);
-                list.Columns.Add("フォルダー", 116);
+                list.Columns.Add("枠・位置", 87);
+                list.Columns.Add("タブ名", 125);
+                list.Columns.Add("グループ", 108);
+                list.Columns.Add("絞り込み", 94);
+                list.Columns.Add("状態", 114);
+                list.Columns.Add("表示", 146);
+                list.Columns.Add("フォルダー", 96);
                 var footer = new Panel { Height = 53, Dock = DockStyle.Bottom, Padding = new Padding(12,9,12,9) };
                 var close = new Button { Dock = DockStyle.Right, Width = 150, Text = "選んだタブを閉じる", Enabled = false, DialogResult = DialogResult.OK };
                 var cancel = new Button { Dock = DockStyle.Right, Width = 100, Text = "キャンセル", DialogResult = DialogResult.Cancel };
@@ -330,10 +338,16 @@ namespace TabExplorer
                         else if(!String.IsNullOrEmpty(tab.Alias))state+=" 別名";
                         else if(tab.Selected.Length>0)state+=" 選択あり";
                         else if(tab.Back.Count+tab.Forward.Count>0)state+=" 履歴あり";
-                        string view=tab.Pictures?"サムネイル":"詳細";
-                        var row = new ListViewItem(new[] { "枠" + (pos.Index+1) + " ・ " + (pos.Slot+1), tab.Title, tab.Filter ?? "", state.Trim(), view, tab.Path }, section);
+                        string view = tab.Pictures ? (tab.ThumbnailSize == 0 ? "サムネイル小" :
+                            tab.ThumbnailSize == 2 ? "サムネイル大" : "サムネイル") : "詳細";
+                        if (tab.ShowHidden) view += "＋隠し項目";
+                        var row = new ListViewItem(new[] { "枠" + (pos.Index+1) + " ・ " + (pos.Slot+1),
+                            tab.Title, tab.GroupName ?? "", tab.Filter ?? "", state.Trim(), view, tab.Path }, section);
                         row.Tag = tab;
-                        row.ToolTipText = tab.Path + "\n" + tab.Title + "　" + tab.Filter + "\n" + view + "　" +
+                        row.ToolTipText = tab.Path + "\n" + tab.Title +
+                            (String.IsNullOrEmpty(tab.GroupName) ? "" : "\nグループ　" + tab.GroupName) +
+                            (String.IsNullOrEmpty(tab.Filter) ? "" : "\n絞り込み　" + tab.Filter) +
+                            "\n" + state.Trim() + "　" + view + (tab.Pictures && tab.SquareThumbnails ? "（正方形）" : "") + "　" +
                             new[]{"名前","更新日時","種類","サイズ"}[tab.SortColumn] + (tab.Descending?" ▼":" ▲");
                         if (tab.TabColor > 0 && !SystemInformation.HighContrast) row.BackColor = TabPalette.Fill(tab.TabColor, list.BackColor);
                         list.Items.Add(row);

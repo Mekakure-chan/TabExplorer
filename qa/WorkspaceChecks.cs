@@ -65,6 +65,28 @@ namespace TabExplorer
             w.Active.FocusFiles();
         }
 
+        static void InspectWorkspaceDialog(MainWindow w, Keys shortcut, Action<Form> check)
+        {
+            Exception fault = null;
+            bool seen = false;
+            using (var timer = new System.Windows.Forms.Timer { Interval = 60 })
+            {
+                timer.Tick += (s,e) => {
+                    var dialog = w.OwnedForms.FirstOrDefault(f => f.Visible && f.Modal);
+                    if (dialog == null) return;
+                    timer.Stop();
+                    seen = true;
+                    try { check(dialog); }
+                    catch (Exception error) { fault = error; }
+                    finally { dialog.Close(); }
+                };
+                timer.Start();
+                Command(w, shortcut);
+            }
+            if (fault != null) throw fault;
+            Assert(seen, "workspace dialog opened " + shortcut);
+        }
+
         static void CheckSetPicker(MainWindow w)
         {
             var variants = Enumerable.Range(1, 24).Select(n => {
@@ -153,6 +175,18 @@ namespace TabExplorer
                 Assert(w.DuplicateSuggestions().SetEquals(new[]{plain}),"selection is protected from duplicate suggestions");
                 plain.ShowHidden=true;
                 Assert(w.DuplicateSuggestions().Count==0,"hidden visibility distinguishes otherwise equal views");
+                extra.GroupName = "午前";
+                extra.GroupFolded = true;
+                InspectWorkspaceDialog(w, Keys.Control | Keys.Shift | Keys.D, dialog => {
+                    var list = SettingControls(dialog).OfType<ListView>().Single();
+                    var grouped = list.Items.Cast<ListViewItem>().Single(i => i.Tag == extra);
+                    int column = list.Columns.Cast<ColumnHeader>().Single(c => c.Text == "グループ").Index;
+                    Assert(grouped.SubItems[column].Text == "午前" && grouped.ToolTipText.Contains("午前") &&
+                        !w.DuplicateSuggestions().Contains(extra), "group is identified even on a selected duplicate");
+                    var hidden = list.Items.Cast<ListViewItem>().Single(i => i.Tag == plain);
+                    Assert(hidden.SubItems.Cast<ListViewItem.ListViewSubItem>().Any(i => i.Text == "詳細＋隠し項目"),
+                        "duplicate list distinguishes hidden file display");
+                });
                 plain.ShowHidden=false;
                 plain.Pictures=true;
                 Assert(w.DuplicateSuggestions().Count==0,"different view retained when paths match");
@@ -208,6 +242,19 @@ namespace TabExplorer
                 w.Model.Favorites.Remove(empty);
                 original.FocusFiles();
                 CheckFavoritePicker(w);
+                InspectWorkspaceDialog(w, Keys.Control | Keys.Shift | Keys.S, dialog => {
+                    var input = dialog.Controls.OfType<TextBox>().Single();
+                    var save = Setting<Button>(dialog,"保存");
+                    input.Text = new string('あ',48);
+                    Assert(save.Enabled, "tab set accepts 48 characters");
+                    input.AppendText("い");
+                    Assert(input.MaxLength > 48 && !save.Enabled && dialog.Controls.OfType<Label>().Any(l =>
+                        l.Text.Contains("49 / 48")), "long set names stay editable with a length warning");
+                    input.Text = "　 ";
+                    Assert(!save.Enabled, "blank set name rejected");
+                    input.Text = "修正後";
+                    Assert(save.Enabled, "corrected set name accepted");
+                });
                 CheckSetPicker(w);
                 w.StoreSet("64枠");
                 var set = w.Model.TabSets.Single();
