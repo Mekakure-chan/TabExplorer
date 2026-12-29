@@ -129,7 +129,16 @@ namespace TabExplorer
                             result.SetResult(false);
                             return;
                         }
-                        if (quietMove) job.BeginLocalMove(files.Length);
+                        if (quietMove)
+                        {
+                            job.BeginLocalMove(files.Length);
+                            bool? moved = MoveLocalBatch(files, destination, receipt, job);
+                            if (moved.HasValue)
+                            {
+                                result.SetResult(moved.Value);
+                                return;
+                            }
+                        }
                         else job.Shell(across);
                     }
                     // The watcher may not have reported a replacement yet. Check on the shell thread.

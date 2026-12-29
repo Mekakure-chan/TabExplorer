@@ -58,6 +58,11 @@ namespace TabExplorer
             string id = Actions.ItemIdentity(source);
             if (id != null) OriginalIds[index] = id;
         }
+        internal void RecordLocalMove(int index, string location, string identity)
+        {
+            identities[index] = identity;
+            Record(index, location);
+        }
         internal void RecordShellMove(int index, string location)
         {
             if (TrackUndo && !moved[index] && !MergedAt(index))
@@ -76,6 +81,7 @@ namespace TabExplorer
             HasUnfinishedMerge=WasInterrupted=true;
         }
         internal int Completed { get; private set; }
+        internal string LocalIssue;
         internal bool WasInterrupted { get; set; }
 
         internal MoveReceipt(int count) { moved = new bool[count]; destinations = new string[count]; }

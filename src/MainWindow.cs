@@ -1823,6 +1823,9 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
             int left = files.Length - receipt.Completed;
             if (job != null && job.KeptCopy)
                 OperationMessage = "照合を中止しました。確認中の項目は移動元と移動先の両方に残しました";
+            else if (receipt.LocalIssue != null)
+                OperationMessage = String.Format("移動を中断　{0:N0} 件移動・{1:N0} 件未移動　{2}",
+                    receipt.Completed, left, receipt.LocalIssue);
             else if (receipt.HasUnfinishedMerge)
                 OperationMessage = receipt.UnfinishedSummary(ok);
             else

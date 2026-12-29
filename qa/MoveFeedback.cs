@@ -167,6 +167,7 @@ namespace TabExplorer
                         folders.All(p => File.ReadAllText(Path.Combine(p, "data.txt")) == Path.GetFileName(p)) &&
                         Directory.GetFileSystemEntries(dst).Length == 3 + round, "batch undo and copy " + (round + 1));
                 }
+                await Actions.CheckLocalBatch(root, Assert);
                 Clipboard.Clear();
                 w.Close();
                 await Until(() => w.IsDisposed, 5000, "closed feedback window");
