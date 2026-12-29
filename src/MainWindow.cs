@@ -2149,6 +2149,11 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         else FindTab();
         return true;
     }
+    if ((key & Keys.Modifiers)==Keys.Alt && (key & Keys.KeyCode)>=Keys.D1 && (key & Keys.KeyCode)<=Keys.D4)
+    {
+        JumpPane((int)(key & Keys.KeyCode)-(int)Keys.D1);
+        return true;
+    }
     if (overview != null && overview.ContainsFocus)
     {
         if (overview.HandleKey(key)) return true;
@@ -2188,11 +2193,6 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     if (key == Keys.F11)
     {
         if ((msg.LParam.ToInt64() & 0x40000000L) == 0) ToggleExpandedPane();
-        return true;
-    }
-    if ((key & Keys.Modifiers)==Keys.Alt && (key & Keys.KeyCode)>=Keys.D1 && (key & Keys.KeyCode)<=Keys.D4)
-    {
-        JumpPane((int)(key & Keys.KeyCode)-(int)Keys.D1);
         return true;
     }
     if (key == Keys.F6 || key == (Keys.Shift | Keys.F6))

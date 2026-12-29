@@ -10,8 +10,45 @@ namespace TabExplorer
     sealed partial class SettingsDialog : Form
     {
         readonly CheckBox disk = new CheckBox { Text = "再起動後もサムネイルを再利用する", AutoSize = true };
-        readonly NumericUpDown limit = new NumericUpDown { Minimum = 256, Maximum = 32768, Increment = 256, ThousandsSeparator = true };
-        readonly NumericUpDown ram = new NumericUpDown { Minimum = 16, Maximum = 512, Increment = 16 };
+        // NumericUpDown normally clamps a draft as soon as focus leaves the field.
+        // Keep invalid text across pages, and never read Value to validate a draft.
+        sealed class CacheLimit : NumericUpDown
+        {
+            internal int? Entered
+            {
+                get
+                {
+                    int n;
+                    var culture = System.Globalization.CultureInfo.CurrentCulture;
+                    var style = ThousandsSeparator ? System.Globalization.NumberStyles.AllowThousands :
+                        System.Globalization.NumberStyles.None;
+                    if (!Int32.TryParse(Text, style, culture, out n) || n < Minimum || n > Maximum) return null;
+                    if (ThousandsSeparator && Text.Contains(culture.NumberFormat.NumberGroupSeparator) &&
+                        Text != n.ToString("N0", culture)) return null;
+                    return n;
+                }
+            }
+
+            // Losing focus also calls UpdateEditText directly on Windows Forms.
+            protected override void UpdateEditText()
+            {
+                if (UserEdit && !Entered.HasValue) return;
+                base.UpdateEditText();
+            }
+
+            protected override void ValidateEditText()
+            {
+                if (Entered.HasValue) base.ValidateEditText();
+            }
+
+            internal string RangeHint(string name)
+            {
+                return String.Format("サムネイル　{0}は {1:N0}～{2:N0} MB の整数", name, Minimum, Maximum);
+            }
+        }
+
+        readonly CacheLimit limit = new CacheLimit { Minimum = 256, Maximum = 32768, Increment = 256, ThousandsSeparator = true };
+        readonly CacheLimit ram = new CacheLimit { Minimum = 16, Maximum = 512, Increment = 16 };
         readonly TextBox location = new TextBox { ReadOnly = true };
         readonly ListBox skip = new ListBox { HorizontalScrollbar = true, IntegralHeight = false };
         readonly Label status = new Label { Text = "使用状況を確認しています…", UseMnemonic = false };
@@ -174,24 +211,27 @@ namespace TabExplorer
         }
         bool reading;
         int statusRequest;
-        // Reading Value validates the editor and interrupts typing a multi-digit number.
-        static bool SameLimit(NumericUpDown field, int old)
+        string ReadLimits(out int diskMB, out int memoryMB)
         {
-            decimal entered;
-            return Decimal.TryParse(field.Text, out entered) && entered == old;
+            var d = limit.Entered;
+            var m = ram.Entered;
+            diskMB = d ?? host.Model.Cache.DiskMB;
+            memoryMB = m ?? host.Model.Cache.MemoryMB;
+            if (disk.Checked && !d.HasValue) return limit.RangeHint("ディスク上限");
+            if (!m.HasValue) return ram.RangeHint("メモリ上限");
+            return null;
         }
-        bool CacheChanged()
+        bool CacheChanged(int diskMB, int memoryMB)
         {
             var old = host.Model.Cache;
-            return old.Disk != disk.Checked || !SameLimit(limit,old.DiskMB) || !SameLimit(ram,old.MemoryMB) ||
+            return old.Disk != disk.Checked || diskMB != old.DiskMB || memoryMB != old.MemoryMB ||
                 old.Location != root || !skip.Items.Cast<string>().SequenceEqual(old.Excluded);
         }
         void SaveOptions()
         {
-            if (busy) return;
-            var diskMB = (int)limit.Value;
-            var memoryMB = (int)ram.Value;
-            if (!CacheChanged()) { Commit(); return; }
+            int diskMB, memoryMB;
+            if (busy || ReadLimits(out diskMB, out memoryMB) != null) return;
+            if (!CacheChanged(diskMB, memoryMB)) { Commit(); return; }
             var next = new CacheSettings { Disk = disk.Checked, DiskMB = diskMB, MemoryMB = memoryMB,
                 Location = root, Excluded = skip.Items.Cast<string>().ToArray() };
             var old=host.Model.Cache;

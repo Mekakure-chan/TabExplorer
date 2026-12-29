@@ -220,14 +220,18 @@ namespace TabExplorer
                 changes.Add(sections[0].Text);
             if (m.SumiScale != Selected(scale)+2 || m.SumiMode != MainWindow.modes[Selected(method)] ||
                 m.SumiType != MainWindow.formats[Selected(format)]) changes.Add(sections[1].Text);
-            if (CacheChanged()) changes.Add(sections[2].Text);
+            int diskMB, memoryMB;
+            string error = ReadLimits(out diskMB, out memoryMB);
+            if (error != null || CacheChanged(diskMB, memoryMB)) changes.Add(sections[2].Text);
             if (m.MonitorDelays != monitor.Checked) changes.Add(sections[3].Text);
             bool pending = changes.Count != 0;
             hint.Text = pending ? "未保存　" + String.Join(" ・ ",changes) : "全枠共通　　Ctrl＋Tab でページを切り替え";
-            hint.ForeColor = pending ? ExplorerColors.BadgeInk : ExplorerColors.SecondaryInk;
+            if (error != null) hint.Text = error;
+            hint.ForeColor = error != null ? ExplorerColors.ErrorInk :
+                pending ? ExplorerColors.BadgeInk : ExplorerColors.SecondaryInk;
             cancel.Text = pending ? "キャンセル" : "閉じる";
-            save.Enabled = pending;
-            save.BackColor = pending ? ExplorerColors.Accent : ExplorerColors.Rail;
+            save.Enabled = pending && error == null;
+            save.BackColor = save.Enabled ? ExplorerColors.Accent : ExplorerColors.Rail;
         }
         void Commit()
         {

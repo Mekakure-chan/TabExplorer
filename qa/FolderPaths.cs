@@ -260,6 +260,12 @@ namespace TabExplorer
                 Assert(!Object.ReferenceEquals(changed,snapshot),"device change discards health cache");
             }
             CheckOverviewCommands(w);
+            Command(w, Keys.Alt | Keys.D1);
+            Assert(w.Active == w.Panes[0] && w.Panes[0].List.Focused && w.Panes.Count(p => p.Visible) == 1 &&
+                   w.Model.Layout == layout, "numbered pane shortcut keeps drive overview open");
+            Command(w, Keys.Alt | Keys.D2);
+            Assert(w.Active == pane && pane.List.Focused && w.Panes.Select(p => p.Tab.Path).SequenceEqual(originalPaths),
+                   "return from drive overview shortcut preserves all pane paths");
             Command(w, Keys.Escape);
             Assert(pane.Bounds == bounds && pane.Tab == pinned && w.Model.Layout == layout && pane.List.Focused,
                    "closing the overview restores the original pane and focus");

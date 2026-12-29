@@ -140,6 +140,28 @@ namespace TabExplorer
                 Assert(SettingControls(dialog).OfType<LocationLabel>().Single(c => c.Visible).Text == w.Active.Tab.Path &&
                     Setting<Button>(dialog,"基本の使い方").Visible, "maintenance identifies the target and keeps guide access");
                 Setting<RadioButton>(dialog,"サムネイル").PerformClick();
+                var limits = SettingControls(dialog).OfType<NumericUpDown>().ToArray();
+                var diskEdit = limits.Single(f => f.ThousandsSeparator).Controls.OfType<TextBox>().Single();
+                var ramEdit = limits.Single(f => !f.ThousandsSeparator).Controls.OfType<TextBox>().Single();
+                var accept = (Button)dialog.AcceptButton;
+                ramEdit.Focus();
+                ramEdit.Text = "999";
+                Assert(!accept.Enabled && SettingControls(dialog).OfType<Label>().Any(l =>
+                    l.Visible && l.Text.Contains("メモリ上限") && l.Text.Contains("512")),
+                    "invalid cache draft explains the range and blocks other pages from saving");
+                Setting<RadioButton>(dialog,"基本設定").PerformClick();
+                Assert(!accept.Enabled && ramEdit.Text == "999", "page change preserves invalid memory draft");
+                Setting<RadioButton>(dialog,"サムネイル").PerformClick();
+                ramEdit.Text = "";
+                Assert(!accept.Enabled, "empty cache budget cannot be saved");
+                ramEdit.Text = "16";
+                Assert(accept.Enabled, "minimum memory budget is valid");
+                ramEdit.Text = "512";
+                diskEdit.Text = "32769";
+                Assert(!accept.Enabled, "reject disk budget above maximum");
+                diskEdit.Text = "32768";
+                Assert(accept.Enabled && w.Model.Cache == oldCache && oldCache.MemoryMB != 512,
+                    "corrected maximum budgets remain a draft until save");
                 Setting<Button>(dialog,"現在の場所を追加").PerformClick();
                 Setting<Button>(dialog,"現在の場所を追加").PerformClick();
                 Assert(SettingControls(dialog).OfType<ListBox>().Single().Items.Count == 1,
