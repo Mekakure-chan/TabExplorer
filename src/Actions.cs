@@ -101,7 +101,8 @@ namespace TabExplorer
                 {
                     if (job != null && !link && !recycle) job.Check();
                     if (link && (move || recycle)) throw new ArgumentException("ショートカット操作が不正です。");
-                    bool quietMove = !recycle && ValidateTransfer(files, destination, move);
+                    bool quietMove = !recycle && ValidateTransfer(files, destination, move) &&
+                        (job != null || files.Length == 1);
                     if (link)
                     {
                         for (int i = 0; i < files.Length; ++i)
@@ -116,7 +117,7 @@ namespace TabExplorer
                     bool[] shellItems = null;
                     if (job != null && !recycle)
                     {
-                        if ((!move || across) && TryBuffered(files, destination, copies, job,
+                        if (job.Mode != 3 && (!move || across) && TryBuffered(files, destination, copies, job,
                             move ? receipt ?? new MoveReceipt(files.Length) : null, out shellItems) && shellItems == null)
                         {
                             result.SetResult(true);
@@ -128,7 +129,8 @@ namespace TabExplorer
                             result.SetResult(false);
                             return;
                         }
-                        job.Shell(across);
+                        if (quietMove) job.BeginLocalMove(files.Length);
+                        else job.Shell(across);
                     }
                     // The watcher may not have reported a replacement yet. Check on the shell thread.
                     if (recycle && singleFile != null && (files.Length != 1 || !singleFile.MatchesRecycleFile(files[0])))
@@ -152,6 +154,7 @@ namespace TabExplorer
                         for (int i = 0; i < files.Length; i++)
                         {
                             if (shellItems != null && !shellItems[i]) continue;
+                            if (quietMove && job != null) job.Check();
                             IntPtr source = Item(files[i]);
                             try
                             {
@@ -160,7 +163,7 @@ namespace TabExplorer
                                 else if (move)
                                 {
                                     if (receipt != null) receipt.BeforeMove(i, files[i], destination);
-                                    op.MoveItem(source, target, null, receipt == null ? null : new MoveItemProgress(receipt, i));
+                                    op.MoveItem(source, target, null, receipt == null ? null : new MoveItemProgress(receipt, i, quietMove ? job : null));
                                 }
                                 else
                                     op.CopyItem(source, target, null, copies == null ? null : new MoveItemProgress(copies, i, destination));
@@ -170,10 +173,15 @@ namespace TabExplorer
                                 Marshal.Release(source);
                             }
                         }
+                        if (quietMove && job != null) job.Check();
                         int hr = op.PerformOperations();
                         if (receipt != null) receipt.FinishMerges(files, destination);
                         bool aborted;
                         op.GetAnyOperationsAborted(out aborted);
+                        // PreMoveItem returns ERROR_CANCELLED on a user stop. Some
+                        // shell versions return this HRESULT without setting aborted.
+                        if (quietMove && job != null && job.Cancelled && hr == unchecked((int)0x800704C7))
+                            aborted = true;
                         if (receipt != null) receipt.WasInterrupted = aborted;
                         if (!aborted)
                             Marshal.ThrowExceptionForHR(hr);

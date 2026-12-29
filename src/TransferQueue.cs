@@ -134,6 +134,13 @@ namespace TabExplorer
             Dispatch();
         }
 
+        internal bool RequestLocalUndo()
+        {
+            if (jobs.Count != 1 || !jobs[0].LocalMove) return false;
+            jobs[0].UndoPending = true;
+            return true;
+        }
+
         internal void Remove(TransferJob job)
         {
             jobs.Remove(job);
@@ -162,7 +169,7 @@ namespace TabExplorer
                 if (window!=null) window.Hide();
                 return;
             }
-            if (!owner.Visible || (window==null && !jobs.Any(j=>j.Stage!=null && j.Age.ElapsedMilliseconds>=750))) return;
+            if (!Environment.UserInteractive || !owner.Visible || (window==null && !jobs.Any(j=>j.Stage!=null && j.Age.ElapsedMilliseconds>=750))) return;
             if (window==null || window.IsDisposed) window=new TransferWindow(owner);
             window.UpdateJobs(jobs);
             if (!window.Visible) window.Show(owner);

@@ -25,6 +25,9 @@ namespace TabExplorer
                 state.Current.Pinned = false;
                 for (int n = 1; n < 16; n++) state.Tabs.Add(new FolderTab(Directory.CreateDirectory(Path.Combine(root, "other" + n)).FullName));
             }
+            string early = Path.Combine(saved.Panes[2].Current.Path, "early.txt");
+            string pasted = Path.Combine(saved.Panes[3].Current.Path, "early.txt");
+            File.WriteAllText(early, "copy while undo is pending");
             saved.Save(file);
             string src = saved.Panes[0].Current.Path, dst = saved.Panes[1].Current.Path;
             var paths = new[] { Path.Combine(src, "one"), Path.Combine(src, "two") };
@@ -110,6 +113,60 @@ namespace TabExplorer
                 await Until(() => !w.IsTransferring && File.Exists(copy), 8000, "paste immediately after undo");
                 Assert(File.ReadAllText(other) == "independent copy" && File.ReadAllText(copy) == "independent copy" &&
                     paths.All(Directory.Exists) && !expected.Any(Directory.Exists), "copy leaves undo intact");
+                // The former 32-item boundary must not change undo or the next copy.
+                var folders = paths.Concat(Enumerable.Range(0, 31).Select(i =>
+                    Directory.CreateDirectory(Path.Combine(src, "batch" + i)).FullName)).ToArray();
+                var moved = folders.Select(p => Path.Combine(dst, Path.GetFileName(p))).ToArray();
+                var independent = Enumerable.Range(0, 4).Select(i => Path.Combine(src, "copy" + i + ".txt")).ToArray();
+                foreach (var path in folders) File.WriteAllText(Path.Combine(path, "data.txt"), Path.GetFileName(path));
+                foreach (var path in independent) File.WriteAllText(path, "content " + Path.GetFileName(path));
+                int rows = folders.Length + independent.Length + 1;
+                await Until(() => source.List.VirtualListSize == rows && target.List.VirtualListSize == 2,
+                    7000, "large selection ready");
+                for (int round = 0; round < independent.Length; round++)
+                {
+                    source.FocusFiles();
+                    source.List.SelectedIndices.Clear();
+                    for (int i = 0; i < folders.Length; i++) source.List.SelectedIndices.Add(i);
+                    Assert(source.Selection().OrderBy(p => p).SequenceEqual(folders.OrderBy(p => p)), "33 folders selected");
+                    Command(w, Keys.Control | Keys.X);
+                    Command(w, Keys.F6);
+                    Command(w, Keys.Control | Keys.V);
+                    await Until(() => moved.All(Directory.Exists) && !folders.Any(Directory.Exists), 12000, "33 arrived");
+                    Command(w, Keys.Control | Keys.Z);
+                    if (round == 0)
+                    {
+                        w.Panes[2].FocusFiles();
+                        w.Panes[2].List.SelectedIndices.Add(0);
+                        Command(w, Keys.Control | Keys.C);
+                        Command(w, Keys.F6);
+                        Assert(w.Active == w.Panes[3] && Clipboard.GetFileDropList().Contains(early),
+                            "independent copy while undo pending");
+                        Command(w, Keys.Control | Keys.V);
+                    }
+                    await Until(() => !w.IsTransferring, 15000, "single undo");
+                    Assert(source.List.VirtualListSize == rows && target.List.VirtualListSize == 2 + round &&
+                        !moved.Any(Directory.Exists), "both lists ready immediately after batch undo");
+                    if (round == 0)
+                    {
+                        await Until(() => File.Exists(pasted) && !w.IsTransferring, 5000, "pending copy finished");
+                        Assert(File.ReadAllText(pasted) == File.ReadAllText(early), "pending copy preserves contents");
+                    }
+                    source.FocusFiles();
+                    source.List.SelectedIndices.Clear();
+                    source.List.SelectedIndices.Add(folders.Length + round);
+                    Command(w, Keys.Control | Keys.C);
+                    string fileToCopy = independent[round];
+                    Assert(Clipboard.GetFileDropList().Cast<string>().SequenceEqual(new[] { fileToCopy }),
+                        "batch cut replaced by the newly selected file");
+                    Command(w, Keys.F6);
+                    Command(w, Keys.Control | Keys.V);
+                    string result = Path.Combine(dst, Path.GetFileName(fileToCopy));
+                    await Until(() => !w.IsTransferring && target.List.VirtualListSize == 3 + round, 8000, "new copy shown");
+                    Assert(File.ReadAllText(result) == File.ReadAllText(fileToCopy) &&
+                        folders.All(p => File.ReadAllText(Path.Combine(p, "data.txt")) == Path.GetFileName(p)) &&
+                        Directory.GetFileSystemEntries(dst).Length == 3 + round, "batch undo and copy " + (round + 1));
+                }
                 Clipboard.Clear();
                 w.Close();
                 await Until(() => w.IsDisposed, 5000, "closed feedback window");

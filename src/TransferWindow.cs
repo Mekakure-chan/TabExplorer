@@ -181,7 +181,8 @@ namespace TabExplorer
             progress.Value=value;
             if (!rate.DroppedDown) rate.SelectedIndex=Array.IndexOf(limits,job.Limit);
             cancel.Enabled=CanControl() && job.Stage!=null && !job.Cancelled && !job.Finalizing;
-            pause.Enabled=rate.Enabled=cancel.Enabled && job.Running && job.Total>0;
+            pause.Enabled=cancel.Enabled && job.Running && job.Total>0;
+            rate.Enabled=pause.Enabled && !job.LocalMove;
             pause.Text=job.Paused ? "再開" : "一時停止";
         }
     }

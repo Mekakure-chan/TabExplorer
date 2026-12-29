@@ -54,13 +54,13 @@ namespace TabExplorer
                 (root.StartsWith(@"\\", StringComparison.Ordinal) || root.EndsWith(@"\", StringComparison.Ordinal)) ? root : null;
         }
 
-        // True only for short local moves that need no copy progress.
+        // True only for local moves that need no copy progress.
         // Compare resolved device names, since a mount can share a drive letter.
         internal static bool ValidateTransfer(string[] sources, string destination, bool move)
         {
             string target = FolderAddress.TrimEndSeparators(Path.GetFullPath(destination));
             string resolved = ResolvedDirectory(target);
-            bool quiet = move && sources.Length <= 32 && resolved != null &&
+            bool quiet = move && resolved != null &&
                 resolved.StartsWith(@"\Device\HarddiskVolume", StringComparison.OrdinalIgnoreCase);
             int slash = quiet ? resolved.IndexOf('\\', 8) : -1;
             string volume = slash < 0 ? resolved : resolved.Substring(0, slash);

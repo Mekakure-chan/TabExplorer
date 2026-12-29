@@ -1739,6 +1739,12 @@ internal async void Transfer(string[] files, string dest, bool move, bool recycl
 internal async Task<bool> TransferAsync(string[] files, string dest, bool move, bool recycle, MoveReceipt receipt = null,
                                         Entry singleFile = null, RecycleBatch deleted = null, Pane destinationPane = null, bool link = false, bool memoryMove = false)
 {
+    if (!move && !recycle && !link && moveUndo != null)
+    {
+        // Keep the captured copy sources and destination, not the next selection.
+        while (moveUndo != null) await moveUndo.Task;
+        if (closing || IsDisposed) return false;
+    }
     if (restoring || files.Length == 0)
         return false;
     if (move && !recycle && receipt == null) receipt = new MoveReceipt(files.Length);
@@ -1750,7 +1756,9 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         (destinationPane != null || (!move && Actions.AlreadyHere(files, dest))) ? pane.Tab : null;
     var previous = tab == null ? null : pane.Selection();
     var copies = tab == null || move ? null : new string[files.Length];
-    TransferJob job = recycle || link || (Model.TransferMode == 3 && !memoryMove) ? null :
+    // Same-drive shell moves still use the non-activating queue for progress.
+    bool windowsOnly = Model.TransferMode == 3 && !memoryMove;
+    TransferJob job = recycle || link || (windowsOnly && (!move || files.Any(p => Actions.DifferentDrive(p, dest)))) ? null :
         new TransferJob(this, Model.TransferMode, files[0], move, memoryMove);
     PathUndo completedMove = null;
     operations++;
@@ -1855,6 +1863,8 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
             requestedMove = null;
             if (completedMove != null && completedMove.Count > 0 && LastUndo == completedMove && !IsTransferring)
                 UndoLast();
+            // No undo runs when the move was cancelled or had no eligible items.
+            if (!restoring) EndMoveUndo();
         }
     }
 }

@@ -99,6 +99,15 @@ namespace TabExplorer
             string name = Path.GetFileName(path);
             Caption = count > 1 ? String.Format("{0}件中 {1}件目　{2}", count, index + 1, name) : name;
         }
+        internal volatile bool LocalMove, UndoPending;
+        internal void BeginLocalMove(int count)
+        {
+            Check();
+            LocalMove = true;
+            Interlocked.Exchange(ref Total, count);
+            Stage = "移動中";
+            if (Mode == 1) SetThreadPriority(GetCurrentThread(), 0x10000);
+        }
         internal void Shell(bool crossVolumeMove)
         {
             Check();
@@ -233,6 +242,7 @@ namespace TabExplorer
             {
                 string stage=Stage;
                 if (stage==null) return "Windows 標準";
+                if (LocalMove && UndoPending) return "取り消し受付済み";
                 if (Finalizing) return stage;
                 if (Cancelled) return "中止処理中";
                 if (!Running) return "待機中";
@@ -244,6 +254,8 @@ namespace TabExplorer
             if (Stage==null) return "Windows の転送画面で操作できます。";
             if (!Running) return "転送先　" + Destination;
             long done = Interlocked.Read(ref Done), total = Interlocked.Read(ref Total), ms = active.ElapsedMilliseconds;
+            if (LocalMove && UndoPending) return "Windows の移動処理が終わると、元の場所に戻します。";
+            if (LocalMove) return String.Format("{0:N0} / {1:N0} 件移動済み", done, total);
             if (ms - lastMs >= 750)
             {
                 rateNow = (done - lastBytes) * 1000.0 / (ms - lastMs) / 1048576;

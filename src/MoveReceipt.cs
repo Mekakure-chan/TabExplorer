@@ -180,8 +180,10 @@ namespace TabExplorer
         }
         readonly int index;
 
-        internal MoveItemProgress(MoveReceipt receipt, int index)
+        readonly TransferJob localMove;
+        internal MoveItemProgress(MoveReceipt receipt, int index, TransferJob localMove = null)
         {
+            this.localMove = localMove;
             this.receipt = receipt;
             this.index = index;
         }
@@ -194,6 +196,17 @@ namespace TabExplorer
             if (result == CopyEngineMerge) { receipt.BeginMerge(index); return; }
             if (result < 0 || item == null) return;
             receipt.RecordShellMove(index, ShellPath(item));
+            if (localMove != null)
+            {
+                System.Threading.Interlocked.Exchange(ref localMove.Done, receipt.Completed);
+                if (receipt.Completed == localMove.Total)
+                {
+                    // The shell can spend several seconds notifying folder views
+                    // after the last move. No further item can be stopped here.
+                    localMove.Finalizing = true;
+                    localMove.Stage = "移動を確定中";
+                }
+            }
         }
         static string ShellPath(IMovedShellItem item)
         {
@@ -213,7 +226,19 @@ namespace TabExplorer
         public void FinishOperations(int result) {}
         public void PreRenameItem(uint flags, IntPtr src, IntPtr name) {}
         public void PostRenameItem(uint flags, IntPtr src, IntPtr name, int result, IntPtr item) {}
-        public void PreMoveItem(uint flags, IntPtr src, IntPtr dest, IntPtr name) {}
+        public void PreMoveItem(uint flags, IntPtr src, IntPtr dest, IntPtr name)
+        {
+            if (localMove == null) return;
+            // The shell checks this HRESULT before touching the next item.
+            // Never discard the receipts for earlier items on cancellation.
+            try { localMove.Check(); }
+            catch (OperationCanceledException)
+            {
+                throw new COMException("移動を中止しました", unchecked((int)0x800704C7));
+            }
+            if (localMove.Files != null)
+                localMove.SetItem(localMove.Files[index], index, localMove.Files.Length);
+        }
         public void PreCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name) {}
         public void PostCopyItem(uint flags, IntPtr src, IntPtr dest, IntPtr name, int result, IMovedShellItem item)
         {

@@ -138,6 +138,20 @@ namespace TabExplorer
     {
         bool recycling, restoring, undoRequested;
         PathRename requestedMove;
+        // Copies initiated after Ctrl+Z must not make the pending move look
+        // concurrent, or be discarded while its two listings are refreshed.
+        TaskCompletionSource<bool> moveUndo;
+        void BeginMoveUndo()
+        {
+            if (moveUndo == null)
+                moveUndo = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        void EndMoveUndo()
+        {
+            var pending = moveUndo;
+            moveUndo = null;
+            if (pending != null) pending.TrySetResult(true);
+        }
 
         async Task RecycleItems(Entry[] items, Entry singleFile)
         {
@@ -162,7 +176,15 @@ namespace TabExplorer
             {
                 // A shortcut during one active move belongs only to that move.
                 // A cancellation must never undo the preceding action.
-                if (operations == 1 && pendingMoves.Count == 1) requestedMove = pendingMoves[0];
+                if (operations == 1 && pendingMoves.Count == 1)
+                {
+                    requestedMove = pendingMoves[0];
+                    if (transfers.RequestLocalUndo())
+                    {
+                        BeginMoveUndo();
+                        OperationMessage = "取り消し受付済み　移動処理の完了後に元の場所に戻します";
+                    }
+                }
                 return;
             }
             if (undoHistory.Count == 0) { TabHint("元に戻せる操作はありません"); return; }
@@ -174,6 +196,7 @@ namespace TabExplorer
                 TabHint(paths.CrossDrive ? "ドライブ間の移動は取り消せません" : "結合したフォルダーや識別できない項目は元に戻せません");
                 return;
             }
+            if (paths != null && !paths.Rename) BeginMoveUndo();
             restoring = true;
             operations++;
             OperationMessage = batch.Action + "を元に戻しています…";
@@ -218,7 +241,7 @@ namespace TabExplorer
                 if (batch.Count == 0) undoHistory.Remove(batch);
                 OperationMessage = "復元できませんでした　" + ex.Message;
             }
-            finally { operations--; restoring = false; }
+            finally { operations--; restoring = false; EndMoveUndo(); }
         }
     }
 }
