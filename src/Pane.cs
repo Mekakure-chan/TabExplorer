@@ -19,7 +19,7 @@ namespace TabExplorer
         public string Caption { get { return Hidden ? "〔隠し〕" + Name : Name; } }
         public string IconKey;
         public string Volume;
-        public long Modified;
+        public long Modified, Created;
         public bool ForcePicture;
         public long Size;
         public DateTime Date;
@@ -36,6 +36,7 @@ namespace TabExplorer
             string key = f.FullName + "|" + date.Ticks + "|" + size + (folder ? "|D" : "");
             return new Entry { Path = f.FullName,
                                Modified = f.LastWriteTimeUtc.Ticks,
+                               Created = f.CreationTimeUtc.ToFileTimeUtc(),
                                Offline = (f.Attributes & FileAttributes.Offline) != 0,
                                Hidden = (f.Attributes & FileAttributes.Hidden) != 0,
                                Volume = (f.Attributes & (FileAttributes.Offline | FileAttributes.ReparsePoint | FileAttributes.Hidden)) == 0 ? volume : null,
@@ -789,12 +790,17 @@ namespace TabExplorer
             e.Effect = files == null ? DragDropEffects.None : Effect(e, files, dest);
             host.ShowFileDrop(this, Tab, dest, row, e.Effect, ask);
         }
-        bool AcceptFiles(DragEventArgs e, string destination, bool ask)
+        bool AcceptFiles(DragEventArgs e, string destination, bool ask, DragDropEffects preview)
         {
             e.Effect = DragDropEffects.None;
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (files == null || files.Length == 0) return false;
             var effect = Effect(e, files, destination);
+            // OLE can deliver Drop just after the modifier was released. A
+            // displayed copy or shortcut must never become an implicit move.
+            if (!ask && effect == DragDropEffects.Move &&
+                (preview == DragDropEffects.Copy || preview == DragDropEffects.Link))
+                effect = preview & e.AllowedEffect;
             if (effect == DragDropEffects.None) return false;
             if (ask)
             {

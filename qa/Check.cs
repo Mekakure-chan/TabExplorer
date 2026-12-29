@@ -258,7 +258,7 @@ namespace TabExplorer
             }
             await Until(() => bar.IsDisposed, 5000, "folder editor dismissed");
         }
-        static void DropFiles(Pane pane, string[] paths, int keys, Control destination = null)
+        static void DropFiles(Pane pane, string[] paths, int keys, Control destination = null, int? releaseKeys = null)
         {
             var list = destination ?? pane.List;
             var point = list.PointToScreen(new Point(10, list.ClientSize.Height - 8));
@@ -273,6 +273,8 @@ namespace TabExplorer
                 if (name == "OnDragEnter" &&
                     args.Effect != ((keys & 8) != 0 ? DragDropEffects.Copy : DragDropEffects.Move))
                     throw new Exception("Wrong drop effect");
+                if (name == "OnDragEnter" && releaseKeys.HasValue)
+                    args = new DragEventArgs(args.Data, releaseKeys.Value, args.X, args.Y, args.AllowedEffect, args.Effect);
             }
         }
         [DllImport("user32.dll")]
@@ -509,8 +511,9 @@ namespace TabExplorer
                    "saved active child and pinned parent");
             var sourceFiles = new[] { "002.jpg", "003.png" }.Select(n => Path.Combine(src, n)).ToArray();
             var destFiles = sourceFiles.Select(n => Path.Combine(target, Path.GetFileName(n))).ToArray();
-            DropFiles(pane, sourceFiles, 8);
+            DropFiles(pane, sourceFiles, 8, releaseKeys: 0);
             await Until(() => !w.IsTransferring && destFiles.All(File.Exists), 8000, "two-file Ctrl-drop copy");
+            Assert(sourceFiles.All(File.Exists), "copy preview survives Ctrl release at drop");
             DropFiles(p0, destFiles, 4);
             await Until(() => !w.IsTransferring && destFiles.All(n => !File.Exists(n)), 8000, "two-file Shift-drop move");
             foreach (var n in sourceFiles)

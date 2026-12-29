@@ -177,7 +177,8 @@ namespace TabExplorer
             var commands=popup.Items.OfType<ToolStripMenuItem>().ToArray();
             Assert(commands[0].Text.Contains("見比べる") && !commands.Any(i=>i.Text=="名前の変更") &&
                    commands.Any(i=>i.Text=="プロパティ") && commands.Count(i=>i.Text=="Windows のメニュー…")==1 &&
-                   commands.Any(i=>i.Text=="パスをコピー"),
+                   commands.Any(i=>i.Text=="パスをコピー") &&
+                   commands.Any(i=>i.Text=="このタブに新しいフォルダー" && i.Enabled),
                    "multiple images offer comparison and direct Windows commands without single-item actions");
             var zip = new Entry {Path="資料 & 写真.ZIP"};
             Assert(MainWindow.ArchiveSelection(new[]{zip}) &&

@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
+using System.Threading.Tasks;
 
 namespace TabExplorer
 {
@@ -54,6 +55,7 @@ namespace TabExplorer
         Entry editing;
         int editingIndex;
         FolderTab editingTab;
+        Task<string> editingIdentity;
 
         internal bool EditingName { get { return nameBox != null && nameBox.Focused; } }
 
@@ -121,6 +123,9 @@ namespace TabExplorer
             editingIndex = index;
             editing = rows[index];
             editingTab = Tab;
+            long created = editing.Created;
+            bool folder = editing.Folder;
+            editingIdentity = Task.Run(() => Actions.RenameIdentity(path, created, folder));
             var box = nameBox = new NameInputBox {
                 Name = "inlineRename", AccessibleName = "新しい名前", Text = editing.Name,
                 Font = List.Font, BorderStyle = BorderStyle.FixedSingle, HideSelection = false
@@ -230,6 +235,7 @@ namespace TabExplorer
             nameBox = null;
             editing = null;
             editingTab = null;
+            editingIdentity = null;
             if (focus && !Disposing && !List.IsDisposed) List.Focus();
             nameHint.Dispose();
             nameHint = null;
@@ -256,16 +262,23 @@ namespace TabExplorer
             }
             var sourceTab = editingTab;
             string source = editing.Path;
+            var identity = editingIdentity;
             box.ReadOnly = true;
             if (!enter) CloseNameBox(false);
             try
             {
-                await host.ApplyNameAsync(this, sourceTab, source, value);
+                await host.ApplyNameAsync(this, sourceTab, source, value, identity);
                 if (box == nameBox) CloseNameBox(enter);
             }
             catch (Exception ex)
             {
                 if (IsDisposed || host.IsDisposed) return;
+                if (ex is InvalidOperationException && box == nameBox)
+                {
+                    CloseNameBox(box.Focused);
+                    host.TabHint(ex.Message);
+                    return;
+                }
                 var native = ex as System.ComponentModel.Win32Exception;
                 string reason = native != null && (native.NativeErrorCode == 80 || native.NativeErrorCode == 183)
                     ? "同じ名前が既にあります。別の名前を入力してください。" : ex.Message;

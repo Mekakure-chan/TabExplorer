@@ -291,6 +291,9 @@ namespace TabExplorer
             await Until(() => RowNamed(pane, "仕分け先") >= 0, 5000, "corrected folder created");
             Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(names, "仕分け先")}) &&
                 pane.List.FocusedItem.Text == "仕分け先", "new folder is the only F2 target");
+            Command(window, Keys.Control | Keys.Z);
+            Assert(Directory.Exists(Path.Combine(names, "仕分け先")) && Directory.Exists(Path.Combine(names, "整理.v2")) &&
+                !window.IsTransferring, "folder creation guards the preceding rename from Ctrl+Z");
             Command((MainWindow)pane.FindForm(), Keys.Control | Keys.Shift | Keys.N);
             var retry = pane.Controls.OfType<FolderEntryBar>().Single();
             retry.Input.Text = "仕分け先";
@@ -410,6 +413,21 @@ namespace TabExplorer
             Assert(pane.Selection().SequenceEqual(new[]{Path.Combine(probe, "候補C.txt")}) &&
                 working.PendingRenameReveal == null, "later selection wins over a hidden rename");
             pane.CloseTab(working);
+            string race = Directory.CreateDirectory(Path.Combine(root, "rename-replaced")).FullName;
+            string saved = Path.Combine(race, "saved.txt"), original = Path.Combine(race, "original.txt");
+            File.WriteAllText(original, "first");
+            pane.AddTab(race, false);
+            await Until(() => pane.List.VirtualListSize == 1 && RowNamed(pane, "original.txt") == 0, 5000, "replacement fixture");
+            pane.List.SelectedIndices.Add(0);
+            var identity = Actions.ItemIdentity(original);
+            File.Move(original, saved);
+            File.WriteAllText(original, "second");
+            bool refused = false;
+            try { await window.RenameItemAsync(original, Path.Combine(race, "wrong.txt"), Task.FromResult(identity)); }
+            catch (InvalidOperationException) { refused = true; }
+            Assert(refused && File.ReadAllText(original) == "second" && File.ReadAllText(saved) == "first" &&
+                   !File.Exists(Path.Combine(race, "wrong.txt")), "rename refuses a replacement at the edited path");
+            pane.CloseTab(pane.Tab);
             pane.SelectTab(oldPane);
             other.SelectTab(oldOther);
             window.ActivatePane(window.Panes[0]);

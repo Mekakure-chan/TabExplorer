@@ -374,8 +374,6 @@ namespace TabExplorer
         static extern bool AllowSetForegroundWindow(int pid);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool CreateDirectory(string name, IntPtr security);
-        [DllImport("kernel32.dll", EntryPoint = "MoveFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-        static extern bool MoveFile(string source, string destination);
         public MainWindow(string sessionFile, Session saved = null)
         {
             file = sessionFile;
@@ -735,7 +733,7 @@ namespace TabExplorer
                 int selected = Active.List.SelectedIndices.Count;
                 undoCommand.Text = (recycling || LastUndo == null ? "削除" : LastUndo.Action) + "を元に戻す";
                 var latestPath = LastUndo as PathUndo;
-                bool blocked = latestPath != null && latestPath.CrossDrive && latestPath.Count == 0;
+                bool blocked = LastUndo is UndoBoundary || (latestPath != null && latestPath.CrossDrive && latestPath.Count == 0);
                 undoCommand.Available = recycling || (LastUndo != null && !blocked);
                 undoCommand.Enabled = undoCommand.Available && !restoring && (recycling || !IsTransferring);
                 singleAtOpen = selected == 1 ? Active.RecycleSelection() : null;
@@ -1342,6 +1340,10 @@ namespace TabExplorer
             pane.PaintFileDrop(tab, row);
             RefreshSummary();
         }
+        internal DragDropEffects FileDropPreview(Pane pane, string destination)
+        {
+            return dropPane == pane && dropPath == destination && !askOnDrop ? dropEffect : DragDropEffects.None;
+        }
         internal void EndFileDrop(Pane pane)
         {
             if (dropPane == null || (pane != null && dropPane != pane)) return;
@@ -1776,6 +1778,8 @@ internal async Task<bool> TransferAsync(string[] files, string dest, bool move, 
         if (batch == null)
         {
             ok = await Actions.Transfer(files, dest, move, recycle, receipt, singleFile, deleted, copies, link, job);
+            if (ok && !recycle && !move)
+                RememberUndo(new UndoBoundary(link ? "ショートカットの作成" : "コピー"));
         }
         else
         {
@@ -2020,11 +2024,11 @@ async void Delete()
             var paths = Active.Selection();
             if (!restoring && paths.Length == 1) Active.StartRename(paths[0]);
         }
-        internal async Task ApplyNameAsync(Pane pane, FolderTab tab, string src, string updated)
+        internal async Task ApplyNameAsync(Pane pane, FolderTab tab, string src, string updated, Task<string> identity)
         {
             if (restoring || closing) throw new InvalidOperationException("ファイル操作が終わってから変更してください。");
             operations++;
-            try { await RenameItemAsync(src, Path.Combine(Path.GetDirectoryName(src), updated)); }
+            try { await RenameItemAsync(src, Path.Combine(Path.GetDirectoryName(src), updated), identity); }
             finally { operations--; }
             if (Active == pane && pane.Tab == tab &&
                 String.Equals(Path.GetDirectoryName(src), tab.Path, StringComparison.OrdinalIgnoreCase) &&
@@ -2069,8 +2073,11 @@ async void Delete()
             }
             if (!change.IsMove || change.Relocated) Dirty();
         }
-        internal async Task RenameItemAsync(string source, string destination)
+        internal async Task RenameItemAsync(string source, string destination, Task<string> snapshot = null)
         {
+            var expected = await (snapshot ?? Task.Run(() => Actions.ItemIdentity(source)));
+            if (expected == null)
+                throw new InvalidOperationException("変更元を確認できません。一覧を更新して選び直してください。");
             await renameLock.WaitAsync();
             try
             {
@@ -2082,12 +2089,7 @@ async void Delete()
                 try
                 {
                     await PausePathReads(rename);
-                    await Task.Run(() =>
-                    {
-                        identity = Actions.ItemIdentity(source);
-                        if (!MoveFile(source, destination))
-                            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-                    });
+                    identity = await Task.Run(() => Actions.RenameChecked(source, destination, expected, directory));
                     moved = true;
                 }
                 finally
@@ -2120,6 +2122,7 @@ async void Delete()
                     if (!CreateDirectory(Path.Combine(path, name), IntPtr.Zero))
                         throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
                 });
+                RememberUndo(new UndoBoundary("フォルダーの作成"));
             }
             finally { operations--; }
         }

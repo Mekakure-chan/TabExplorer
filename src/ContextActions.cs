@@ -106,6 +106,8 @@ namespace TabExplorer
                         guarded(MenuPaste(pane, tab, paths[0]))).ToolTipText = paths[0];
                 }
             }
+            PopupAction(menu, "このタブに新しいフォルダー", guarded(NewFolder), "Ctrl+Shift+N")
+                .ToolTipText = "作成先　" + origin;
             if (single) PopupAction(menu, "名前の変更", guarded(RenameSelection), "F2");
             PopupAction(menu, RecycleReview.Required(items) ? "ごみ箱へ…" : "ごみ箱へ", guarded(Delete), "Delete");
             menu.Items.Add(new ToolStripSeparator());

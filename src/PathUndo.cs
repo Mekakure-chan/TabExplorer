@@ -17,6 +17,14 @@ namespace TabExplorer
         protected UndoBatch(string action, string[] paths) { Action = action; Paths = paths; }
     }
 
+    // A successful operation without a safe inverse must not silently undo
+    // an unrelated earlier operation. No file names or contents are retained.
+    sealed class UndoBoundary : UndoBatch
+    {
+        internal UndoBoundary(string action) : base(action, new string[0]) { }
+        internal override int Count { get { return 0; } }
+    }
+
     sealed class PathUndo : UndoBatch
     {
         internal readonly string[] Current;
@@ -104,6 +112,39 @@ namespace TabExplorer
         {
             if (String.IsNullOrEmpty(path)) return null;
             using (var handle = OpenUndoItem(path, 0)) return IdentityOf(handle);
+        }
+
+        // Capture only the entry being edited, off the UI thread. The listing's
+        // creation time also guards the interval before the worker opens it.
+        internal static string RenameIdentity(string path, long created, bool folder)
+        {
+            using (var h = OpenUndoItem(path, 0))
+            {
+                FileInformation f;
+                if (h.IsInvalid || !GetFileInformationByHandle(h, out f) ||
+                    ((long)f.CreationHigh << 32 | f.CreationLow) != created ||
+                    ((f.Attributes & (uint)FileAttributes.Directory) != 0) != folder) return null;
+                return FileIdentity(f);
+            }
+        }
+
+        internal static string RenameChecked(string source, string target, string expected, bool folder)
+        {
+            const uint DeleteAccess = 0x10000;
+            using (var h = OpenUndoItem(source, DeleteAccess))
+            {
+                if (h.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                FileInformation f;
+                if (!GetFileInformationByHandle(h, out f))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                string identity = FileIdentity(f);
+                if (identity == null || identity != expected ||
+                    ((f.Attributes & (uint)FileAttributes.Directory) != 0) != folder)
+                    throw new InvalidOperationException("変更元を確認できません。一覧を更新して選び直してください。");
+                int error = RenameHandle(h, target);
+                if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+                return identity;
+            }
         }
 
         // Rename the verified handle, without ReplaceIfExists, so a concurrent
@@ -197,6 +238,8 @@ namespace TabExplorer
 
         void RememberUndo(UndoBatch batch)
         {
+            if (batch is UndoBoundary && LastUndo is UndoBoundary)
+                undoHistory.RemoveAt(undoHistory.Count - 1);
             undoHistory.Add(batch);
             while (undoHistory.Count > 1 &&
                    (undoHistory.Count > 20 || undoHistory.Sum(b => (long)b.Paths.Length) > 5000))

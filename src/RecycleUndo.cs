@@ -189,6 +189,14 @@ namespace TabExplorer
             }
             if (undoHistory.Count == 0) { TabHint("元に戻せる操作はありません"); return; }
             var batch = LastUndo;
+            if (batch is UndoBoundary)
+            {
+                undoHistory.Remove(batch);
+                string next = LastUndo != null && LastUndo.Count > 0 ?
+                    "　次の Ctrl+Z は「" + LastUndo.Action + "」を元に戻します" : "";
+                TabHint(batch.Action + "は取り消せません" + next);
+                return;
+            }
             var paths = batch as PathUndo;
             if (paths != null && paths.Count == 0)
             {

@@ -173,14 +173,13 @@ namespace TabExplorer
                 bool choose = ask || host.RightFileDrag || (e.KeyState & 2) != 0;
                 ask = false;
                 if (host.MovingTab != null) { scrollDirection = 0; TabHover(s, e, true); return; }
+                int row = s == List ? DropFolder(e) : -1;
+                string path = s == List ? (row < 0 ? Tab.Path : rows[row].Path) :
+                    s is FolderButton ? ((FolderTab)((FolderButton)s).Tag).Path : null;
+                var preview = host.FileDropPreview(this, path);
                 host.EndFileDrop(this);
-                if (s == List)
-                {
-                    int row = DropFolder(e);
-                    if (AcceptFiles(e, row < 0 ? Tab.Path : rows[row].Path, choose)) FocusFiles();
-                }
-                else if (s is FolderButton) AcceptFiles(e, ((FolderTab)((FolderButton)s).Tag).Path, choose);
-                else e.Effect = DragDropEffects.None;
+                if (path == null) e.Effect = DragDropEffects.None;
+                else if (AcceptFiles(e, path, choose, preview) && s == List) FocusFiles();
             };
         }
         internal void ShiftTab(FolderTab tab, int offset)
