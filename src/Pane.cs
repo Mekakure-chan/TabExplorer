@@ -1448,6 +1448,9 @@ namespace TabExplorer
                 recentlyClosed[i]=new KeyValuePair<int,FolderTab>(slot,tab);
                 order.RemoveAt(slot);
             }
+            // Returning from a restored tab should resume the work interrupted by Reopen.
+            // A temporary home disappears on restore and is not a return target.
+            wanted.Opener = State.Tabs.Count == 0 ? null : new WeakReference<FolderTab>(Tab);
             int position=order.IndexOf(wanted);
             State.Tabs.Insert(position,wanted);
             State.Index=position;

@@ -7,6 +7,16 @@ namespace TabExplorer
 {
     static class FolderAddress
     {
+        // Both locations are already resolved. Do not probe ancestor folders on disk.
+        internal static string ChildOnPath(string parent, string current)
+        {
+            string prefix = parent.Replace('/', '\\').TrimEnd('\\') + "\\";
+            current = current.Replace('/', '\\').TrimEnd('\\');
+            if (!current.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+            int next = current.IndexOf('\\', prefix.Length);
+            return next < 0 ? current : current.Substring(0, next);
+        }
+
         public static string TrimEndSeparators(string path)
         {
             string root = Path.GetPathRoot(path);

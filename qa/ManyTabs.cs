@@ -514,6 +514,17 @@ namespace TabExplorer
                 pane.MoveTabHere(pane, order[3], 3);
                 pane.SelectTab(wanted);
                 Assert(pane.State.Tabs.SequenceEqual(order), "tab order recovered after reordering and reopening");
+                pane.CloseTab(order[6]);
+                pane.SelectTab(order[0]);
+                pane.ReopenTab();
+                pane.CloseTab(order[6]);
+                Assert(pane.Tab == order[0], "closing a restored tab returns to the tab that restored it");
+                pane.SelectTab(order[3]);
+                pane.ReopenClosed(order[6]);
+                pane.CloseTab(order[6]);
+                Assert(pane.Tab == order[3], "selective restore replaces stale opener after switching tasks");
+                pane.ReopenTab();
+                Assert(pane.State.Tabs.SequenceEqual(order), "repeat restores preserve original slots");
                 pane.SelectTab(order[1]);
                 order[1].GroupName=order[2].GroupName="グループ";
                 pane.RenderTabs();

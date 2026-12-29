@@ -1550,7 +1550,9 @@ namespace TabExplorer
                 return;
             }
             FlushFilter();
+            string child = file ? null : FolderAddress.ChildOnPath(path, origin);
             if (file) pane.RevealAddressFile(path, newTab);
+            else if (child != null) pane.OpenAncestor(path, child, newTab);
             else if (newTab) pane.AddTab(path, true);
             else pane.Navigate(path);
             if (pane.Tab == tab && origin == tab.Path) pane.FocusFiles();

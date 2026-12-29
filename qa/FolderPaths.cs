@@ -597,6 +597,15 @@ namespace TabExplorer
                 check(pane.Tab.Path == other, "drive-relative address uses active folder on same volume");
                 await enter("..");
                 check(pane.Tab.Path == parent, "ordinary relative parent still resolves against current tab");
+                check(FolderAddress.ChildOnPath(@"C:\", @"C:\A\B") == @"C:\A" &&
+                      FolderAddress.ChildOnPath(parent.ToUpperInvariant() + Path.DirectorySeparatorChar, Path.Combine(parent, "a", "b")) == Path.Combine(parent, "a") &&
+                      FolderAddress.ChildOnPath(@"\\host\share", @"\\host\share\A\B") == @"\\host\share\A",
+                      "address ancestor reveals direct child including drive and share roots");
+                check(FolderAddress.ChildOnPath(parent, Path.Combine(parent + "2", "a")) == null &&
+                      FolderAddress.ChildOnPath(parent, parent + Path.DirectorySeparatorChar) == null &&
+                      FolderAddress.ChildOnPath(@"C:\working\child", @"C:\working\sub") == null &&
+                      FolderAddress.ChildOnPath(@"C:\", @"D:\test") == null,
+                      "address reveal respects path boundaries and same-folder navigation");
                 check(FolderAddress.Resolve("c:", @"C:\working\sub") == @"C:\" &&
                       FolderAddress.Resolve("D:", @"C:\working\sub") == @"D:\" &&
                       FolderAddress.Resolve(@"""d:""", @"\\server\share\dir") == @"D:\" &&
