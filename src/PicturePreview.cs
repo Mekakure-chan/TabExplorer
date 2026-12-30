@@ -411,7 +411,10 @@ namespace TabExplorer
             switch (key)
             {
                 case Keys.Control | Keys.Shift | Keys.H: ((MainWindow)Owner).ShowMoveHistory(this); return true;
-                case Keys.Control | Keys.Shift | Keys.P: ToggleStrip(); return true;
+                case Keys.Control | Keys.Shift | Keys.P:
+                    // Held keys follow focus into the preview that this shortcut just opened.
+                    if ((msg.LParam.ToInt64() & 0x40000000L) == 0) ToggleStrip();
+                    return true;
                 case Keys.P:
                     if ((msg.LParam.ToInt64() & 0x40000000L) == 0 && source != null) TogglePick();
                     return true;

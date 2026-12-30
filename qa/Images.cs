@@ -99,6 +99,17 @@ namespace TabExplorer
             Func<Color,bool> shows = color => canvas.Image != null &&
                 ((Bitmap)canvas.Image).GetPixel(10,10).ToArgb() == color.ToArgb();
             await Until(() => shows(Color.Red), 5000, "initial red preview");
+            var strip = preview.Controls.OfType<SelectionStrip>().Single();
+            var processKey = typeof(PicturePreview).GetMethod("ProcessCmdKey",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            Action<int> toggle = flags => processKey.Invoke(preview, new object[] {
+                Message.Create(preview.Handle, 0x100, (IntPtr)Keys.P, (IntPtr)flags), Keys.Control | Keys.Shift | Keys.P });
+            toggle(1);
+            Assert(strip.Visible, "preview selection strip appears on fresh shortcut");
+            toggle(0x40000001);
+            Assert(strip.Visible, "holding preview shortcut does not hide selection strip");
+            toggle(1);
+            Assert(!strip.Visible, "next separate press hides selection strip");
             var sourceTab = pane.Tab;
             pane.SelectTab(original);
             File.Move(first, moved);

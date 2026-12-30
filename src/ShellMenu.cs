@@ -141,6 +141,26 @@ namespace TabExplorer
         [DllImport("user32.dll")]
         static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
 
+        // Only a repeated request from this app needs a lookup. A property
+        // sheet can be owned by the invisible shell host, so MainWindowHandle
+        // is not sufficient. Never match by a localized title or file name.
+        internal static bool ShowExistingProperties(int helper)
+        {
+            IntPtr sheet = IntPtr.Zero;
+            EnumWindows(delegate(IntPtr window, IntPtr unused) {
+                uint owner;
+                GetWindowThreadProcessId(window, out owner);
+                if (owner != helper || !IsWindowVisible(window)) return true;
+                var name = new StringBuilder(32);
+                if (GetClassName(window, name, name.Capacity) == 0 || name.ToString() != "#32770") return true;
+                sheet = window;
+                return false;
+            }, IntPtr.Zero);
+            if (sheet == IntPtr.Zero) return false;
+            SetForegroundWindow(sheet);
+            return true;
+        }
+
         void WaitForArchiveWindows()
         {
             uint pid = GetCurrentProcessId();

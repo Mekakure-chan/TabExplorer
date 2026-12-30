@@ -407,9 +407,23 @@ namespace TabExplorer
                 Command(w,Keys.Alt | Keys.D1);
                 Assert(w.Active==p,"Alt+1 returns to first pane");
                 var original = p.Tab;
+                var propPaths = new[]{ Path.Combine(root, "two", "same.txt"), Path.Combine(root, "one", "same.txt") };
+                Assert(MainWindow.PropertySelectionKey(propPaths) == MainWindow.PropertySelectionKey(propPaths.Reverse().ToArray()) &&
+                    propPaths[0] == Path.Combine(root, "two", "same.txt"), "same property selection in either order preserves shell order");
+                Assert(MainWindow.PropertySelectionKey(propPaths.Take(1).ToArray()) != MainWindow.PropertySelectionKey(propPaths.Skip(1).ToArray()) &&
+                    MainWindow.PropertySelectionKey(propPaths) != MainWindow.PropertySelectionKey(propPaths.Take(1).ToArray()),
+                    "properties distinguish folders and selection sizes");
                 var prefixRows = new[]{ new Entry { Name = "旅行.png" }, new Entry { Name = "Draft" }, new Entry { Name = "旅行記" } };
                 Assert(Pane.PrefixIndex(prefixRows, "旅行", 1) == 2 && Pane.PrefixIndex(prefixRows, "旅行.", 2) == 0 &&
                        Pane.PrefixIndex(prefixRows, "dr", 2) == 1, "prefix Japanese, case and wrap");
+                var wideRows = new[] { new Entry { Name = "Ｚｏｏ.txt" }, new Entry { Name = "カメラ" },
+                    new Entry { Name = "ｶﾒﾗ２" }, new Entry { Name = "Zoo" } };
+                Assert(Pane.PrefixIndex(wideRows,"zO",0)==0 && Pane.PrefixIndex(wideRows,"Ｚ",1)==3,
+                    "type ahead matches both widths in display order");
+                Assert(Pane.PrefixIndex(wideRows,"かめ",0)==1 && Pane.PrefixIndex(wideRows,"カメラ2",3)==2,
+                    "type ahead matches hiragana and half width katakana across wrap");
+                Assert(Pane.PrefixIndex(wideRows,"が",0)==-1 && Pane.PrefixIndex(wideRows,"メラ",0)==-1,
+                    "type ahead keeps voicing and prefix boundary");
                 Assert(Pane.PrefixIndex(prefixRows, "aft", 0) == -1 && Pane.PrefixIndex(prefixRows, "", 1) == -1 &&
                        Pane.PrefixIndex(new Entry[0], "a", -1) == -1, "prefix misses and empty list");
                 Assert(!enabled("別の枠へコピー") && !enabled("次の選択項目"), "no review or pane copy without selection");

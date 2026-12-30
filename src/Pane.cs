@@ -2,6 +2,7 @@
 using System.IO;
 using System.Linq;
 using System.Drawing;
+using System.Globalization;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -1839,9 +1840,11 @@ namespace TabExplorer
             if (String.IsNullOrEmpty(prefix) || visible.Length == 0) return -1;
             if (start < 0 || start >= visible.Length) start = 0;
             int i = start;
+            var compare = CultureInfo.CurrentCulture.CompareInfo;
+            const CompareOptions options = CompareOptions.IgnoreCase | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType;
             do
             {
-                if (visible[i].Name.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase)) return i;
+                if (compare.IsPrefix(visible[i].Name, prefix, options)) return i;
                 if (++i == visible.Length) i = 0;
             } while (i != start);
             return -1;

@@ -1670,6 +1670,14 @@ namespace TabExplorer
                 }
             };
         }
+        readonly Dictionary<string, int> propertyHelpers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        internal static string PropertySelectionKey(string[] paths)
+        {
+            // NUL is not legal in a Windows path. Keep the original order for the shell.
+            return paths.Length == 1 ? paths[0] :
+                String.Join("\0", paths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+        }
+
         void ShowProperties()
         {
             var pane = Active;
@@ -1688,10 +1696,26 @@ namespace TabExplorer
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardError = true
             };
+            string key = properties ? PropertySelectionKey(paths) : null;
+            bool registered = false;
             try
             {
+                int previous;
+                if (key != null && propertyHelpers.TryGetValue(key, out previous))
+                {
+                    if (ShellMenu.ShowExistingProperties(previous)) return;
+                    // The helper may still be starting or finishing its 150 ms close check.
+                    // Allow an immediate reopen after close, without waiting on the UI thread.
+                    await Task.Delay(250);
+                    if (closing || IsDisposed || propertyHelpers.ContainsKey(key)) return;
+                }
                 using (var proc = Process.Start(info))
                 {
+                    if (key != null)
+                    {
+                        propertyHelpers.Add(key, proc.Id);
+                        registered = true;
+                    }
                     AllowSetForegroundWindow(proc.Id);
             await Task.Run(delegate{using(var w=new StreamWriter(proc.StandardInput.BaseStream,new UTF8Encoding(false))){foreach(string path in paths)w.WriteLine(path);
                 }
@@ -1732,6 +1756,10 @@ namespace TabExplorer
     catch (Exception e)
     {
         Error(e);
+    }
+    finally
+    {
+        if (registered) propertyHelpers.Remove(key);
     }
 }
 readonly TransferQueue transfers = new TransferQueue();
@@ -2330,10 +2358,10 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         OpenSelectedFolders();
         break;
     case Keys.Alt | Keys.Enter:
-        ShowProperties();
+        if ((msg.LParam.ToInt64() & 0x40000000L) == 0) ShowProperties();
         break;
     case Keys.Control | Keys.Shift | Keys.P:
-        Active.PreviewSelection(true);
+        if ((msg.LParam.ToInt64() & 0x40000000L) == 0) Active.PreviewSelection(true);
         break;
     case Keys.Control | Keys.Shift | Keys.C:
         CopyPaths();
