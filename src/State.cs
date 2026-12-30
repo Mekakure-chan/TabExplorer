@@ -3,13 +3,14 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Threading;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("2.24")]
-[assembly:System.Reflection.AssemblyVersion("2.0.24.0")]
-[assembly:System.Reflection.AssemblyFileVersion("2.0.24.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("2.25")]
+[assembly:System.Reflection.AssemblyVersion("2.0.25.0")]
+[assembly:System.Reflection.AssemblyFileVersion("2.0.25.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -335,6 +336,45 @@ namespace TabExplorer
     }
     static class Program
     {
+        // Only a window registered by this profile is a candidate. Titles and
+        // executable names are not unique (other profiles may be open).
+        internal static string WindowMarker;
+        delegate bool Visit(IntPtr window, IntPtr parameter);
+        [DllImport("user32.dll")]
+        static extern bool EnumWindows(Visit visit, IntPtr parameter);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr GetProp(IntPtr window, string name);
+        [DllImport("user32.dll")]
+        static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")]
+        static extern bool IsWindowEnabled(IntPtr window);
+        [DllImport("user32.dll")]
+        static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")]
+        static extern bool ShowWindowAsync(IntPtr window, int command);
+        [DllImport("user32.dll")]
+        static extern IntPtr GetLastActivePopup(IntPtr window);
+        [DllImport("user32.dll")]
+        static extern bool SetForegroundWindow(IntPtr window);
+
+        static bool ActivateExisting()
+        {
+            IntPtr main = IntPtr.Zero;
+            EnumWindows((handle, unused) => {
+                if (GetProp(handle, WindowMarker) == IntPtr.Zero || !IsWindowVisible(handle)) return true;
+                main = handle;
+                return false;
+            }, IntPtr.Zero);
+            if (main == IntPtr.Zero) return false;
+            // Never wait for the first process to finish a slow file operation.
+            // Do not unmaximize a visible window or bypass a modal question.
+            if (IsIconic(main)) ShowWindowAsync(main, 9); // SW_RESTORE
+            var target = IsWindowEnabled(main) ? main : GetLastActivePopup(main);
+            if (target == IntPtr.Zero || !IsWindowVisible(target)) target = main;
+            SetForegroundWindow(target);
+            return true;
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -351,12 +391,13 @@ namespace TabExplorer
                              .ToBase64String(System.Security.Cryptography.SHA256.Create().ComputeHash(
                                  System.Text.Encoding.UTF8.GetBytes(file.ToUpperInvariant())))
                              .Replace('/', '_');
+            WindowMarker = "TabExplorer.Profile." + key;
             bool first;
             using (var mutex = new Mutex(true, @"Local\TabExplorer-" + key, out first))
             {
                 if (!first)
                 {
-                    MessageBox.Show("すでに起動しています。", "タブ式エクスプローラー");
+                    if (!ActivateExisting()) MessageBox.Show("すでに起動しています。", "タブ式エクスプローラー");
                     return 0;
                 }
                 Session saved;

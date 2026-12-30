@@ -197,6 +197,14 @@ namespace TabExplorer
             pane.List.SelectedIndices.Add(RowNamed(pane, "Alpha"));
             pane.List.SelectedIndices.Add(RowNamed(pane, "Beta"));
             pane.List.Items[RowNamed(pane, "Beta")].Focused = true;
+            var confirmedFolders = pane.SelectedFolders().ToArray();
+            Assert(confirmedFolders.Length == 2 && pane.SameFolderSelection(confirmedFolders),
+                "bulk open accepts the original folder selection");
+            pane.List.Items[RowNamed(pane, "Alpha")].Selected = false;
+            pane.List.Items[RowNamed(pane, "Beta-other")].Selected = true;
+            Assert(!pane.SameFolderSelection(confirmedFolders), "same count but different folders invalidate confirmation");
+            pane.List.Items[RowNamed(pane, "Beta-other")].Selected = false;
+            pane.List.Items[RowNamed(pane, "Alpha")].Selected = true;
             Directory.CreateDirectory(Path.Combine(parent, "000"));
             await Until(() => pane.List.VirtualListSize == 4, 5000, "directory change with selection");
             observe(pane.Selection().Length == 2 && pane.List.FocusedItem != null &&

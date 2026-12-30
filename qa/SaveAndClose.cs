@@ -135,6 +135,18 @@ namespace TabExplorer
                     string expectedTitle = "TabExplorer v" + FileVersionInfo.GetVersionInfo(app).ProductVersion;
                     await Until(() => { process.Refresh(); return process.MainWindowTitle == expectedTitle; },
                         7000, "retry starts release EXE with its product version in the title");
+                    IntPtr original = process.MainWindowHandle;
+                    using (var again = Process.Start(info))
+                    {
+                        try
+                        {
+                            await Until(() => again.HasExited, 6000, "same-profile second launch exits without a prompt");
+                            process.Refresh();
+                            Assert(again.ExitCode == 0 && !process.HasExited && process.MainWindowHandle == original,
+                                "same-profile launch keeps the original window");
+                        }
+                        finally { if (!again.HasExited) again.Kill(); }
+                    }
                     process.CloseMainWindow();
                     await Until(() => process.HasExited, 7000, "release exits after startup retry");
                     Assert(process.ExitCode == 0 && beforeDiscard.SequenceEqual(File.ReadAllBytes(file)),

@@ -90,15 +90,22 @@ namespace TabExplorer
         [DllImport("user32.dll")]
         static extern bool RemoveClipboardFormatListener(IntPtr handle);
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern bool SetProp(IntPtr handle, string name, IntPtr data);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr RemoveProp(IntPtr handle, string name);
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            if (Program.WindowMarker != null) SetProp(Handle, Program.WindowMarker, new IntPtr(1));
             AddClipboardFormatListener(Handle);
             Application.AddMessageFilter(this);
         }
         protected override void OnHandleDestroyed(EventArgs e)
         {
             Application.RemoveMessageFilter(this);
+            if (Program.WindowMarker != null) RemoveProp(Handle, Program.WindowMarker);
             RemoveClipboardFormatListener(Handle);
             base.OnHandleDestroyed(e);
         }
@@ -1937,14 +1944,24 @@ internal void CopyText(string value)
 void OpenSelectedFolders()
 {
     var pane = Active;
-    var paths = pane.SelectedFolders().Take(33).ToArray();
+    var tab = pane.Tab;
+    var folders = pane.SelectedFolders().Take(33).ToArray();
+    var paths = folders.Select(item => item.Path).ToArray();
     if (paths.Length == 0 || paths.Length > 32)
     {
         TabHint(paths.Length == 0 ? "一覧でフォルダーを選んでください" : "一度に開けるフォルダーは32件までです");
         return;
     }
     if (paths.Length > 8 && MessageBox.Show(this, paths.Length + " 個のフォルダーを別々のタブで開きますか？",
-        "フォルダーを開く", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        "フォルダーを開く", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+    // The dialog pumps watcher notifications. Never open obsolete locations,
+    // or silently substitute a different batch for the one just confirmed.
+    if (paths.Length > 8 && (pane != Active || tab != pane.Tab || !pane.SameFolderSelection(folders)))
+    {
+        TabHint("一覧が変わったため開きませんでした。フォルダーを選び直してください",
+                "一覧が変わりました。選び直してください");
+        return;
+    }
     int ignored = pane.List.SelectedIndices.Count - paths.Length;
     pane.OpenFolders(paths);
     string message = paths.Length + " 個のフォルダーを開きました";

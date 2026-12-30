@@ -578,6 +578,8 @@ namespace TabExplorer
                     .Single(b => b.AccessibleName == "並べ替え");
                 var sortBounds = sortButton.Bounds;
                 var tile = p.List.Items[1];
+                Assert(tile.ToolTipText.Contains(File.GetLastWriteTime(selectedPath).ToString("yyyy/MM/dd HH:mm:ss")),
+                    "thumbnail timestamp retains seconds");
                 Assert(tile.ToolTipText.Contains(Path.GetFileName(selectedPath)) && tile.ToolTipText.Contains("更新 ") &&
                     tile.ToolTipText.Contains(tile.SubItems[3].Text) && tile.SubItems[3].Text.Length > 0,
                     "thumbnail metadata includes full name, timestamp and size");

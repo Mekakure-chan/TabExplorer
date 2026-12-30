@@ -542,12 +542,11 @@ namespace TabExplorer
                     e.NewWidth = MinimumNameWidth;
                     e.Cancel = true;
                 }
-                if (e.ColumnIndex == 1 && dateOnly) { dateOnly = false; List.Invalidate(); }
+                if (e.ColumnIndex == 1) SetDateWidth(e.NewWidth);
                 var widths = manualWidths[detailProfile];
                 if (widths == null)
                     widths = manualWidths[detailProfile] = List.Columns.Cast<ColumnHeader>().Select(c => c.Width).ToArray();
                 widths[e.ColumnIndex] = e.NewWidth;
-                manualDateOnly[detailProfile] = dateOnly;
             };
             // Updating the header inside WM_SIZE can leave a stale horizontal
             // scrollbar after a wide details list returns to a narrow pane.
@@ -627,12 +626,12 @@ namespace TabExplorer
                     List.Columns[0].Width - small.ImageSize.Width - LogicalToDeviceUnits(13);
                 string label = r.VisibleName(List, width);
                 e.Item = new ListViewItem(
-                    new[] { label, r.Date.ToString(dateOnly ? "yyyy/MM/dd" : "yyyy/MM/dd HH:mm"), r.TypeLabel,
+                    new[] { label, r.Date.ToString(dateOnly ? "yyyy/MM/dd" : showSeconds ? "yyyy/MM/dd HH:mm:ss" : "yyyy/MM/dd HH:mm"), r.TypeLabel,
                             r.Folder ? "" : DisplaySize(r.Size) },
                     image);
-                if (Tab.Pictures || dateOnly || List.Columns[2].Width == 0 || List.Columns[3].Width == 0)
+                if (Tab.Pictures || !showSeconds || List.Columns[2].Width == 0 || List.Columns[3].Width == 0)
                     e.Item.ToolTipText = r.Name + "\n" + r.TypeLabel + "　更新 " +
-                        (dateOnly ? r.Date.ToString("yyyy/MM/dd HH:mm") : e.Item.SubItems[1].Text) +
+                        r.Date.ToString("yyyy/MM/dd HH:mm:ss") +
                         (r.Folder ? "" : "　" + e.Item.SubItems[3].Text);
                 else if (label != r.Caption) e.Item.ToolTipText = r.Name;
                 if (List.PaintingDetails)
@@ -989,9 +988,21 @@ namespace TabExplorer
         }
         // A drag in a folders-only view must not permanently hide file metadata.
         readonly int[][] manualWidths = new int[2][];
-        readonly bool[] manualDateOnly = new bool[2];
         int detailProfile;
-        bool fittingColumns, dateOnly;
+        bool fittingColumns, dateOnly, showSeconds;
+        int DateWidth(string template)
+        {
+            return TextRenderer.MeasureText(template, List.Font).Width + LogicalToDeviceUnits(10);
+        }
+        void SetDateWidth(int width)
+        {
+            bool day = width < DateWidth("0000/00/00 00:00");
+            bool seconds = width >= DateWidth("0000/00/00 00:00:00");
+            if (day == dateOnly && seconds == showSeconds) return;
+            dateOnly = day;
+            showSeconds = seconds;
+            List.Invalidate();
+        }
         void FitDetailColumns()
         {
             if (fittingColumns || List.View != View.Details ||
@@ -1006,7 +1017,7 @@ namespace TabExplorer
                 {
                     if (profile != detailProfile)
                     {
-                        dateOnly = manualDateOnly[profile];
+                        SetDateWidth(manualWidths[profile][1]);
                         for (int i = 0; i < 4; i++) List.Columns[i].Width = manualWidths[profile][i];
                         List.Invalidate();
                     }
@@ -1014,13 +1025,13 @@ namespace TabExplorer
                     return;
                 }
                 detailProfile = profile;
-                int date = TextRenderer.MeasureText("0000/00/00 00:00", List.Font).Width + LogicalToDeviceUnits(10);
                 // The vertical scroll bar can appear after a virtual list is populated.
                 int available = Math.Min(List.ClientSize.Width, List.Width - SystemInformation.VerticalScrollBarWidth);
                 bool compact = available < LogicalToDeviceUnits(490);
                 bool narrow = available < LogicalToDeviceUnits(Tab.SortColumn == 1 ? 395 : 465);
                 bool tight = available < LogicalToDeviceUnits(395);
-                if (narrow) date = TextRenderer.MeasureText("0000/00/00", List.Font).Width + LogicalToDeviceUnits(10);
+                int date = DateWidth(narrow ? "0000/00/00" : available >= LogicalToDeviceUnits(700)
+                    ? "0000/00/00 00:00:00" : "0000/00/00 00:00");
                 // Preserve the active sort key. Redundant metadata should not squeeze out the name.
                 int kind = tight && Tab.SortColumn != 2 ? 0 : LogicalToDeviceUnits(compact ? 64 : 85);
                 int size = LogicalToDeviceUnits(narrow ? 74 : compact ? 78 : 86);
@@ -1032,7 +1043,7 @@ namespace TabExplorer
                 if (((available < LogicalToDeviceUnits(305) && size != 0) || (tight && Tab.SortColumn == 2)) &&
                     Tab.SortColumn != 1) date = 0;
                 if (available < LogicalToDeviceUnits(230) && Tab.SortColumn != 3) size = 0;
-                if (dateOnly != narrow) { dateOnly = narrow; List.Invalidate(); }
+                SetDateWidth(date);
                 int name = Math.Max(MinimumNameWidth, available - date - kind - size - 3);
                 int[] widths = { name, date, kind, size };
                 for (int i = 0; i < widths.Length; i++)
@@ -1866,11 +1877,24 @@ namespace TabExplorer
                 .Select(i => rows[i].Path)
                 .ToArray();
         }
-        internal IEnumerable<string> SelectedFolders()
+        internal IEnumerable<Entry> SelectedFolders()
         {
             return List.SelectedIndices.Cast<int>()
                 .Where(i => i >= 0 && i < rows.Length && rows[i].Folder)
-                .Select(i => rows[i].Path);
+                .Select(i => rows[i]);
+        }
+
+        internal bool SameFolderSelection(Entry[] expected)
+        {
+            if (!live || !loaded || applyingRows || ListingChanging || List.VirtualListSize != rows.Length) return false;
+            int index = 0;
+            foreach (var item in SelectedFolders())
+            {
+                if (index >= expected.Length || item.Path != expected[index].Path ||
+                    item.Created != expected[index].Created) return false;
+                index++;
+            }
+            return index == expected.Length;
         }
         // Closing the latest middle-clicked tab must not reverse the remaining batch.
         readonly List<FolderTab> backgroundTabs = new List<FolderTab>();
