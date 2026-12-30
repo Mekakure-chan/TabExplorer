@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Drawing;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -160,17 +161,45 @@ namespace TabExplorer
             };
         }
 
+        // Never let a wildcard split a surrogate pair or take a combining mark
+        // from the previous character. Leave the usual *.ext path allocation-free.
+        static bool Combining(string text, int at)
+        {
+            if (text[at] < 0x300) return false;
+            var category = CharUnicodeInfo.GetUnicodeCategory(text, at);
+            return category == UnicodeCategory.NonSpacingMark || category == UnicodeCategory.SpacingCombiningMark ||
+                   category == UnicodeCategory.EnclosingMark;
+        }
+
+        static int NextCharacter(string text, int at)
+        {
+            do { at += Char.IsSurrogatePair(text, at) ? 2 : 1; }
+            while (at < text.Length && Combining(text, at));
+            return at;
+        }
+
         // Match the whole filename when wildcard syntax is used. No disk enumeration or regex.
         static bool Glob(string name, string pattern)
         {
             if (pattern == "*.*") return true;
+            bool single = pattern.IndexOf('?') >= 0;
             int i = 0, j = 0, star = -1, retry = 0;
             while (i < name.Length)
             {
                 if (j < pattern.Length && pattern[j] == '*') { star = j++; retry = i; }
-                else if (j < pattern.Length && (pattern[j] == '?' ||
-                    Char.ToUpperInvariant(pattern[j]) == Char.ToUpperInvariant(name[i]))) { i++; j++; }
-                else if (star >= 0) { j = star + 1; i = ++retry; }
+                else if (j < pattern.Length && pattern[j] == '?' && (i == 0 || !Combining(name, i)))
+                {
+                    i = NextCharacter(name, i);
+                    j++;
+                }
+                else if (j < pattern.Length && Char.ToUpperInvariant(pattern[j]) == Char.ToUpperInvariant(name[i]))
+                { i++; j++; }
+                else if (star >= 0)
+                {
+                    j = star + 1;
+                    retry = single ? NextCharacter(name, retry) : retry + 1;
+                    i = retry;
+                }
                 else return false;
             }
             while (j < pattern.Length && pattern[j] == '*') j++;

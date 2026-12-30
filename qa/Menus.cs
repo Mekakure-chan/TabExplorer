@@ -359,6 +359,11 @@ namespace TabExplorer
                 p.FocusFiles();
                 await CheckDriveAndContext(w,p);
                 CheckTransferPreview(w);
+                Assert(SearchTerms.NameFilter("?.txt")("𠮷.txt") && SearchTerms.NameFilter("星?.txt")("星🌙.txt") &&
+                       !SearchTerms.NameFilter("??.txt")("𠮷.txt"), "single wildcard counts a supplementary character once");
+                Assert(SearchTerms.NameFilter("?.txt")("a\u0301.txt") && !SearchTerms.NameFilter("??.txt")("a\u0301.txt") &&
+                       SearchTerms.NameFilter("*?b.txt")("𠮷か\u3099b.txt") && !SearchTerms.NameFilter("*??.txt")("a\u0301.txt"),
+                       "single wildcard and star retries respect combining marks");
                 Assert(SearchTerms.NameFilter("春\t*.jpg ； *.png ; *.webp")("春.webp") &&
                        !SearchTerms.NameFilter("春\t*.jpg ； *.png ; *.webp")("夏.webp"),
                        "spaces on either side of extension separators and tab-delimited terms");

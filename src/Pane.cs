@@ -18,6 +18,8 @@ namespace TabExplorer
         public bool Folder, Image, Cover, OwnIcon, Hidden, Offline;
         internal System.Drawing.Size? Pixels;
         public string Caption { get { return Hidden ? "〔隠し〕" + Name : Name; } }
+        // Preserve the underlying sort key even when no extension was supplied.
+        public string TypeLabel { get { return Kind == "" ? "拡張子なし" : Kind; } }
         public string IconKey;
         public string Volume;
         public long Modified, Created;
@@ -141,7 +143,7 @@ namespace TabExplorer
         // at the two ends, and leave earlier Ctrl selections alone.
         int shiftOrigin = -1;
         HashSet<int> additiveSelection;
-        int NextSelected(int after)
+        internal int NextSelected(int after)
         {
             return SendMessage(Handle, 0x100C, (IntPtr)after, (IntPtr)2).ToInt32();
         }
@@ -563,6 +565,7 @@ namespace TabExplorer
                 resizeGrid.Stop();
                 resizeGrid.Start();
             };
+            totalTimer.Tick += (s, e) => ContinueTotal();
             resizeGrid.Tick += (s, e) => FinishResize();
             releaseTiles.Tick += (s,e) => ReleaseUnusedTiles();
             EnableNameEditing();
@@ -624,11 +627,11 @@ namespace TabExplorer
                     List.Columns[0].Width - small.ImageSize.Width - LogicalToDeviceUnits(13);
                 string label = r.VisibleName(List, width);
                 e.Item = new ListViewItem(
-                    new[] { label, r.Date.ToString(dateOnly ? "yyyy/MM/dd" : "yyyy/MM/dd HH:mm"), r.Kind,
+                    new[] { label, r.Date.ToString(dateOnly ? "yyyy/MM/dd" : "yyyy/MM/dd HH:mm"), r.TypeLabel,
                             r.Folder ? "" : DisplaySize(r.Size) },
                     image);
                 if (Tab.Pictures || dateOnly || List.Columns[2].Width == 0 || List.Columns[3].Width == 0)
-                    e.Item.ToolTipText = r.Name + "\n" + r.Kind + "　更新 " +
+                    e.Item.ToolTipText = r.Name + "\n" + r.TypeLabel + "　更新 " +
                         (dateOnly ? r.Date.ToString("yyyy/MM/dd HH:mm") : e.Item.SubItems[1].Text) +
                         (r.Folder ? "" : "　" + e.Item.SubItems[3].Text);
                 else if (label != r.Caption) e.Item.ToolTipText = r.Name;
@@ -2094,6 +2097,7 @@ namespace TabExplorer
         }
         void ClearRows()
         {
+            totalTimer.Stop();
             backgroundTabs.Clear();
             CloseFolderBar();
             CancelNameClick();
@@ -2748,10 +2752,43 @@ namespace TabExplorer
             UpdateStatus();
             List.Invalidate();
         }
-        void UpdateStatus()
+        // Combine rapid selection notifications. Read only the displayed snapshot,
+        // yielding to the message loop between batches. No folder enumeration.
+        readonly System.Windows.Forms.Timer totalTimer = new System.Windows.Forms.Timer();
+        int totalSelected, totalDone, totalIndex, totalFiles;
+        long totalBytes;
+        static string TotalLabel(int files, int selected, long bytes)
+        {
+            return files == 0 ? "" : (files == selected ? "　" : "　ファイルのみ ") + DisplaySize(bytes);
+        }
+        void ContinueTotal()
+        {
+            totalTimer.Stop();
+            if (!loaded || applyingRows || !List.IsHandleCreated || List.VirtualListSize != rows.Length ||
+                List.SelectedIndices.Count != totalSelected) return;
+            bool allRows = totalSelected == rows.Length;
+            int end = Math.Min(totalSelected, totalDone + (allRows ? 16384 : 1024));
+            while (totalDone < end)
+            {
+                totalIndex = allRows ? totalDone : List.NextSelected(totalIndex);
+                if (totalIndex < 0 || totalIndex >= rows.Length) return;
+                var item = rows[totalIndex];
+                if (!item.Folder) { totalBytes += item.Size; totalFiles++; }
+                totalDone++;
+            }
+            if (totalDone == totalSelected)
+                UpdateStatus(TotalLabel(totalFiles, totalSelected, totalBytes));
+            else
+            {
+                totalTimer.Interval = 16;
+                totalTimer.Start();
+            }
+        }
+        void UpdateStatus(string completedTotal = null)
         {
             if (applyingRows || IsDisposed || Disposing) return;
-            host.PreviewSelectionChanged(this);
+            totalTimer.Stop();
+            if (completedTotal == null) host.PreviewSelectionChanged(this);
             if (!loaded) return;
             string count = String.IsNullOrEmpty(Tab.Filter)
                 ? String.Format("{0:N0} 項目", rows.Length)
@@ -2763,7 +2800,17 @@ namespace TabExplorer
                 Tab.ClearRemovalPosition();
                 count += String.Format("　{0:N0} 件選択", selected);
             }
-            if (selected > 0 && selected <= 500 && List.VirtualListSize == rows.Length)
+            if (completedTotal != null) count += completedTotal;
+            else if (selected > 500 && review == null && List.VirtualListSize == rows.Length)
+            {
+                totalSelected = selected;
+                totalIndex = -1;
+                totalFiles = totalDone = 0;
+                totalBytes = 0;
+                totalTimer.Interval = 120;
+                totalTimer.Start();
+            }
+            else if (selected > 0 && selected <= 500 && List.VirtualListSize == rows.Length)
             {
                 long bytes = 0;
                 int files = 0;
@@ -2773,7 +2820,7 @@ namespace TabExplorer
                     bytes += rows[index].Size;
                     files++;
                 }
-                if (files > 0) count += (files == selected ? "　" : "　ファイルのみ ") + DisplaySize(bytes);
+                count += TotalLabel(files, selected, bytes);
             }
             string selectionNames = null;
             if (review == null && Tab.Pictures && selected >= 2 && List.VirtualListSize == rows.Length)
@@ -2931,6 +2978,7 @@ namespace TabExplorer
                 CloseNameBox(false);
                 renameDelay.Dispose();
                 Stop();
+                totalTimer.Dispose();
                 resizeGrid.Dispose();
                 releaseTiles.Dispose();
                 change.Dispose();

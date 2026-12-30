@@ -16,6 +16,44 @@ namespace TabExplorer
             return -1;
         }
 
+        static async Task CheckLargeTotal(Pane pane)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root, "aggregate")).FullName;
+            Directory.CreateDirectory(Path.Combine(dir, "sub"));
+            File.WriteAllBytes(Path.Combine(dir, "sub", "ignored"), new byte[500]);
+            File.WriteAllBytes(Path.Combine(dir, "README"), new byte[107]);
+            for (int i = 0; i < 1030; ++i)
+                using (File.Create(Path.Combine(dir, i.ToString("D4") + ".txt"))) { }
+            pane.AddTab(dir, false);
+            var list = pane.List;
+            await Until(() => list.VirtualListSize == 1032, 8000, "aggregate fixture");
+            pane.SetView(false);
+            var readme = RowNamed(pane, "README");
+            var normal = RowNamed(pane, "0000.txt");
+            var folder = RowNamed(pane, "sub");
+            Assert(list.Items[readme].SubItems[2].Text == "拡張子なし" &&
+                   list.Items[normal].SubItems[2].Text == "TXT" && list.Items[folder].SubItems[2].Text == "フォルダー",
+                   "extensionless type is explicit without changing other labels");
+            pane.SetView(true);
+            Assert(list.Items[readme].ToolTipText.Contains("拡張子なし"), "extensionless thumbnail tip");
+            list.SelectAllRows();
+            await Until(() => pane.Status.Text.Contains("ファイルのみ 107 B"), 4000, "mixed total excludes descendants");
+            list.Items[folder].Selected = false;
+            await Until(() => !pane.Status.Text.Contains("ファイルのみ") && pane.Status.Text.Contains("107 B"),
+                4000, "partial total over multiple batches");
+            list.Items[readme].Selected = false;
+            list.Items[normal].Selected = false;
+            list.Items[readme].Selected = true;
+            await Until(() => pane.Status.Text.Contains("107 B"), 4000, "same count new selection total");
+            list.SelectAllRows();
+            list.SelectedIndices.Clear();
+            list.Items[normal].Selected = true;
+            await Task.Delay(320);
+            Assert(pane.Status.Text.Contains("0 B") && !pane.Status.Text.Contains("107 B"),
+                "old large total cannot overwrite a new selection");
+            pane.CloseTab(pane.Tab);
+        }
+
         static async Task CheckShiftRange(Pane pane)
         {
             var dir = Directory.CreateDirectory(Path.Combine(root, "shift-range")).FullName;
@@ -149,6 +187,7 @@ namespace TabExplorer
             File.Copy(Path.Combine(root, "preview", "large.png"), Path.Combine(nested, "preview.png"));
             var pane = window.Panes[2];
             var other = window.Panes[3];
+            await CheckLargeTotal(pane);
             await CheckShiftRange(pane);
             var oldPane = pane.Tab;
             var oldOther = other.Tab;
