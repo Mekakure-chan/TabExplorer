@@ -29,8 +29,9 @@ namespace TabExplorer
         readonly Dictionary<string, string> labels = new Dictionary<string, string>(Paths);
         string[] moves = new string[0];
         List<IGrouping<string, string>> groups = new List<IGrouping<string, string>>();
-        bool rebuilding;
+        bool rebuilding, automaticSelection;
         string lastDestination;
+        int tipRow = -1;
 
         internal string Destination
         {
@@ -92,7 +93,10 @@ namespace TabExplorer
                 list.DrawItem += DrawRow;
                 // Native list boxes normally repaint only the newly exposed area.
                 // The count badges and ellipses depend on the entire row width.
-                list.SizeChanged += (s, e) => list.Invalidate();
+                list.SizeChanged += (s, e) => {
+                    if (list == names) ClearNameTip();
+                    list.Invalidate();
+                };
                 list.MouseDoubleClick += (s, e) => {
                     if (e.Button == MouseButtons.Left && list.IndexFromPoint(e.Location) >= 0) open.PerformClick();
                 };
@@ -100,6 +104,13 @@ namespace TabExplorer
                     if (rebuilding) return;
                     int i = list.IndexFromPoint(e.Location);
                     string text = i < 0 ? "" : list == folders ? groups[i].Key : (string)names.Items[i];
+                    if (list == names)
+                    {
+                        if (tipRow == i) return;
+                        tipRow = i;
+                        if (i >= 0 && TextRenderer.MeasureText(text, Font).Width <=
+                            list.ClientSize.Width - 2 * LogicalToDeviceUnits(8)) text = "";
+                    }
                     if (tips.GetToolTip(list) != text) tips.SetToolTip(list, text);
                 };
             }
@@ -146,8 +157,12 @@ namespace TabExplorer
             };
             Controls.Add(layout);
             folders.SelectedIndexChanged += (s, e) => { if (!rebuilding) UpdateNames(null); };
-            names.SelectedIndexChanged += (s, e) => { if (!rebuilding) UpdateAction(); };
-            query.TextChanged += (s, e) => Rebuild(false);
+            names.SelectedIndexChanged += (s, e) => {
+                if (rebuilding) return;
+                automaticSelection = false;
+                UpdateAction();
+            };
+            query.TextChanged += (s, e) => Rebuild();
             query.KeyDown += (s, e) => {
                 if (e.KeyData != Keys.Down && e.KeyData != Keys.Up) return;
                 e.SuppressKeyPress = true;
@@ -206,13 +221,16 @@ namespace TabExplorer
             labels.Clear();
             foreach (string path in destinations)
                 labels[path] = FolderAddress.Suffixes(path).First(s => s == path || counts[s] == 1);
-            Rebuild(true);
+            Rebuild();
         }
 
-        void Rebuild(bool liveUpdate)
+        void Rebuild()
         {
             string previous = Destination ?? lastDestination;
-            var selected = liveUpdate ? new HashSet<string>(names.SelectedItems.Cast<string>(), Paths) : null;
+            // Carry only explicit, still visible choices. A repeated move can produce
+            // multiple rows for one path, so remember how many rows were selected.
+            var selected = automaticSelection ? null : names.SelectedItems.Cast<string>()
+                .GroupBy(name => name, Paths).ToDictionary(g => g.Key, g => g.Count(), Paths);
             var words = SearchTerms.Split(query.Text);
             var patterns = words.Where(w => w.Contains("*") || w.Contains("?")).Select(SearchTerms.NameFilter).ToArray();
             var terms = words.Where(w => !w.Contains("*") && !w.Contains("?")).ToArray();
@@ -235,22 +253,39 @@ namespace TabExplorer
             UpdateNames(Paths.Equals(previous, Destination) ? selected : null);
         }
 
-        void UpdateNames(HashSet<string> selected)
+        void ClearNameTip()
         {
+            tipRow = -1;
+            tips.SetToolTip(names, "");
+        }
+
+        void UpdateNames(Dictionary<string, int> selected)
+        {
+            ClearNameTip();
             if (Destination != null) lastDestination = Destination;
             rebuilding = true;
             names.BeginUpdate();
             try
             {
                 names.Items.Clear();
+                automaticSelection = false;
                 if (Destination != null)
                 {
                     foreach (string name in groups[folders.SelectedIndex].Select(Path.GetFileName).OrderBy(n => n, Pane.FileNames))
                     {
                         int row = names.Items.Add(name);
-                        if (selected != null && selected.Contains(name)) names.SetSelected(row, true);
+                        int remaining;
+                        if (selected != null && selected.TryGetValue(name, out remaining) && remaining > 0)
+                        {
+                            names.SetSelected(row, true);
+                            selected[name] = remaining - 1;
+                        }
                     }
-                    if (names.Items.Count == 1 && query.Text.Trim().Length > 0) names.SetSelected(0, true);
+                    if (names.Items.Count == 1 && query.Text.Trim().Length > 0 && !names.GetSelected(0))
+                    {
+                        automaticSelection = true;
+                        names.SetSelected(0, true);
+                    }
                 }
             }
             finally { names.EndUpdate(); rebuilding = false; }
@@ -294,6 +329,7 @@ namespace TabExplorer
             {
                 rebuilding = true;
                 names.BeginUpdate();
+                automaticSelection = false;
                 try { for (int i = 0; i < names.Items.Count; i++) names.SetSelected(i, true); }
                 finally { names.EndUpdate(); rebuilding = false; }
                 UpdateAction();

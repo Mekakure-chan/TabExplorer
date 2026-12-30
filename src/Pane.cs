@@ -535,6 +535,11 @@ namespace TabExplorer
             List.Columns.Add("サイズ", LogicalToDeviceUnits(90), HorizontalAlignment.Right);
             List.ColumnWidthChanging += (s, e) => {
                 if (fittingColumns) return;
+                if (e.ColumnIndex == 0 && e.NewWidth < MinimumNameWidth)
+                {
+                    e.NewWidth = MinimumNameWidth;
+                    e.Cancel = true;
+                }
                 if (e.ColumnIndex == 1 && dateOnly) { dateOnly = false; List.Invalidate(); }
                 var widths = manualWidths[detailProfile];
                 if (widths == null)
@@ -1025,13 +1030,14 @@ namespace TabExplorer
                     Tab.SortColumn != 1) date = 0;
                 if (available < LogicalToDeviceUnits(230) && Tab.SortColumn != 3) size = 0;
                 if (dateOnly != narrow) { dateOnly = narrow; List.Invalidate(); }
-                int name = Math.Max(LogicalToDeviceUnits(86), available - date - kind - size - 3);
+                int name = Math.Max(MinimumNameWidth, available - date - kind - size - 3);
                 int[] widths = { name, date, kind, size };
                 for (int i = 0; i < widths.Length; i++)
                     if (List.Columns[i].Width != widths[i]) List.Columns[i].Width = widths[i];
             }
             finally { fittingColumns = false; }
         }
+        int MinimumNameWidth { get { return LogicalToDeviceUnits(86); } }
         internal void ResetColumns()
         {
             manualWidths[0] = manualWidths[1] = null;

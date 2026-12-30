@@ -218,7 +218,22 @@ namespace TabExplorer
                 check(history.Destination == first && history.Visit().Selected.SequenceEqual(new[]{sample[1],sample[0]}) &&
                     names.Items.Count == 3, "live refresh keeps destination and selected paths, retaining duplicate records");
                 query.Clear();
+                check(names.SelectedItems.Count == 2 && history.Visit().Selected.SequenceEqual(new[]{sample[1],sample[0]}),
+                    "clearing history filter retains explicit choices without expanding repeated moves");
+                query.Text = "img1";
+                check(names.SelectedItems.Count == 1 && history.Visit().Selected.Single() == sample[0],
+                    "narrowing keeps only explicit choices still visible");
+                query.Clear();
+                check(history.Visit().Selected.Single() == sample[0], "hidden choices do not reappear");
+                query.Text = "img1.png";
+                check(history.Visit().Selected.Single() == sample[2], "single result is selected automatically");
+                query.Clear();
                 check(history.Visit().Selected.Length == 0, "changing the history filter clears obsolete selections");
+                names.SetSelected(0, true);
+                query.Text = "live.jpg";
+                query.Clear();
+                check(history.Destination == second && history.Visit().Selected.Length == 0,
+                    "history never transfers a selection between destinations");
                 history.ShowMoves(Enumerable.Range(0, 500).Select(n => Path.Combine(folder, n.ToString(), "item.png")));
                 check(folders.Items.Count == 500 && history.Destination == Path.Combine(folder, "499"),
                     "history shows 500 destinations newest first");

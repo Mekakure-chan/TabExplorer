@@ -679,6 +679,14 @@ namespace TabExplorer
                     !items.Single(i => i.Text.StartsWith("サムネイル枠")).Available &&
                     !items.Single(i=>i.Text=="サムネイルを再作成").Available && items.Count(i => i.Available) == 6,
                     "details view shows relevant options only"));
+                var resizeColumn = typeof(ListView).GetMethod("OnColumnWidthChanging",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var collapseName = new ColumnWidthChangingEventArgs(0, 0);
+                var collapseSize = new ColumnWidthChangingEventArgs(3, 0);
+                resizeColumn.Invoke(p.List, new object[]{ collapseName });
+                resizeColumn.Invoke(p.List, new object[]{ collapseSize });
+                Assert(collapseName.Cancel && collapseName.NewWidth > 45 && !collapseSize.Cancel && collapseSize.NewWidth == 0,
+                    "manual widths protect the name column only");
                 p.List.Columns[0].Width = 45;
                 view("列幅を自動調整に戻す");
                 Assert(!p.Tab.Pictures && p.List.Columns[0].Width > 45, "details and column reset menu");

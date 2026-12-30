@@ -161,6 +161,13 @@ namespace TabExplorer
                 w.LayoutMode(4);
                 var separator = w.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Panel>())
                     .Single(p => p.Cursor == Cursors.VSplit);
+                double initialSplit = w.Model.Across;
+                typeof(Control).GetMethod("OnMouseDown", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(separator, new object[]{new MouseEventArgs(MouseButtons.Left, 1, 1, 1, 0)});
+                w.Model.Across = .67;
+                Command(w, Keys.Escape);
+                Assert(!separator.Capture && w.Model.Across == initialSplit && w.Model.Down == .59,
+                    "Escape cancels only the captured divider");
                 typeof(Control).GetMethod("OnMouseDoubleClick", BindingFlags.Instance | BindingFlags.NonPublic)
                     .Invoke(separator, new object[]{new MouseEventArgs(MouseButtons.Left, 2, 1, 1, 0)});
                 Assert(w.Model.Across == .5 && w.Model.Down == .59, "double-click resets only the selected divider");

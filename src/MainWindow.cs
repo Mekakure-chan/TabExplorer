@@ -37,6 +37,7 @@ namespace TabExplorer
         internal readonly bool HasSymbols;
         readonly System.ComponentModel.Container popupMenus = new System.ComponentModel.Container();
         readonly Panel area = new Panel { Dock = DockStyle.Fill };
+        Action cancelDividerDrag;
         readonly Panel vertical = new Panel { Cursor = Cursors.VSplit },
                        horizontal = new Panel { Cursor = Cursors.HSplit };
         readonly ToolStrip bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top,
@@ -826,17 +827,28 @@ namespace TabExplorer
                 area.Controls.Add(sep);
                 sep.MouseEnter += (s, e) => sep.BackColor = ExplorerColors.Accent;
                 sep.MouseLeave += (s, e) => { if (!sep.Capture) sep.BackColor = ExplorerColors.Rail; };
-                sep.MouseCaptureChanged += (s, e) => {
-                    if (!sep.Capture) sep.BackColor = sep.ClientRectangle.Contains(sep.PointToClient(Cursor.Position))
-                        ? ExplorerColors.Accent : ExplorerColors.Rail;
-                };
                 int grabOffset = 0;
                 bool moving = false;
+                sep.MouseCaptureChanged += (s, e) => {
+                    if (sep.Capture) return;
+                    if (moving) cancelDividerDrag = null;
+                    moving = false;
+                    sep.BackColor = sep.ClientRectangle.Contains(sep.PointToClient(Cursor.Position))
+                        ? ExplorerColors.Accent : ExplorerColors.Rail;
+                };
                 sep.MouseDown += (s, e) =>
                 {
                     if (e.Button != MouseButtons.Left) return;
                     grabOffset = sep == vertical ? e.X : e.Y;
+                    double original = sep == vertical ? Model.Across : Model.Down;
                     moving = true;
+                    cancelDividerDrag = () => {
+                        sep.Capture = false;
+                        if (sep == vertical) Model.Across = original;
+                        else Model.Down = original;
+                        Place();
+                        Dirty();
+                    };
                     sep.BackColor = ExplorerColors.Accent;
                     sep.Capture = true;
                 };
@@ -858,11 +870,10 @@ namespace TabExplorer
                         Dirty();
                     }
                 };
-                sep.MouseUp += (s, e) => { moving = false; sep.Capture = false; };
+                sep.MouseUp += (s, e) => { if (e.Button == MouseButtons.Left) sep.Capture = false; };
                 sep.MouseDoubleClick += (s, e) =>
                 {
                     if (e.Button != MouseButtons.Left) return;
-                    moving = false;
                     sep.Capture = false;
                     if (sep == vertical) Model.Across = .5;
                     else Model.Down = .5;
@@ -2161,6 +2172,11 @@ async void Delete()
         }
 protected override bool ProcessCmdKey(ref Message msg, Keys key)
 {
+    if (key == Keys.Escape && cancelDividerDrag != null)
+    {
+        cancelDividerDrag();
+        return true;
+    }
     if (Active == null || Active.EditingName || Active.EditingFolder)
         return base.ProcessCmdKey(ref msg, key);
     if (key == Keys.F8 || (key == Keys.Escape && overview != null && !address.Focused && !filter.Focused))
