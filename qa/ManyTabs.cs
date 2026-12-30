@@ -144,7 +144,14 @@ namespace TabExplorer
                         var dialog=w.OwnedForms.FirstOrDefault(f=>f.Modal && f.Visible && f.Text=="グループを編集");
                         if(dialog==null)return;
                         editTimer.Stop();
-                        dialog.Controls.OfType<TextBox>().Single().Text="編集後";
+                        var groupName = dialog.Controls.OfType<TextBox>().Single();
+                        groupName.Text = new string('名', 33);
+                        Assert(groupName.TextLength == 33 && !((Button)dialog.AcceptButton).Enabled &&
+                            dialog.Controls.OfType<Label>().Any(l => l.Text.Contains("33 / 32")),
+                            "group editor rejects long input without truncation");
+                        groupName.Text = new string('名', 32);
+                        Assert(((Button)dialog.AcceptButton).Enabled, "group editor accepts 32 characters after correction");
+                        groupName.Text="編集後";
                         dialog.AcceptButton.PerformClick();
                     };
                     editTimer.Start();
@@ -538,8 +545,13 @@ namespace TabExplorer
                     firstBehind.Path==order[6].Path && nextBehind.Path==order[7].Path &&
                     String.IsNullOrEmpty(firstBehind.GroupName) && !firstBehind.Pinned,
                     "background tabs follow group in click order without switching");
-                pane.CloseTab(firstBehind);
                 pane.CloseTab(nextBehind);
+                pane.OpenInBackground(order[8].Path);
+                var replacement = pane.State.Tabs[4];
+                Assert(pane.State.Tabs[3] == firstBehind && replacement.Path == order[8].Path && pane.Tab == activeBefore,
+                    "closing last background tab preserves middle click order after a group");
+                pane.CloseTab(firstBehind);
+                pane.CloseTab(replacement);
                 order[1].GroupName=order[2].GroupName="";
                 pane.RenderTabs();
                 pane.SelectTab(wanted);

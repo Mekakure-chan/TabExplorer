@@ -7,9 +7,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("2.21")]
-[assembly:System.Reflection.AssemblyVersion("2.0.21.0")]
-[assembly:System.Reflection.AssemblyFileVersion("2.0.21.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("2.22")]
+[assembly:System.Reflection.AssemblyVersion("2.0.22.0")]
+[assembly:System.Reflection.AssemblyFileVersion("2.0.22.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -47,6 +47,7 @@ namespace TabExplorer
             tab.ClearRemovalPosition();
             tab.Filter = Filter;
             tab.Anchor = Anchor;
+            tab.SavedTop = tab.NextRow = tab.PreviousRow = tab.TopFilter = null;
             tab.AnchorY = AnchorY;
             tab.FocusedPath = FocusedPath;
             tab.RangeOrigin = RangeOrigin;
@@ -81,6 +82,10 @@ namespace TabExplorer
         public int AnchorY;
         [XmlIgnore]
         public string[] Selected = new string[0];
+        // A tab may be inactive when its first visible item moves elsewhere.
+        // Only retain neighbours, never the listing or its thumbnail resources.
+        internal string SavedTop, TopFilter, NextRow, PreviousRow;
+        internal int TopIndex;
         // The last F2 target hidden by this tab's filter. Never persisted or copied.
         internal string PendingRenameReveal;
         // A one-shot keyboard continuation, local to this tab and never saved.

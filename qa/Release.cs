@@ -59,6 +59,22 @@ namespace TabExplorer
             Assert(list.TopItem.Index == top && list.SelectedIndices.Contains(last),
                 "shrinking does not jump back to a selected details row off screen");
             list.SelectedIndices.Clear();
+            var initialTab = pane.Tab;
+            var neighbour = list.Items[top + 1].Text;
+            pane.SelectTab(pane.State.Tabs.First(tab => tab != initialTab));
+            var originalTop = initialTab.Anchor;
+            var parked = Path.Combine(root, "parked-" + Path.GetFileName(originalTop));
+            File.Move(originalTop, parked);
+            try
+            {
+                pane.SelectTab(initialTab);
+                await Until(() => list.VirtualListSize == last, 6000, "reload without former top row");
+                Assert(list.TopItem.Index == top && list.TopItem.Text == neighbour && list.SelectedIndices.Count == 0,
+                    "return to next visible row without inventing a selection");
+            }
+            finally { File.Move(parked, originalTop); }
+            pane.Reload(true);
+            await Until(() => list.VirtualListSize == last + 1, 6000, "restore parked top row");
             list.TopItem = list.Items[0];
             pane.SetView(true);
             list.EnsureVisible(0);

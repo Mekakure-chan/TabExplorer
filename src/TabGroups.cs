@@ -172,7 +172,8 @@ namespace TabExplorer
                 AutoScaleMode=AutoScaleMode.Dpi, StartPosition=FormStartPosition.CenterParent,
                 ClientSize=new Size(458,410),MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.FixedDialog })
             {
-                var input=new TextBox{Left=16,Top=36,Width=426,Text=original,MaxLength=32,AccessibleName="グループ名"};
+                const int nameLimit = 32;
+                var input=new TextBox{Left=16,Top=36,Width=426,Text=original,MaxLength=2048,AccessibleName="グループ名"};
                 var list=new CheckedListBox{Left=16,Top=98,Width=426,Height=250,HorizontalScrollbar=true,CheckOnClick=true,AccessibleName="まとめるタブ"};
                 foreach(var t in tabs)
                     list.Items.Add((String.IsNullOrEmpty(t.GroupName)?"":"【"+ShortLabel(t.GroupName,10)+"】 ")+t.Title+"　"+t.Path,
@@ -185,8 +186,12 @@ namespace TabExplorer
                 Action<int> validate=count=>{
                     string key=TabPalette.CleanAlias(input.Text);
                     bool conflict=key!=original && groups.ContainsKey(key);
-                    hint.Text=conflict?"この枠に同名のグループがあります":"まとめるタブ　"+count+" 件選択　（他のグループからは移動）";
-                    ok.Enabled=!conflict && key.Length>0 && count>0;
+                    bool tooLong = input.TextLength > nameLimit && input.Text != original;
+                    hint.ForeColor = tooLong || conflict ? ExplorerColors.ErrorInk : ExplorerColors.Ink;
+                    hint.Text = tooLong ? "グループ名を " + nameLimit + " 文字以内にしてください。　" + input.TextLength + " / " + nameLimit :
+                        conflict ? "この枠に同名のグループがあります" :
+                        "まとめるタブ　"+count+" 件選択　（他のグループからは移動）";
+                    ok.Enabled=!tooLong && !conflict && key.Length>0 && count>0;
                 };
                 input.TextChanged+=(s,e)=>validate(list.CheckedItems.Count);
                 list.ItemCheck+=(s,e)=>validate(list.CheckedItems.Count+(e.NewValue==CheckState.Checked?1:-1));

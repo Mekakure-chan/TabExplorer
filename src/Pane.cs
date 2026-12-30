@@ -1048,7 +1048,7 @@ namespace TabExplorer
         void TrackCurrentTab()
         {
             if (recentTabs.Count != 0 && recentTabs[0] == Tab) return;
-            backgroundTail=null;
+            backgroundTabs.Clear();
             recentTabs.Remove(Tab);
             recentTabs.Insert(0, Tab);
             if (recentTabs.Count > 16) recentTabs.RemoveAt(16);
@@ -1091,6 +1091,7 @@ namespace TabExplorer
                 int position = 0;
                 var existingTabs = new HashSet<FolderTab>(State.Tabs);
                 recentTabs.RemoveAll(t => !existingTabs.Contains(t));
+                backgroundTabs.RemoveAll(t => !existingTabs.Contains(t) || !String.IsNullOrEmpty(t.GroupName));
                 TrackCurrentTab();
                 foreach (var entry in buttons)
                     if (!existingTabs.Contains(entry.Key))
@@ -1319,7 +1320,7 @@ namespace TabExplorer
         }
         void DetachOpenTab(int index)
         {
-            backgroundTail=null;
+            backgroundTabs.Clear();
             AdjustClosedSlots(index, -1);
             State.Tabs.RemoveAt(index);
         }
@@ -1868,7 +1869,8 @@ namespace TabExplorer
                 .Where(i => i >= 0 && i < rows.Length && rows[i].Folder)
                 .Select(i => rows[i].Path);
         }
-        WeakReference<FolderTab> backgroundTail;
+        // Closing the latest middle-clicked tab must not reverse the remaining batch.
+        readonly List<FolderTab> backgroundTabs = new List<FolderTab>();
         internal void OpenInBackground(string path)
         {
             if(!Live || EditingName || EditingFolder || host.MovingTab!=null)return;
@@ -1877,16 +1879,15 @@ namespace TabExplorer
             // Do not split adjacent members of a group or hide the new tab inside a fold.
             if(!String.IsNullOrEmpty(source.GroupName))
                 while(slot<State.Tabs.Count && State.Tabs[slot].GroupName==source.GroupName)slot++;
-            FolderTab last;
-            if(backgroundTail!=null && backgroundTail.TryGetTarget(out last))
+            if (backgroundTabs.Count != 0)
             {
-                int tail=State.Tabs.IndexOf(last);
-                if(tail>=slot && String.IsNullOrEmpty(last.GroupName))slot=tail+1;
+                int tail = State.Tabs.IndexOf(backgroundTabs[backgroundTabs.Count - 1]);
+                if (tail >= slot) slot = tail + 1;
             }
             var tab=source.NewWithView(path);
             tab.Opener=new WeakReference<FolderTab>(source);
             InsertOpenTab(slot,tab);
-            backgroundTail=new WeakReference<FolderTab>(tab);
+            backgroundTabs.Add(tab);
             RenderTabs();
             host.Dirty();
             host.TabHint("背面のタブで開きました　"+tab.Title,"背面のタブで開きました");
@@ -1965,6 +1966,17 @@ namespace TabExplorer
                 host.Shell(this, Selection(), point);
             else host.SelectionMenu(this, point);
         }
+        void RememberTop(int index, int offset)
+        {
+            var t = Tab;
+            t.Anchor = t.SavedTop = rows[index].Path;
+            t.AnchorY = offset;
+            t.TopIndex = index;
+            t.TopFilter = t.Filter;
+            t.NextRow = index + 1 < rows.Length ? rows[index + 1].Path : null;
+            t.PreviousRow = index > 0 ? rows[index - 1].Path : null;
+        }
+
         public void Remember()
         {
             if (!loaded)
@@ -1979,8 +1991,7 @@ namespace TabExplorer
                 return;
             if (List.View == View.Details && List.TopItem != null)
             {
-                Tab.Anchor = rows[List.TopItem.Index].Path;
-                Tab.AnchorY = 0;
+                RememberTop(List.TopItem.Index, 0);
             }
             else
             {
@@ -1991,8 +2002,7 @@ namespace TabExplorer
                     var it = List.GetItemAt(probeX, y);
                     if (it != null)
                     {
-                        Tab.Anchor = rows[it.Index].Path;
-                        Tab.AnchorY = List.GetItemRect(it.Index).Top;
+                        RememberTop(it.Index, List.GetItemRect(it.Index).Top);
                         break;
                     }
                 }
@@ -2084,7 +2094,7 @@ namespace TabExplorer
         }
         void ClearRows()
         {
-            backgroundTail=null;
+            backgroundTabs.Clear();
             CloseFolderBar();
             CancelNameClick();
             CloseNameBox(EditingName);
@@ -2572,6 +2582,16 @@ namespace TabExplorer
                         anchor = i;
                     if (origin != null && String.Equals(rows[i].Path, origin, StringComparison.OrdinalIgnoreCase))
                         restoredMark = i;
+                }
+                // Only recover a missing viewport on a rescan of the same view.
+                // Navigation targets, filter changes and selection are independent.
+                if (anchor < 0 && ordered != null && rows.Length != 0 && t.Anchor != null &&
+                    t.Anchor == t.SavedTop && t.Filter == t.TopFilter)
+                {
+                    anchor = Array.FindIndex(rows, row => String.Equals(row.Path, t.NextRow, StringComparison.OrdinalIgnoreCase));
+                    if (anchor < 0)
+                        anchor = Array.FindIndex(rows, row => String.Equals(row.Path, t.PreviousRow, StringComparison.OrdinalIgnoreCase));
+                    if (anchor < 0) anchor = Math.Min(t.TopIndex, rows.Length - 1);
                 }
                 if (origin != null)
                     SendMessage(List.Handle, SetSelectionMark, IntPtr.Zero, (IntPtr)restoredMark);
