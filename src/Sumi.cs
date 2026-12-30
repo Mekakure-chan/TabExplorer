@@ -99,15 +99,25 @@ namespace TabExplorer
         // button in place even at the minimum window width.
         readonly Button sumiDropHint = new Button { Text = "ここで高画質化", AccessibleName = "ここで高画質化",
             Visible = false, AllowDrop = true, TabStop = false, FlatStyle = FlatStyle.Flat };
-        bool draggingImages;
-        internal void BeginImageDrag(string[] files)
+        // The list already knows which paths are directories. Never probe
+        // the drive on the UI thread just to show a menu or a drop target.
+        string[] dragImages;
+        int dragCount;
+        bool draggingImages { get { return dragImages != null && dragImages.Length != 0; } }
+        internal static string[] ImageInputs(Entry[] items)
         {
-            draggingImages = files.Any(AcceptSumi);
+            return items.Where(item => !item.Folder && AcceptSumi(item.Path)).Select(item => item.Path).ToArray();
+        }
+        internal void BeginImageDrag(Entry[] items)
+        {
+            dragImages = ImageInputs(items);
+            dragCount = items.Length;
             ShowImageHint(draggingImages);
         }
         internal void EndImageDrag()
         {
-            draggingImages = false;
+            dragImages = null;
+            dragCount = 0;
             ShowImageHint(false);
         }
         void ShowImageHint(bool show)
@@ -153,7 +163,7 @@ namespace TabExplorer
         {
             target.DragEnter += (s,e)=>{
                 var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
-                enhance.Hot=!closing && !cancelClosing && paths!=null && paths.Any(AcceptSumi) && (e.AllowedEffect&DragDropEffects.Copy)!=0;
+                enhance.Hot=!closing && !cancelClosing && paths!=null && (dragImages != null ? draggingImages : paths.Any(AcceptSumi)) && (e.AllowedEffect&DragDropEffects.Copy)!=0;
                 e.Effect=enhance.Hot?DragDropEffects.Copy:DragDropEffects.None;
                 if (enhance.Hot) ShowImageHint(true);
                 enhance.Invalidate();
@@ -174,17 +184,40 @@ namespace TabExplorer
                 var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
                 if(paths==null)return;
                 e.Effect=DragDropEffects.Copy;
-                BeginInvoke((Action)(()=>OfferSumi(paths)));
+                var images = dragImages;
+                int count = dragCount;
+                BeginInvoke((Action)(() => {
+                    if (images != null) OfferSumi(images, count);
+                    else OfferExternalImages(paths);
+                }));
             };
         }
+        async void OfferExternalImages(string[] paths)
+        {
+            if (closing || IsDisposed) return;
+            // External FileDrop data supplies paths only. Check after the drop,
+            // never on DragOver, and leave the original multi-file count intact.
+            // Eleven distinct files already exceed the ten-image limit, even
+            // if some also appear in the queue. Do not probe the rest.
+            var images = await Task.Run(() => paths.Where(AcceptSumi).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(path => !Directory.Exists(path)).Take(11).ToArray());
+            OfferSumi(images, paths.Length);
+        }
+
         void SumiMenu()
         {
             var menu=CreatePopupMenu();
             menu.Font=Font;
             AddSumiOverview(menu);
             menu.Items.Add(new ToolStripSeparator());
-            if(Active!=null && Active.Selection().Any(AcceptSumi))
-                menu.Items.Add("選択した画像を高画質化",null,(s,e)=>OfferSumi(Active.Selection()));
+            if (Active != null)
+            {
+                var selection = Active.RecycleSelection();
+                var images = ImageInputs(selection);
+                int count = selection.Length;
+                if (images.Length != 0)
+                    menu.Items.Add("選択した画像を高画質化", null, (s,e) => OfferSumi(images, count));
+            }
             menu.Items.Add("高画質化の設定…",null,(s,e)=>ShowSettings(true)).ToolTipText = SumiSettings;
             menu.Show(enhance, new Point(enhance.Width, enhance.Height), ToolStripDropDownDirection.BelowLeft);
         }
@@ -205,16 +238,17 @@ namespace TabExplorer
                 RefreshSummary();
             }
         }
-        void OfferSumi(string[] paths)
+        void OfferSumi(string[] paths, int submitted = 0)
         {
+            if (submitted == 0) submitted = paths.Length;
             if (closing || cancelClosing || IsDisposed || (sumiStop!=null && sumiStop.IsCancellationRequested))return;
             var accepted=paths.Where(AcceptSumi).Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(p=>!queue.Any(j=>String.Equals(j.Path,p,StringComparison.OrdinalIgnoreCase))).ToArray();
             if(accepted.Length==0){SumiNotice("処理待ちの画像、または対象外の形式です。");return;}
             if(queue.Count+accepted.Length>10){SumiNotice("処理中を含め10枚までです。枚数を減らして再度お試しください。");return;}
-            if(paths.Length>1 && MessageBox.Show(this,accepted.Length+" 枚を高画質化しますか？\n\n"+SumiSettings+
+            if(submitted>1 && MessageBox.Show(this,accepted.Length+" 枚を高画質化しますか？\n\n"+SumiSettings+
                 "\n元画像と同じフォルダーに別名で保存します。"+
-                (paths.Length==accepted.Length?"":"\n重複・対象外 "+(paths.Length-accepted.Length)+" 件を除外します。"),
+                (submitted==accepted.Length?"":"\n重複・対象外 "+(submitted-accepted.Length)+" 件を除外します。"),
                 "高画質化の確認",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
             bool start=sumiStop==null;
             if(start)sumiStop=new CancellationTokenSource();

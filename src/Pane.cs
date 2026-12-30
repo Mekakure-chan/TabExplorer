@@ -695,14 +695,14 @@ namespace TabExplorer
             List.ItemDrag += (s, e) =>
             {
                 rightClick = false;
-                var files = Selection();
-                if (files.Length > 0)
+                var items = RecycleSelection();
+                if (items.Length > 0)
                 {
-                    var data = new DataObject(DataFormats.FileDrop, files);
+                    var data = new DataObject(DataFormats.FileDrop, items.Select(item => item.Path).ToArray());
                     try
                     {
                         host.RightFileDrag = e.Button == MouseButtons.Right;
-                        host.BeginImageDrag(files);
+                        host.BeginImageDrag(items);
                         List.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
                     }
                     finally { host.RightFileDrag = false; host.EndImageDrag(); host.EndFileDrop(null); }

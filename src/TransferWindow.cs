@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace TabExplorer
@@ -17,6 +17,8 @@ namespace TabExplorer
             AccessibleName="転送一覧", BorderStyle=BorderStyle.FixedSingle,
             Visible=false, TabIndex=0 };
         readonly Label detail=new Label { AutoEllipsis=true, UseMnemonic=false };
+        readonly LocationLabel destination = new LocationLabel { UseMnemonic=false, AccessibleName="選択した転送先" };
+        readonly ToolTip paths = new ToolTip();
         readonly Label speed=new Label { AutoEllipsis=true, UseMnemonic=false };
         readonly ProgressBar progress=new ProgressBar { Maximum=1000 };
         readonly ComboBox rate=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName="速度上限", TabIndex=1 };
@@ -68,7 +70,7 @@ namespace TabExplorer
                 e.Cancel=true;
                 WindowState=FormWindowState.Minimized;
             };
-            Controls.AddRange(new Control[]{rows,detail,progress,speed,rate,pause,cancel});
+            Controls.AddRange(new Control[]{rows,detail,destination,progress,speed,rate,pause,cancel});
             rows.Columns.Add("状態");
             rows.Columns.Add("項目");
             rows.Columns.Add("転送先");
@@ -84,17 +86,45 @@ namespace TabExplorer
         {
             Func<int,int> px=n=>(int)Math.Round(n*dpi/96.0);
             int top=expanded ? 158 : 0;
-            ClientSize=new Size(px(548),px(top+148));
+            ClientSize=new Size(px(548),px(top+172));
             rows.SetBounds(px(14),px(12),px(520),px(140));
-            int[] widths={115,191,121,68};
+            int[] widths={107,164,156,68};
             for (int i=0;i<widths.Length;i++) rows.Columns[i].Width=px(widths[i]);
             detail.SetBounds(px(16),px(top+10),px(516),px(25));
+            destination.SetBounds(px(16),px(top+35),px(516),px(22));
+            top += 24;
             progress.SetBounds(px(16),px(top+39),px(516),px(11));
             speed.SetBounds(px(16),px(top+59),px(516),px(28));
             rate.SetBounds(px(16),px(top+101),px(164),px(28));
             pause.SetBounds(px(304),px(top+95),px(108),px(36));
             cancel.SetBounds(px(424),px(top+95),px(108),px(36));
         }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) paths.Dispose();
+            base.Dispose(disposing);
+        }
+
+        // Group only the queued destinations, not their directory contents.
+        // Recalculate labels on a queue change, never on progress alone.
+        internal static Dictionary<string,string> DestinationLabels(IEnumerable<string> destinations)
+        {
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            var counts = new Dictionary<string,int>(comparer);
+            var labels = new Dictionary<string,string>(comparer);
+            var unique = destinations.Select(FolderAddress.TrimEndSeparators).Distinct(comparer).ToArray();
+            foreach (var path in unique)
+                foreach (var suffix in FolderAddress.Suffixes(path))
+                {
+                    int count;
+                    counts.TryGetValue(suffix, out count);
+                    counts[suffix] = count + 1;
+                }
+            foreach (var path in unique)
+                labels[path] = FolderAddress.Suffixes(path).First(s => counts[s] == 1 || comparer.Equals(s, path));
+            return labels;
+        }
+
         internal void UpdateJobs(List<TransferJob> jobs)
         {
             if (!expanded && jobs.Count>1)
@@ -120,12 +150,13 @@ namespace TabExplorer
                 {
                     // Rows stay in submission order. Preserve the actual selection
                     // and scroll offset when an earlier job leaves.
-                    int keep=0;
+                    int before=rows.Items.Count, keep=0;
                     while (keep<rows.Items.Count)
                     {
                         if (keep<jobs.Count && rows.Items[keep].Tag==jobs[keep]) keep++;
                         else rows.Items.RemoveAt(keep);
                     }
+                    var labels = before == rows.Items.Count && rows.Items.Count == jobs.Count ? null : DestinationLabels(jobs.Select(j => j.Destination));
                     bool mark=reset || rows.SelectedIndices.Count==0;
                     int waiting=0;
                     for (int i=0;i<jobs.Count;i++)
@@ -141,8 +172,8 @@ namespace TabExplorer
                         if (!job.Running && !job.Cancelled) stage="待機 "+(++waiting);
                         Set(row,0,stage);
                         Set(row,1,(job.Moving ? "移動　" : "コピー　")+job.Caption);
-                        string dest=Path.GetFileName(job.Destination.TrimEnd('\\'));
-                        Set(row,2,String.IsNullOrEmpty(dest) ? job.Destination : dest);
+                        if (labels != null)
+                            Set(row,2,labels[FolderAddress.TrimEndSeparators(job.Destination)]);
                         if (job!=selected) Set(row,3,Percent(job,job.Progress));
                         Color ink=job.Running ? ExplorerColors.Ink : ExplorerColors.SecondaryInk;
                         if (row.ForeColor!=ink) row.ForeColor=ink;
@@ -176,7 +207,13 @@ namespace TabExplorer
             int value=job.Progress;
             if (expanded && rows.SelectedItems.Count==1 && rows.SelectedItems[0].Tag==job)
                 Set(rows.SelectedItems[0],3,Percent(job,value));
-            string stats=job.Statistics(value);
+            string path = "転送先　" + job.Destination;
+            if (destination.Text != path)
+            {
+                destination.Text = path;
+                paths.SetToolTip(destination, job.Destination);
+            }
+            string stats = !job.Running && job.Stage != null ? "順番が来ると自動で開始します。" : job.Statistics(value);
             if (speed.Text!=stats) speed.Text=stats;
             progress.Value=value;
             if (!rate.DroppedDown) rate.SelectedIndex=Array.IndexOf(limits,job.Limit);

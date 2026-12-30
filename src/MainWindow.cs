@@ -1066,6 +1066,9 @@ namespace TabExplorer
         {
             if (preview != null && !preview.IsDisposed) preview.SelectionChanged(pane);
         }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool ShowWindow(IntPtr handle, int command);
+
         internal void ShowPreview(Pane pane, string[] files, int index, bool selectedOnly)
         {
             if (index < 0 || index >= files.Length) return;
@@ -1080,6 +1083,9 @@ namespace TabExplorer
                 preview.Disposed += (sender, e) => { if (sender == preview) preview = null; };
                 preview.Show(this);
             }
+            // An owned preview has no taskbar button. Restore its previous
+            // normal or maximized placement before requesting focus.
+            if (preview.WindowState == FormWindowState.Minimized) ShowWindow(preview.Handle, 9); // SW_RESTORE
             preview.OpenFiles(pane, files, index, selectedOnly);
             preview.Activate();
         }

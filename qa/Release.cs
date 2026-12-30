@@ -306,6 +306,10 @@ namespace TabExplorer
                     var previewField = typeof(MainWindow).GetField("preview", BindingFlags.NonPublic | BindingFlags.Instance);
                     w.ShowPreview(source, files, 0, true);
                     var closingPreview = (PicturePreview)previewField.GetValue(w);
+                    closingPreview.WindowState = FormWindowState.Minimized;
+                    w.ShowPreview(source, files, 1, true);
+                    Assert(closingPreview.WindowState == FormWindowState.Normal && previewField.GetValue(w) == closingPreview &&
+                        closingPreview.Text.Contains(Path.GetFileName(files[1])), "restore minimized preview with new image");
                     closingPreview.Close();
                     Assert(closingPreview.IsDisposed && previewField.GetValue(w) == null &&
                         !w.OwnedForms.OfType<PicturePreview>().Any(), "immediately closed preview releases the file list");

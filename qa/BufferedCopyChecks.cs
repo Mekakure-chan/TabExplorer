@@ -247,6 +247,13 @@ namespace TabExplorer
             Assert(!Actions.CanPass(other,previous) && File.ReadAllText(existing)=="keep",
                 "bulk queue blocks an existing target");
             File.Delete(existing);
+            var north = Path.Combine(src, "North", "Pending");
+            var south = Path.Combine(src, "South", "Pending");
+            var labels = TransferWindow.DestinationLabels(new[] { north, south, north, Path.GetPathRoot(src) });
+            Assert(labels[north] == Path.Combine("North","Pending") && labels[south] == Path.Combine("South","Pending") &&
+                labels[Path.GetPathRoot(src)] == Path.GetPathRoot(src), "transfer destinations disambiguate identical folder names");
+            Assert(TransferWindow.DestinationLabels(new[] { north, north })[north] == "Pending",
+                "repeat transfers to the same folder keep a short caption");
             var q=new TransferQueue();
             Assert(await q.Enqueue(null,main,main.Files,dst),"bulk queue starts head");
             var first=job(false,new[]{names[0]});

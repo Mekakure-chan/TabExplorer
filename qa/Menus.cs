@@ -105,9 +105,15 @@ namespace TabExplorer
             Assert(w.Controls.OfType<ToolStrip>().Single().Items.OfType<ToolStripDropDownButton>().Any(i => i.Text == "場所") &&
                 Setting<Button>(w, "ドライブ容量").Visible, "location and capacity use different labels");
             var prompt = w.Controls.OfType<Button>().Single(b => b.Text == "ここで高画質化");
-            w.BeginImageDrag(new[] { "notes.txt" });
+            w.BeginImageDrag(new[] { new Entry { Path = "notes.txt" } });
             Assert(!prompt.Visible, "no enhancement on unrelated file drag");
-            w.BeginImageDrag(new[] { "example.WEBP" });
+            var album = new Entry { Path = "Album.jpg", Folder = true };
+            var picture = new Entry { Path = "example.WEBP" };
+            w.BeginImageDrag(new[] { album });
+            Assert(!prompt.Visible, "image extension on directory does not advertise enhancement");
+            Assert(MainWindow.ImageInputs(new[] { album, picture }).SequenceEqual(new[] { picture.Path }),
+                "enhancement excludes directories from mixed selection");
+            w.BeginImageDrag(new[] { picture });
             Assert(prompt.Visible && w.ClientRectangle.Contains(prompt.Bounds), "image drag reveals the enhancement target");
             w.EndImageDrag();
             Assert(!prompt.Visible, "image hint disappears on drag end");
