@@ -9,6 +9,22 @@ namespace TabExplorer
 {
     static partial class Check
     {
+        sealed class DelayedFiles : DataObject
+        {
+            internal Action OnRead;
+            public override object GetData(string format, bool autoConvert)
+            {
+                var value = base.GetData(format,autoConvert);
+                if (format == DataFormats.FileDrop && OnRead != null)
+                {
+                    var action = OnRead;
+                    OnRead = null;
+                    action();
+                }
+                return value;
+            }
+        }
+
         // Run only with a private, empty service clipboard. No confirmation dialogs.
         static async Task CheckMoveFeedback()
         {
@@ -43,6 +59,63 @@ namespace TabExplorer
                 var source = w.Panes[0];
                 var target = w.Panes[1];
                 await Until(() => source.List.VirtualListSize == 3 && target.List.VirtualListSize == 1, 5000, "folders loaded");
+                foreach (var effect in new[] { new byte[] { 2 }, new byte[] { 2, 1, 0, 0 },
+                    new byte[] { 1, 0, 0, 0 }, new byte[] { 2, 0, 0, 0 } })
+                {
+                    string name = "effect-" + BitConverter.ToString(effect) + ".txt";
+                    string from = Path.Combine(saved.Panes[2].Current.Path, name);
+                    string to = Path.Combine(saved.Panes[3].Current.Path, name);
+                    File.WriteAllText(from, "clipboard check");
+                    var transfer = new DataObject();
+                    transfer.SetData(DataFormats.FileDrop, true, new[] { from });
+                    transfer.SetData("Preferred DropEffect", new MemoryStream(effect));
+                    Clipboard.SetDataObject(transfer, false);
+                    w.Panes[3].FocusFiles();
+                    Command(w, Keys.Control | Keys.V);
+                    await Until(() => !w.IsTransferring && File.Exists(to), 8000, "drop effect paste");
+                    bool move = effect.SequenceEqual(new byte[] { 2, 0, 0, 0 });
+                    Assert(File.ReadAllText(to) == "clipboard check" && File.Exists(from) == !move &&
+                        (move || File.ReadAllText(from) == "clipboard check"),
+                        "only complete move effect removes the source " + BitConverter.ToString(effect));
+                    Clipboard.Clear();
+                    if (!move) File.Delete(from);
+                    File.Delete(to);
+                }
+                // Delayed file-drop providers can reenter the UI while a paste reads their data.
+                for (int scenario = 0; scenario < 3; ++scenario)
+                {
+                    target.FocusFiles();
+                    var delayed = new DelayedFiles();
+                    delayed.SetData(DataFormats.FileDrop, true, new[] { other });
+                    if (scenario == 2)
+                        delayed.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(2)));
+                    Clipboard.SetDataObject(delayed, false);
+                    bool read = false;
+                    delayed.OnRead = () => {
+                        read = true;
+                        if (scenario == 1) source.FocusFiles();
+                        else Clipboard.SetText("new content");
+                    };
+                    Command(w, Keys.Control | Keys.V);
+                    Assert(read && !w.IsTransferring && !File.Exists(copy) && File.Exists(other) &&
+                        (scenario == 1 ? w.Active == source : Clipboard.GetText() == "new content"),
+                        "cancel delayed paste on clipboard or destination change " + scenario);
+                    Clipboard.Clear();
+                }
+                source.FocusFiles();
+                source.List.SelectedIndices.Clear();
+                source.List.SelectedIndices.Add(2);
+                Command(w, Keys.Control | Keys.Insert);
+                Assert(Clipboard.GetFileDropList().Contains(other) && !w.IsCut(other), "Ctrl+Insert copies the selected file");
+                w.Panes[2].FocusFiles();
+                Command(w, Keys.Shift | Keys.Insert);
+                var extraCopy = Path.Combine(w.Active.Tab.Path, Path.GetFileName(other));
+                await Until(() => !w.IsTransferring && File.Exists(extraCopy), 8000, "Shift+Insert paste");
+                Assert(File.ReadAllText(extraCopy) == "independent copy" && File.Exists(other),
+                    "Shift+Insert preserves both copies");
+                File.Delete(extraCopy);
+                Clipboard.Clear();
+                source.FocusFiles();
                 var strip = source.Controls.OfType<TabStrip>().Single();
                 var current = strip.Controls.OfType<FolderButton>().Single(b => b.Tag == source.Tab);
                 Assert(current.Text == "pane0 › 作業中" && strip.ClientRectangle.Contains(current.Bounds),

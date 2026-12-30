@@ -91,7 +91,7 @@ namespace TabExplorer
             }
         }
 
-        readonly TextBox alias = new TextBox { AccessibleName = "タブの別名", MaxLength = 2048,
+        readonly TextBox alias = new WordTextBox { AccessibleName = "タブの別名", MaxLength = 2048,
             Left = 18, Top = 80, Width = 330, TabIndex = 0 };
         readonly Label length = new Label { Left = 286, Top = 48, Height = 24, Width = 178,
             TextAlign = ContentAlignment.MiddleRight, UseMnemonic = false };

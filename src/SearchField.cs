@@ -6,13 +6,56 @@ using System.Windows.Forms;
 
 namespace TabExplorer
 {
-    // Leave editing, IME composition and keyboard shortcuts to the native text box.
-    sealed class SearchField : TextBox
+    // During IME composition Text can be just the unselected suffix (or empty).
+    // Recheck after the native edit has processed the result or cancellation.
+    class WordTextBox : TextBox
     {
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, string value);
+        protected static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, string value);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr value);
+        protected static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr value);
+
+        internal bool Composing { get; private set; }
+        internal event Action CompositionChanged;
+
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_IME_STARTCOMPOSITION = 0x010D, WM_IME_ENDCOMPOSITION = 0x010E;
+            if (m.Msg == WM_IME_STARTCOMPOSITION)
+            {
+                Composing = true;
+                if (CompositionChanged != null) CompositionChanged();
+            }
+            base.WndProc(ref m);
+            if (m.Msg == WM_IME_ENDCOMPOSITION && !IsDisposed && !Disposing)
+            {
+                Composing = false;
+                if (CompositionChanged != null) CompositionChanged();
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (Composing || e.Handled || ReadOnly || e.KeyData != (Keys.Control | Keys.Back)) return;
+            // A plain EDIT inserts DEL for Ctrl+Backspace. Use its own Ctrl+Left
+            // word boundary and make one undoable edit without touching the clipboard.
+            e.SuppressKeyPress = true;
+            if (SelectionLength == 0)
+            {
+                int end = SelectionStart;
+                if (end == 0) return;
+                SendMessage(Handle, 0x100, (IntPtr)Keys.Left, IntPtr.Zero);
+                int start = SelectionStart;
+                if (start >= end) return;
+                Select(start, end - start);
+            }
+            SendMessage(Handle, 0xC2, (IntPtr)1, String.Empty); // EM_REPLACESEL
+        }
+    }
+
+    sealed class SearchField : WordTextBox
+    {
         internal sealed class ClearButton : Button
         {
             protected override void OnPaint(PaintEventArgs e)
@@ -50,25 +93,6 @@ namespace TabExplorer
             SizeChanged += (s, e) => Fit();
             FontChanged += (s, e) => Fit();
             HandleCreated += (s, e) => Fit();
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            base.OnKeyDown(e);
-            if (e.Handled || ReadOnly || e.KeyData != (Keys.Control | Keys.Back)) return;
-            // A plain EDIT inserts DEL for Ctrl+Backspace. Use its own Ctrl+Left
-            // word boundary and make one undoable edit without touching the clipboard.
-            e.SuppressKeyPress = true;
-            if (SelectionLength == 0)
-            {
-                int end = SelectionStart;
-                if (end == 0) return;
-                SendMessage(Handle, 0x100, (IntPtr)Keys.Left, IntPtr.Zero);
-                int start = SelectionStart;
-                if (start >= end) return;
-                Select(start, end - start);
-            }
-            SendMessage(Handle, 0xC2, (IntPtr)1, String.Empty); // EM_REPLACESEL
         }
 
         // Only picker dialogs opt in. Keep text editing keys and IME input native.

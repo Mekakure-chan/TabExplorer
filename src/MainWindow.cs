@@ -46,7 +46,7 @@ namespace TabExplorer
         int orderStyle, shownOrder = -1;
         readonly ToolStripButton back, forward, up;
         readonly FolderTrail trail;
-        readonly TextBox address = new TextBox { AccessibleName = "フォルダーのアドレス",
+        readonly TextBox address = new WordTextBox { AccessibleName = "フォルダーのアドレス",
             AccessibleDescription = "ファイルのパスを入力すると、そのファイルを一覧で選択します" };
         readonly SearchField filter = new SearchField("名前で絞り込み", "絞り込み", "入力欄の絞り込みを解除")
             { AccessibleName = "名前で絞り込み" };
@@ -1991,18 +1991,20 @@ static bool CanPasteFiles()
     const uint CF_HDROP = 15;
     return IsClipboardFormatAvailable(CF_HDROP);
 }
-void Paste() { PasteInto(Active.Tab.Path); }
-async void PasteInto(string destination, uint? expectedSequence = null, bool memoryMove = false)
+void Paste()
+{
+    if (CanPasteFiles()) MenuPaste(Active, Active.Tab, Active.Tab.Path)();
+}
+async void PasteInto(string destination, Pane pane, uint sequence, Func<bool> stillCurrent, bool memoryMove)
 {
     try
     {
-        uint sequence = Actions.GetClipboardSequenceNumber();
         var data = Clipboard.GetDataObject();
         var paths = data == null ? null : data.GetData(DataFormats.FileDrop) as string[];
         bool cut = paths != null && Actions.Cut(data);
         // A delayed data provider can yield to another application during the read.
-        if (expectedSequence.HasValue && (sequence != expectedSequence.Value ||
-            Actions.GetClipboardSequenceNumber() != sequence))
+        if (closing || IsDisposed) return;
+        if (!stillCurrent())
         {
             PasteChanged();
             return;
@@ -2022,7 +2024,7 @@ async void PasteInto(string destination, uint? expectedSequence = null, bool mem
         }
         if (!cut)
         {
-            await TransferAsync(paths, destination, false, false, destinationPane: Active);
+            await TransferAsync(paths, destination, false, false, destinationPane: pane);
             return;
         }
         if (Actions.AlreadyHere(paths, destination))
@@ -2035,7 +2037,7 @@ async void PasteInto(string destination, uint? expectedSequence = null, bool mem
         try
         {
             var receipt = new MoveReceipt(paths.Length);
-            bool finished = await TransferAsync(paths, destination, true, false, receipt, destinationPane: Active, memoryMove: memoryMove);
+            bool finished = await TransferAsync(paths, destination, true, false, receipt, destinationPane: pane, memoryMove: memoryMove);
             if (sequence != Actions.GetClipboardSequenceNumber()) return;
             if (receipt.Completed == paths.Length)
                 Clipboard.Clear();
@@ -2235,7 +2237,7 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         (key == (Keys.Control | Keys.W) || key == (Keys.Control | Keys.T) ||
          key == (Keys.Control | Keys.Shift | Keys.T) || key == (Keys.Control | Keys.D) ||
          (!address.Focused && !filter.Focused && (key == Keys.Delete || key == (Keys.Control | Keys.V) ||
-          key == (Keys.Control | Keys.Enter)))))
+          key == (Keys.Shift | Keys.Insert) || key == (Keys.Control | Keys.Enter)))))
         return true;
     if (key == (Keys.Control | Keys.Shift | Keys.K))
     {
@@ -2318,6 +2320,7 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     switch (key)
     {
     case Keys.Alt | Keys.Up:
+        if ((msg.LParam.ToInt64() & 0x40000000L) != 0) return true;
         FlushFilter();
         Active.Up();
         return true;
@@ -2325,6 +2328,7 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     case Keys.BrowserForward:
     case Keys.Alt | Keys.Left:
     case Keys.Alt | Keys.Right:
+        if ((msg.LParam.ToInt64() & 0x40000000L) != 0) return true;
         NavigateHistory(Active, key == Keys.BrowserForward || key == (Keys.Alt | Keys.Right));
         return true;
     }
@@ -2413,12 +2417,14 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
     case Keys.Control | Keys.Alt | Keys.D4:
         if ((msg.LParam.ToInt64() & 0x40000000L) == 0) CopyToPane((int)(key & Keys.KeyCode) - (int)Keys.D1);
         break;
+    case Keys.Control | Keys.Insert:
     case Keys.Control | Keys.C:
         Copy(false);
         break;
     case Keys.Control | Keys.X:
         Copy(true);
         break;
+    case Keys.Shift | Keys.Insert:
     case Keys.Control | Keys.V:
         Paste();
         break;

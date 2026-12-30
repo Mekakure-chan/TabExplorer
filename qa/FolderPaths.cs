@@ -429,6 +429,15 @@ namespace TabExplorer
             try
             {
                 if (!SetKeyboardState(controlKeys)) throw new Exception("Cannot press Ctrl");
+                Command(w, Keys.Control | Keys.L);
+                address.Text = "資料 test";
+                address.Select(address.TextLength, 0);
+                EditorKey(address, Keys.Back);
+                Assert(address.Text == "資料 " && address.CanUndo, "Ctrl-Backspace removes the address word");
+                address.Undo();
+                Assert(address.Text == "資料 test", "word removal in address is undoable");
+                Command(w, Keys.Control | Keys.F);
+                filter.Select(filter.TextLength, 0);
                 EditorKey(filter, Keys.Back);
                 Assert(filter.Text == "画像 " && filter.CanUndo, "Ctrl-Backspace removes one filter word");
                 filter.Undo();

@@ -173,7 +173,7 @@ namespace TabExplorer
                 ClientSize=new Size(458,410),MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.FixedDialog })
             {
                 const int nameLimit = 32;
-                var input=new TextBox{Left=16,Top=36,Width=426,Text=original,MaxLength=2048,AccessibleName="グループ名"};
+                var input=new WordTextBox{Left=16,Top=36,Width=426,Text=original,MaxLength=2048,AccessibleName="グループ名"};
                 var list=new CheckedListBox{Left=16,Top=98,Width=426,Height=250,HorizontalScrollbar=true,CheckOnClick=true,AccessibleName="まとめるタブ"};
                 foreach(var t in tabs)
                     list.Items.Add((String.IsNullOrEmpty(t.GroupName)?"":"【"+ShortLabel(t.GroupName,10)+"】 ")+t.Title+"　"+t.Path,

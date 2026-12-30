@@ -69,7 +69,7 @@ namespace TabExplorer
 
     sealed class FolderEntryBar : Panel
     {
-        internal readonly NameInputBox Input = new NameInputBox { AccessibleName = "新しいフォルダーの名前", TabIndex = 0 };
+        internal readonly WordTextBox Input = new WordTextBox { AccessibleName = "新しいフォルダーの名前", TabIndex = 0 };
         internal readonly CheckBox KeepSelection = new CheckBox { AutoSize = true, TabIndex = 1 };
         internal readonly Button CreateButton = Command("作成", 2);
         internal readonly Button OpenButton = Command("作成して開く", 3);

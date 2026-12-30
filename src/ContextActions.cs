@@ -131,16 +131,17 @@ namespace TabExplorer
         {
             string origin = tab.Path;
             uint sequence = Actions.GetClipboardSequenceNumber();
+            Func<bool> stillCurrent = () => pane.Live && pane.State.Tabs.Contains(tab) &&
+                tab.Path == origin && (tabMenu || (Active == pane && pane.Tab == tab)) &&
+                sequence == Actions.GetClipboardSequenceNumber();
             return () => {
                 if (closing || IsDisposed) return;
-                if (!pane.Live || !pane.State.Tabs.Contains(tab) || tab.Path != origin ||
-                    (!tabMenu && (Active != pane || pane.Tab != tab)) ||
-                    sequence != Actions.GetClipboardSequenceNumber() || !CanPasteFiles())
+                if (!stillCurrent() || !CanPasteFiles())
                 {
                     PasteChanged();
                     return;
                 }
-                if (!tabMenu || !WorkspaceBusy()) PasteInto(destination, sequence, memoryMove);
+                if (!tabMenu || !WorkspaceBusy()) PasteInto(destination, pane, sequence, stillCurrent, memoryMove);
             };
         }
 

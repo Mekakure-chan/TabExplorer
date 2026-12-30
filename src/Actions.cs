@@ -233,7 +233,9 @@ namespace TabExplorer
                 return false;
             if (s.CanSeek)
                 s.Position = 0;
-            return s.ReadByte() == 2;
+            // Preferred DropEffect is a little-endian DWORD. An incomplete or
+            // ambiguous value must never authorize removing the source.
+            return s.ReadByte() == 2 && s.ReadByte() == 0 && s.ReadByte() == 0 && s.ReadByte() == 0;
         }
         internal static string NameError(string name)
         {

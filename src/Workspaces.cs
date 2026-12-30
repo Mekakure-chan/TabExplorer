@@ -168,7 +168,7 @@ namespace TabExplorer
                 string layout = SetPicker.Summary(Model.Layout, Panes.Sum(p => p.State.Tabs.Count));
                 var label = new Label { Text = "セット名　（保存する配置　" + layout + "）", AutoSize = true, Left = 17, Top = 17 };
                 const int nameLimit = 48;
-                var input = new TextBox { AccessibleName = "セット名", MaxLength = 2048, Width = 384, Left = 20, Top = 46 };
+                var input = new WordTextBox { AccessibleName = "セット名", MaxLength = 2048, Width = 384, Left = 20, Top = 46 };
                 var saveSet = new Button { Text = "保存", Left = 208, Top = 120, Width = 92, Height = 32, Enabled = false };
                 var cancel = new Button { Text = "キャンセル", Left = 308, Top = 120, Width = 96, Height = 32, DialogResult = DialogResult.Cancel };
                 var hint=new Label {Left=17,Top=80,Width=390,Height=32,UseMnemonic=false,AutoEllipsis=true};

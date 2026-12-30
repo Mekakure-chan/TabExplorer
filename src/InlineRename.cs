@@ -6,30 +6,6 @@ using System.Threading.Tasks;
 
 namespace TabExplorer
 {
-    // During IME composition Text can be just the unselected suffix (or empty).
-    // Recheck after the native edit has processed the result or cancellation.
-    sealed class NameInputBox : TextBox
-    {
-        internal bool Composing { get; private set; }
-        internal event Action CompositionChanged;
-
-        protected override void WndProc(ref Message m)
-        {
-            const int WM_IME_STARTCOMPOSITION = 0x010D, WM_IME_ENDCOMPOSITION = 0x010E;
-            if (m.Msg == WM_IME_STARTCOMPOSITION)
-            {
-                Composing = true;
-                if (CompositionChanged != null) CompositionChanged();
-            }
-            base.WndProc(ref m);
-            if (m.Msg == WM_IME_ENDCOMPOSITION && !IsDisposed && !Disposing)
-            {
-                Composing = false;
-                if (CompositionChanged != null) CompositionChanged();
-            }
-        }
-    }
-
     sealed partial class FileList
     {
         // Native selection has already changed by the time MouseDown runs.
@@ -50,7 +26,7 @@ namespace TabExplorer
         readonly Timer renameDelay = new Timer();
         string pressedName;
         Point pressPoint;
-        NameInputBox nameBox;
+        WordTextBox nameBox;
         Label nameHint;
         Entry editing;
         int editingIndex;
@@ -126,7 +102,7 @@ namespace TabExplorer
             long created = editing.Created;
             bool folder = editing.Folder;
             editingIdentity = Task.Run(() => Actions.RenameIdentity(path, created, folder));
-            var box = nameBox = new NameInputBox {
+            var box = nameBox = new WordTextBox {
                 Name = "inlineRename", AccessibleName = "新しい名前", Text = editing.Name,
                 Font = List.Font, BorderStyle = BorderStyle.FixedSingle, HideSelection = false
             };
