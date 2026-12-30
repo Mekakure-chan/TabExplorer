@@ -101,6 +101,11 @@ namespace TabExplorer
                 using (var c = new ThumbnailCache(Path.Combine(root,"pattern-test"),options))
                 {
                     Size actual;
+                    var offline = Entry.From(new FileInfo(pattern));
+                    offline.Offline = offline.ForcePicture = true;
+                    using (var skipped = c.Read(offline,tile,CancellationToken.None,out actual))
+                        Test(offline.Image && !offline.AutoThumbnail && skipped == null && actual.IsEmpty &&
+                             offline.ForcePicture, "offline image bypasses automatic and forced reads " + args[1]);
                     var entry = Entry.From(new FileInfo(pattern),volume);
                     for(int run=0;run<2;run++)
                     using(var output = c.Read(entry,new Size(39,27),CancellationToken.None,out actual))

@@ -17,7 +17,8 @@ namespace TabExplorer
         public string Path, Name, Kind, Key;
         public bool Folder, Image, Cover, OwnIcon, Hidden, Offline;
         internal System.Drawing.Size? Pixels;
-        public string Caption { get { return Hidden ? "〔隠し〕" + Name : Name; } }
+        public string Caption { get { return (Hidden ? "〔隠し〕" : "") + (Offline ? "〔オフライン〕" : "") + Name; } }
+        internal bool AutoThumbnail { get { return !Offline && (Image || Cover); } }
         // Preserve the underlying sort key even when no extension was supplied.
         public string TypeLabel { get { return Kind == "" ? "拡張子なし" : Kind; } }
         public string IconKey;
@@ -36,11 +37,13 @@ namespace TabExplorer
                 ext == ".cur" || ext == ".url" || ext == ".scr" || ext == ".cpl" || ext == ".appref-ms") &&
                 (f.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) == 0 &&
                 !f.FullName.StartsWith(@"\\", StringComparison.Ordinal);
-            string key = f.FullName + "|" + date.Ticks + "|" + size + (folder ? "|D" : "");
+            bool offline = (f.Attributes & FileAttributes.Offline) != 0;
+            // A placeholder may change availability without changing length or timestamps.
+            string key = f.FullName + "|" + date.Ticks + "|" + size + (offline ? "|O" : "") + (folder ? "|D" : "");
             return new Entry { Path = f.FullName,
                                Modified = f.LastWriteTimeUtc.Ticks,
                                Created = f.CreationTimeUtc.ToFileTimeUtc(),
-                               Offline = (f.Attributes & FileAttributes.Offline) != 0,
+                               Offline = offline,
                                Hidden = (f.Attributes & FileAttributes.Hidden) != 0,
                                Volume = (f.Attributes & (FileAttributes.Offline | FileAttributes.ReparsePoint | FileAttributes.Hidden)) == 0 ? volume : null,
                                OwnIcon = own, IconKey = own ? key + "|I" : "|A" + ext,
@@ -582,7 +585,15 @@ namespace TabExplorer
             List.Controls.Add(emptyMessage);
             List.Controls.Add(noMatches);
             noMatches.LinkClicked += (s, e) => {
-                if (Object.Equals(e.Link.LinkData, "hidden")) ToggleHidden();
+                if (Object.Equals(e.Link.LinkData, "retry"))
+                {
+                    if (!loaded && live && cancel == null && noMatches.Visible)
+                    {
+                        FocusFiles();
+                        RefreshFolder();
+                    }
+                }
+                else if (Object.Equals(e.Link.LinkData, "hidden")) ToggleHidden();
                 else host.ClearPaneFilter(this);
             };
             List.SizeChanged += (s, e) => {
@@ -610,7 +621,7 @@ namespace TabExplorer
                     return;
                 }
                 int image = r.Folder ? 0 : !Tab.Pictures && r.Image ? 2 : 1, slot;
-                if (Tab.Pictures && (r.Image || r.Cover))
+                if (Tab.Pictures && r.AutoThumbnail)
                 {
                     if (slots.TryGetValue(r.Key, out slot))
                         image = slot;
@@ -620,7 +631,7 @@ namespace TabExplorer
                         host.WakePictures();
                     }
                 }
-                if (!r.Folder && (!Tab.Pictures || !r.Image || failed.Contains(r.Key)))
+                if (!r.Folder && (!Tab.Pictures || !r.AutoThumbnail || failed.Contains(r.Key)))
                     image = FileSlot(r, e.ItemIndex, image);
                 int width = Tab.Pictures ? List.ThumbnailLabelWidth :
                     List.Columns[0].Width - small.ImageSize.Width - LogicalToDeviceUnits(13);
@@ -629,8 +640,8 @@ namespace TabExplorer
                     new[] { label, r.Date.ToString(dateOnly ? "yyyy/MM/dd" : showSeconds ? "yyyy/MM/dd HH:mm:ss" : "yyyy/MM/dd HH:mm"), r.TypeLabel,
                             r.Folder ? "" : DisplaySize(r.Size) },
                     image);
-                if (Tab.Pictures || !showSeconds || List.Columns[2].Width == 0 || List.Columns[3].Width == 0)
-                    e.Item.ToolTipText = r.Name + "\n" + r.TypeLabel + "　更新 " +
+                if (r.Offline || Tab.Pictures || !showSeconds || List.Columns[2].Width == 0 || List.Columns[3].Width == 0)
+                    e.Item.ToolTipText = (r.Offline ? r.Caption : r.Name) + "\n" + r.TypeLabel + "　更新 " +
                         r.Date.ToString("yyyy/MM/dd HH:mm:ss") +
                         (r.Folder ? "" : "　" + e.Item.SubItems[3].Text);
                 else if (label != r.Caption) e.Item.ToolTipText = r.Name;
@@ -2437,6 +2448,9 @@ namespace TabExplorer
                     }
                     ClearRows();
                     SetStatus("開けません　" + e.Message, true);
+                    // If the parent is also missing no watcher can announce recovery.
+                    PlaceNoMatches();
+                    noMatches.Visible = true;
                 }
             }
             finally
@@ -2674,6 +2688,18 @@ namespace TabExplorer
             int room = Math.Max(0, List.ClientSize.Height - top);
             int height = Math.Min(room, Font.Height * 2 + LogicalToDeviceUnits(12));
             int width = Math.Min(List.ClientSize.Width, LogicalToDeviceUnits(280));
+            noMatches.BackColor = List.BackColor;
+            noMatches.ForeColor = ExplorerColors.SecondaryInk;
+            noMatches.LinkColor = ExplorerColors.Accent;
+            noMatches.Links.Clear();
+            noMatches.SetBounds((List.ClientSize.Width - width) / 2, top + (room - height) / 2, width, height);
+            if (!loaded)
+            {
+                noMatches.AccessibleName = "フォルダーを再読み込み";
+                noMatches.Text = "再読み込み（F5）";
+                noMatches.Links.Add(0, noMatches.Text.Length, "retry");
+                return;
+            }
             bool hiddenOnly = all.Length == 0 && hiddenItems > 0;
             string reason = hiddenOnly ? String.Format("隠し項目が {0:N0} 件あります", hiddenItems) :
                 all.Length == 0 ? emptyMessage.Text : "一致する項目がありません";
@@ -2684,15 +2710,10 @@ namespace TabExplorer
             bool both = hiddenOnly && !String.IsNullOrEmpty(Tab.Filter) &&
                 TextRenderer.MeasureText(show + "　" + reset, Font).Width + LogicalToDeviceUnits(8) <= width;
             if (both) actions += "　" + reset;
-            noMatches.BackColor = List.BackColor;
-            noMatches.ForeColor = ExplorerColors.SecondaryInk;
-            noMatches.LinkColor = ExplorerColors.Accent;
             noMatches.AccessibleName = reason + "　" + actions;
-            noMatches.Links.Clear();
             noMatches.Text = hint + actions;
             noMatches.Links.Add(hint.Length, hiddenOnly ? show.Length : reset.Length, hiddenOnly ? "hidden" : "reset");
             if (both) noMatches.Links.Add(hint.Length + show.Length + 1, reset.Length, "reset");
-            noMatches.SetBounds((List.ClientSize.Width - width) / 2, top + (room - height) / 2, width, height);
         }
         void UpdateFilterCaption()
         {
@@ -2927,7 +2948,7 @@ namespace TabExplorer
                 bool visible = !slots.ContainsKey(r.Key) && !failed.Contains(r.Key) &&
                                List.ClientRectangle.IntersectsWith(List.GetItemRect(i));
                 queued.Remove(i);
-                if (!visible || host.RenamePending(r.Path))
+                if (!visible || !r.AutoThumbnail || host.RenamePending(r.Path))
                     continue;
                 // If two panes show the same slow source, reserve the spare
                 // reader for a different item instead of waiting twice.

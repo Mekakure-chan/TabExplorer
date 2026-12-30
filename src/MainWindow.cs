@@ -2287,11 +2287,13 @@ protected override bool ProcessCmdKey(ref Message msg, Keys key)
         filter.SelectAll();
         return true;
     }
-    if ((key & Keys.Modifiers) == Keys.Control && (key & Keys.KeyCode) >= Keys.D1 && (key & Keys.KeyCode) <= Keys.D9 &&
+    var digitKey = key & Keys.KeyCode;
+    bool keypad = digitKey >= Keys.NumPad1 && digitKey <= Keys.NumPad9;
+    if ((key & Keys.Modifiers) == Keys.Control && (keypad || (digitKey >= Keys.D1 && digitKey <= Keys.D9)) &&
         !address.Focused && !filter.Focused)
     {
         var tabs = Active.State.Tabs;
-        int slot = (int)(key & Keys.KeyCode) - (int)Keys.D1;
+        int slot = (int)digitKey - (int)(keypad ? Keys.NumPad1 : Keys.D1);
         if (slot == 8) slot = tabs.Count - 1;
         if (slot < tabs.Count) Active.SelectTab(tabs[slot]);
         return true;

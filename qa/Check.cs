@@ -383,7 +383,11 @@ namespace TabExplorer
             p0.AddTab(Path.Combine(root, "missing-folder"), false);
             await Until(() => p0.Status.Text.StartsWith("開けません"), 5000,
                         "missing folder feedback");
+            var retryLink = p0.List.Controls.OfType<LinkLabel>().Single();
+            Assert(retryLink.Visible && retryLink.Links.Count == 1 &&
+                Object.Equals(retryLink.Links[0].LinkData, "retry"), "missing folder offers reload");
             p0.CloseTab(p0.Tab);
+            await Until(() => !retryLink.Visible, 5000, "closing failed tab clears retry action");
             var pane = w.Panes[1];
             pane.SelectTab(pane.State.Tabs[1]);
             await Until(() => pane.List.VirtualListSize == 0, 5000, "destination");

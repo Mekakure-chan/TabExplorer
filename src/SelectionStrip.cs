@@ -177,9 +177,9 @@ namespace TabExplorer
                 tile.File = entry;
                 tile.Visible = entry != null;
                 if (entry == null) continue;
-                tile.Text = entry.Name;
-                bool clipped = TextRenderer.MeasureText(entry.Name, tile.Font).Width > slot - LogicalToDeviceUnits(10);
-                tips.SetToolTip(tile, clipped ? entry.Name : null);
+                tile.Text = entry.Offline ? entry.Caption : entry.Name;
+                bool clipped = TextRenderer.MeasureText(tile.Text, tile.Font).Width > slot - LogicalToDeviceUnits(10);
+                tips.SetToolTip(tile, clipped ? tile.Text : null);
                 bool active = entry.Path == current;
                 tile.BackColor = active ? ExplorerColors.Selected : ExplorerColors.Surface;
                 tile.ForeColor = ExplorerColors.Ink;
@@ -203,6 +203,7 @@ namespace TabExplorer
                     if (tile == null) break;
                     var entry = tile.File;
                     tile.Attempted = true;
+                    if (entry.Offline) continue;
                     var size = new Size(LogicalToDeviceUnits(76), LogicalToDeviceUnits(43));
                     await reader.WaitAsync();
                     Bitmap result = null;

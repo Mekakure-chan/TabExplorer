@@ -422,6 +422,13 @@ namespace TabExplorer
         }
         internal Bitmap Read(Entry row, Size tile, CancellationToken token, out Size content)
         {
+            // An uncached read would also open the original and could hydrate a placeholder.
+            if (row.Offline)
+            {
+                token.ThrowIfCancellationRequested();
+                content = Size.Empty;
+                return null;
+            }
             bool force, allowed;
             long epoch;
             lock (gate)

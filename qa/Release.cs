@@ -152,6 +152,12 @@ namespace TabExplorer
                 var third = grid.GetItemRect(next * 2, ItemBoundsPortion.Icon);
                 if (grid.ClientRectangle.Contains(third.Left + 48, third.Top + 40))
                     Assert(grid.GetItemAt(third.Left + 48, third.Top + 40).Index == next * 2, "row three hit test");
+                Command(w, Keys.Control | Keys.NumPad8);
+                Assert(source.State.Index == 7, "Ctrl+keypad 8 reaches the eighth tab");
+                Command(w, Keys.Control | Keys.NumPad9);
+                Assert(source.State.Index == 15, "Ctrl+keypad 9 reaches the final tab");
+                Command(w, Keys.Control | Keys.NumPad1);
+                Assert(source.State.Index == 0, "Ctrl+keypad 1 reaches the first tab");
                 Command(w, Keys.Control | Keys.D9);
                 Assert(source.State.Index == 15, "Ctrl+9 reaches the final tab");
                 Command(w, Keys.Control | Keys.PageDown);
