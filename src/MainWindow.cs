@@ -999,7 +999,11 @@ namespace TabExplorer
                 save.Stop();
                 pictures.Stop();
                 await pendingSave;
-                if (!await SaveState())
+                if (installing != null)
+                {
+                    if (!await InstallOnClose()) return;
+                }
+                else if (!await SaveState())
                 {
                     var discard = MessageBox.Show(this, saveError +
                         "\n\n現在のタブ配置を保存せずに終了しますか？\n「いいえ」で作業に戻ります。",

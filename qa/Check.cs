@@ -156,7 +156,7 @@ namespace TabExplorer
                     Environment.GetEnvironmentVariable("TABEXPLORER_QA_FEEDBACK_ONLY") == "1";
                 bool moveOnly = !offscreen && Environment.GetEnvironmentVariable("TABEXPLORER_QA_MOVE_ONLY") == "1";
                 bool tabsOnly = !offscreen && Environment.GetEnvironmentVariable("TABEXPLORER_QA_MANY_TABS_ONLY") == "1";
-                if (!tabsOnly && !moveOnly) { CheckWebP(); CheckSumiSave(); CheckBrowserImage(); }
+                if (!tabsOnly && !moveOnly) { CheckWebP(); CheckSumiSave(); CheckBrowserImage(); CheckGifAndUpdate(); }
                 using (var window = new MainWindow(profile))
                 {
                     window.Shown += async (s, e) =>

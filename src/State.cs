@@ -8,9 +8,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("2.28")]
-[assembly:System.Reflection.AssemblyVersion("2.0.28.0")]
-[assembly:System.Reflection.AssemblyFileVersion("2.0.28.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("2.29")]
+[assembly:System.Reflection.AssemblyVersion("2.0.29.0")]
+[assembly:System.Reflection.AssemblyFileVersion("2.0.29.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -336,6 +336,7 @@ namespace TabExplorer
     }
     static class Program
     {
+        internal static bool RestartAfterUpdate;
         // Only a window registered by this profile is a candidate. Titles and
         // executable names are not unique (other profiles may be open).
         internal static string WindowMarker;
@@ -412,6 +413,15 @@ namespace TabExplorer
                     }
                 }
                 Application.Run(new MainWindow(file, saved));
+            }
+            if (RestartAfterUpdate)
+            {
+                try
+                {
+                    using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        Application.ExecutablePath) { UseShellExecute = false, WorkingDirectory = Application.StartupPath })) { }
+                }
+                catch (Exception) { MessageBox.Show("更新しました。TabExplorer.exe を開き直してください。", "アップデート"); }
             }
             return 0;
         }

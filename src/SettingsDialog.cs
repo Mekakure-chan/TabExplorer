@@ -12,7 +12,10 @@ namespace TabExplorer
             if (closing || MovingTab != null || dropPane != null || Active == null) return;
             FlushFilter();
             using (var dialog = new SettingsDialog(this, image))
+            {
                 dialog.ShowDialog(this);
+                if (dialog.Install != null) RequestUpdate(dialog.Install);
+            }
         }
 
         internal void ApplySettings()
@@ -27,7 +30,7 @@ namespace TabExplorer
     sealed partial class SettingsDialog : Form
     {
         readonly MainWindow host;
-        static readonly string[] titles = {"基本設定","画像の高画質化","サムネイル","管理と診断","作成者情報"};
+        static readonly string[] titles = {"基本設定","画像の高画質化","サムネイル","管理と診断","アップデート","作成者情報"};
         readonly Panel[] pages = new Panel[titles.Length];
         readonly RadioButton[] sections = new RadioButton[titles.Length];
         readonly ComboBox transferMode = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName="コピー・移動" };
@@ -118,7 +121,7 @@ namespace TabExplorer
                 var button = new RadioButton { Appearance = Appearance.Button, Text = titles[i],
                     FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft,
                     Padding = new Padding(10,0,0,0), Cursor = Cursors.Hand };
-                sections[i] = Place(nav,button,10,62+i*46,146,40);
+                sections[i] = Place(nav,button,10,53+i*42,146,38);
                 StyleNavigation(button);
                 button.CheckedChanged += (s,e) => {
                     StyleNavigation(button);
@@ -131,7 +134,8 @@ namespace TabExplorer
                 Place(page,new Panel { BackColor = ExplorerColors.Line },24,54,534,1);
             }
 
-            BuildAuthorPage(nav, pages[4]);
+            BuildAuthorPage(nav, pages[5]);
+            BuildUpdatePage(pages[4]);
             var basic = pages[0];
             drop = Choices(basic,"別ドライブへのドラッグ＆ドロップ",74,
                 new[]{"コピーする（元を残す）","移動する（元を残さない）"},model.MoveAcrossDrives ? 1 : 0);
@@ -176,7 +180,8 @@ namespace TabExplorer
             Place(footer,hint,20,10,328,42).Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             AcceptButton = save;
             CancelButton = cancel;
-            FormClosing += (s,e) => { if (busy) e.Cancel = true; };
+            FormClosing += (s,e) => { if (busy) e.Cancel = true;
+                if (updateWork != null) { e.Cancel = true; updateWork.Cancel(); } };
             sections[image ? 1 : 0].Checked = true;
             ready = true;
             Changed();
@@ -195,6 +200,7 @@ namespace TabExplorer
         }
         protected override bool ProcessCmdKey(ref Message msg, Keys key)
         {
+            if (updateWork != null && (key == Keys.F1 || (key & Keys.KeyCode) == Keys.Tab && (key & Keys.Control) != 0)) return true;
             if (key == Keys.F1) { if (!busy) host.ShowGuide(this); return true; }
             if (key == (Keys.Control|Keys.Tab) || key == (Keys.Control|Keys.Shift|Keys.Tab))
             {
@@ -225,6 +231,7 @@ namespace TabExplorer
             if (error != null || CacheChanged(diskMB, memoryMB)) changes.Add(sections[2].Text);
             if (m.MonitorDelays != monitor.Checked) changes.Add(sections[3].Text);
             bool pending = changes.Count != 0;
+            pendingOptions = pending;
             hint.Text = pending ? "未保存　" + String.Join(" ・ ",changes) : "全枠共通　　Ctrl＋Tab でページを切り替え";
             if (error != null) hint.Text = error;
             hint.ForeColor = error != null ? ExplorerColors.ErrorInk :

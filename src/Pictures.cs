@@ -15,7 +15,7 @@ namespace TabExplorer
         {
             switch (ext.ToLowerInvariant())
             {
-                case ".jpg": case ".jpeg": case ".png": case ".webp": return true;
+                case ".jpg": case ".jpeg": case ".png": case ".gif": case ".webp": return true;
                 default: return false;
             }
         }
@@ -247,6 +247,8 @@ namespace TabExplorer
                 double scale = Math.Min(1, Math.Min((double)(swap ? bounds.Height : bounds.Width) / w,
                                                     (double)(swap ? bounds.Width : bounds.Height) / h));
                 stream.Position = 0;
+                // BitmapImage uses frame zero. Copy pixels into a static bitmap;
+                // never retain an animation decoder or a file handle in the list.
                 var source = new BitmapImage();
                 source.BeginInit();
                 source.StreamSource = stream;

@@ -130,6 +130,10 @@ namespace TabExplorer
                 Assert(badge.Image != null && badge.Width > 0 && badge.Top >= author.Bottom &&
                        badge.Bottom <= badge.Parent.ClientSize.Height && ((Bitmap)badge.Image).GetPixel(0,0).A == 0,
                        "embedded badge fits under settings navigation and has a clear background");
+                var updates = Setting<RadioButton>(dialog,"アップデート");
+                updates.PerformClick();
+                Assert(Setting<Button>(dialog, "更新を確認").Visible && !((Button)dialog.AcceptButton).Enabled &&
+                    updates.Bottom <= author.Top, "manual updates reachable without editing preferences");
                 author.PerformClick();
                 Assert(Setting<Label>(dialog,"ぷりん").Visible && !((Button)dialog.AcceptButton).Enabled,
                        "author is visible without changing preferences");

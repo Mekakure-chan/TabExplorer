@@ -20,7 +20,7 @@ namespace TabExplorer
             if (item.Image) return item;
             switch (Path.GetExtension(item.Name).ToLowerInvariant())
             {
-                case ".bmp": case ".gif": case ".tif": case ".tiff": return item;
+                case ".bmp": case ".tif": case ".tiff": return item;
                 default: return null;
             }
         }

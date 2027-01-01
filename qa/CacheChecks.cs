@@ -207,6 +207,13 @@ namespace TabExplorer
                 string damaged = Directory.CreateDirectory(Path.Combine(root,"several-damaged")).FullName;
                 for(int i=1;i<=6;i++) File.WriteAllBytes(Path.Combine(damaged,i+".jpg"),new byte[]{1,2,3});
                 Paint(Path.Combine(damaged,"7.png"),Color.Gold);
+                string gifAlbum=Directory.CreateDirectory(Path.Combine(root,"gif-cover")).FullName;
+                string gifPath=Path.Combine(gifAlbum,"01.GIF");
+                using (var image=new Bitmap(320,220))
+                {
+                    using (var g=Graphics.FromImage(image)) g.Clear(Color.Red);
+                    image.Save(gifPath,ImageFormat.Gif);
+                }
                 string legacy=Path.Combine(root,"legacy");
                 string legacyFile;
                 using(var c = new ThumbnailCache(legacy,options))
@@ -221,14 +228,18 @@ namespace TabExplorer
                         System.Reflection.BindingFlags.Static);
                     string key=(string)keyMethod.Invoke(null,new object[]{volume,damaged});
                     string parent=(string)keyMethod.Invoke(null,new object[]{volume,root});
+                    string gifKey=(string)keyMethod.Invoke(null,new object[]{volume,gifAlbum});
+                    store.Put(gifKey,parent,Directory.GetLastWriteTimeUtc(gifAlbum).Ticks,-1,new byte[]{10});
                     store.Put(key,parent,Directory.GetLastWriteTimeUtc(damaged).Ticks,-1,
                         System.Text.Encoding.UTF8.GetBytes("1.jpg\n2.jpg\n3.jpg\n4.jpg\n"));
                 }
                 using(var c = new ThumbnailCache(legacy,options))
                 {
                     Test(Pixel(c,damaged)==Color.Gold.ToArgb() && c.Scans==1 && c.DiskHits==1,
-                        "extend legacy four-name cover only after all four fail");
+                        "refresh old cover list and skip broken files");
                     Test(Pixel(c,damaged)==Color.Gold.ToArgb() && c.Scans==1,"reuse extended cover");
+                    Test(Color.FromArgb(Pixel(c,gifAlbum)).R > 220 && c.Scans == 2,"old empty cover now finds GIF");
+                    Test(Color.FromArgb(Pixel(c,gifAlbum)).R > 220 && c.Scans == 2,"GIF cover list cached");
                 }
                 using(var c=new ThumbnailCache(Path.Combine(root,"busy"),options))
                 {

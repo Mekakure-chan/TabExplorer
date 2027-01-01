@@ -57,11 +57,11 @@ namespace TabExplorer
                 Cursor = Cursors.Hand, AccessibleName = "メカクレワークス　作成者情報を開く",
                 AccessibleRole = AccessibleRole.PushButton, TabStop = false }, 34, 295, 98, 98);
             logo.Disposed += (s,e) => logo.Image.Dispose();
-            logo.Click += (s,e) => { sections[4].Checked = true; sections[4].Focus(); };
+            logo.Click += (s,e) => { sections[5].Checked = true; sections[5].Focus(); };
             // Preserve navigation space on desktops shorter than the dialog.
             nav.Layout += (s,e) => {
                 int gap = nav.LogicalToDeviceUnits(8);
-                int size = Math.Min(nav.LogicalToDeviceUnits(98), nav.ClientSize.Height - sections[4].Bottom - 2*gap);
+                int size = Math.Min(nav.LogicalToDeviceUnits(98), nav.ClientSize.Height - sections[5].Bottom - 2*gap);
                 logo.Visible = size > 0;
                 if (size > 0) logo.SetBounds((nav.ClientSize.Width-size)/2, nav.ClientSize.Height-size-gap, size, size);
             };

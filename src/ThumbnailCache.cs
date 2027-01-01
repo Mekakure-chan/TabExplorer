@@ -456,9 +456,11 @@ namespace TabExplorer
                 byte[] cached;
                 lock (gate) cached = force || stopped || epoch != generation ? null : Get(key, row);
                 List<string> names = null;
-                if (cached != null)
+                // Older cover lists may omit GIFs, including apparently empty folders.
+                // Refresh just that list once, keeping cached image pixels.
+                if (cached != null && cached.Length != 0 && cached[0] == 1)
                 {
-                    names = Encoding.UTF8.GetString(cached).Split(new[]{'\n'}, StringSplitOptions.RemoveEmptyEntries).ToList();
+                    names = Encoding.UTF8.GetString(cached, 1, cached.Length - 1).Split(new[]{'\n'}, StringSplitOptions.RemoveEmptyEntries).ToList();
                     if (names.Count > Pictures.CoverLimit || names.Any(n => n.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                         !Pictures.IsImageExtension(Path.GetExtension(n)))) names = null;
                 }
@@ -479,11 +481,7 @@ namespace TabExplorer
                     if (!Eligible(child)) throw new IOException();
                     return ImageFor(Entry.From(child, row.Volume), bounds, force, token, epoch, true);
                 };
-                var result = Pictures.ReadCover(row.Path, tile, Pane.FileNames, token, out content, names, load);
-                // Only extend a legacy four-name list if all four candidates failed.
-                if (result != null || cached == null || names.Count != 4 || cached[cached.Length-2] == '\n') return result;
-                var extra = Scan(row,key,epoch,token).Except(names,StringComparer.OrdinalIgnoreCase).ToList();
-                return Pictures.ReadCover(row.Path,tile,Pane.FileNames,token,out content,extra,load);
+                return Pictures.ReadCover(row.Path, tile, Pane.FileNames, token, out content, names, load);
             }
             finally { LeaveRead(row.Path); }
         }
@@ -492,9 +490,8 @@ namespace TabExplorer
             Interlocked.Increment(ref Scans);
             var names = Pictures.CoverNames(row.Path, Pane.FileNames, token);
             token.ThrowIfCancellationRequested();
-            // An extra empty field marks an exhaustive four-item list. Empty
-            // folders keep their one-byte representation and shorter expiry.
-            byte[] list = Encoding.UTF8.GetBytes(String.Join("\n", names) + (names.Count == 4 ? "\n\n" : "\n"));
+            // A one-byte version prefix keeps the short expiry for empty folders.
+            byte[] list = Encoding.UTF8.GetBytes("\u0001" + String.Join("\n", names));
             lock (gate)
                 if (!stopped && epoch == generation)
                     Put(key, Key(row.Volume, Path.GetDirectoryName(row.Path)), row.Modified, -1, list);
