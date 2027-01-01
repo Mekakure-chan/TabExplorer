@@ -38,6 +38,57 @@ namespace TabExplorer
         {
             while (window.IsTransferring && !window.IsDisposed) await Task.Delay(35);
         }
+        static void CheckBrowserImage()
+        {
+            byte[] header = new byte[596];
+            header[0] = 1;
+            header[4] = 64;
+            header[72] = 27;
+            long size;
+            Encoding.Unicode.GetBytes("夕方.jpg").CopyTo(header, 76);
+            Assert(BrowserImage.ReadName(header, out size) == "夕方.jpg" && size == 27,
+                "virtual image name and byte length");
+            foreach (string bad in new[] { @"..\out.png", "photo.png:stream", "NUL.jpg", "", "a/b.gif" })
+            {
+                Array.Clear(header, 76, 520);
+                Encoding.Unicode.GetBytes(bad).CopyTo(header, 76);
+                bool refused = false;
+                try { BrowserImage.ReadName(header, out size); }
+                catch (InvalidDataException) { refused = true; }
+                Assert(refused, "invalid virtual image name refused");
+            }
+            Encoding.Unicode.GetBytes("image.png").CopyTo(header, 76);
+            byte[] multiple = (byte[])header.Clone(), oversized = (byte[])header.Clone();
+            multiple[0] = 2;
+            oversized[68] = 1;
+            foreach (byte[] suspect in new[] { new byte[12], multiple, oversized })
+            {
+                bool refused = false;
+                try { BrowserImage.ReadName(suspect, out size); }
+                catch (InvalidDataException) { refused = true; }
+                Assert(refused, "short, multiple or oversized image descriptor refused");
+            }
+            bool unsafeType = false;
+            try { BrowserImage.ImageName("a.png", Encoding.ASCII.GetBytes("<html>not an image</html>")); }
+            catch (InvalidDataException) { unsafeType = true; }
+            Assert(unsafeType, "HTML with image extension refused");
+            using (var bitmap = new Bitmap(20, 10))
+            using (var output = new MemoryStream())
+            {
+                bitmap.Save(output, ImageFormat.Png);
+                byte[] bytes = output.ToArray();
+                Assert(BrowserImage.ImageName("sun.exe", bytes) == "sun.png", "use extension from image bytes only");
+                string dir = Directory.CreateDirectory(Path.Combine(root, "browser-images")).FullName;
+                string existing = Path.Combine(dir, "sun.png");
+                File.WriteAllText(existing, "keep");
+                string next = Actions.StoreBrowserImage(dir, "sun.png", bytes);
+                Assert(next == "sun (2).png" && File.ReadAllText(existing) == "keep" &&
+                    File.ReadAllBytes(Path.Combine(dir, next)).SequenceEqual(bytes) && Directory.GetFiles(dir).Length == 2,
+                    "image collision keeps old bytes and saves distinct complete file");
+            }
+        }
+
+
         static void SetUp(string profile)
         {
             var session = new Session { Active = 2 };
@@ -105,7 +156,7 @@ namespace TabExplorer
                     Environment.GetEnvironmentVariable("TABEXPLORER_QA_FEEDBACK_ONLY") == "1";
                 bool moveOnly = !offscreen && Environment.GetEnvironmentVariable("TABEXPLORER_QA_MOVE_ONLY") == "1";
                 bool tabsOnly = !offscreen && Environment.GetEnvironmentVariable("TABEXPLORER_QA_MANY_TABS_ONLY") == "1";
-                if (!tabsOnly && !moveOnly) { CheckWebP(); CheckSumiSave(); }
+                if (!tabsOnly && !moveOnly) { CheckWebP(); CheckSumiSave(); CheckBrowserImage(); }
                 using (var window = new MainWindow(profile))
                 {
                     window.Shown += async (s, e) =>

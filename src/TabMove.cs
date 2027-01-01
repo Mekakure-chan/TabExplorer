@@ -156,7 +156,7 @@ namespace TabExplorer
                 {
                     var tab = (FolderTab)((FolderButton)s).Tag;
                     var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-                    e.Effect = files == null ? DragDropEffects.None : Effect(e, files, tab.Path);
+                    e.Effect = files == null ? BrowserImage.Preview(e, ask) : Effect(e, files, tab.Path);
                     host.ShowFileDrop(this, tab, tab.Path, -1, e.Effect, ask);
                 }
                 else e.Effect = DragDropEffects.None;

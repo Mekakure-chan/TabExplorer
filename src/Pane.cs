@@ -807,14 +807,15 @@ namespace TabExplorer
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
             int row = DropFolder(e);
             string dest = row < 0 ? Tab.Path : rows[row].Path;
-            e.Effect = files == null ? DragDropEffects.None : Effect(e, files, dest);
+            e.Effect = files == null ? BrowserImage.Preview(e, ask) : Effect(e, files, dest);
             host.ShowFileDrop(this, Tab, dest, row, e.Effect, ask);
         }
         bool AcceptFiles(DragEventArgs e, string destination, bool ask, DragDropEffects preview)
         {
             e.Effect = DragDropEffects.None;
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-            if (files == null || files.Length == 0) return false;
+            if (files == null) return host.DropBrowserImage(e, destination, ask);
+            if (files.Length == 0) return false;
             var effect = Effect(e, files, destination);
             // OLE can deliver Drop just after the modifier was released. A
             // displayed copy or shortcut must never become an implicit move.
