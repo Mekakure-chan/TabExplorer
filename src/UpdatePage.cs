@@ -48,6 +48,13 @@ namespace TabExplorer
 
     sealed partial class SettingsDialog
     {
+        static DateTime? lastCurrent;
+        void ShowCurrent()
+        {
+            updateStatus.Text = "現在最新です";
+            updateStatus.ForeColor = ExplorerColors.Accent;
+            updateInfo.Text = "確認日時　" + lastCurrent.Value.ToString("yyyy/MM/dd HH:mm") + "　・　GitHub 正式版";
+        }
         bool pendingOptions;
         CancellationTokenSource updateWork;
         ReleaseUpdate available;
@@ -63,6 +70,7 @@ namespace TabExplorer
             Place(page, new Panel { BackColor = ExplorerColors.Line },24,121,534,1);
             updateStatus = Caption(page, "新しいバージョンを確認できます", 24, 138, 534, 31, true);
             updateInfo = Caption(page, "確認するときだけ GitHub に接続します。", 24, 172, 534, 48);
+            if (lastCurrent.HasValue && DateTime.Now - lastCurrent.Value < TimeSpan.FromMinutes(10)) ShowCurrent();
             updateProgress = Place(page, new ProgressBar { Visible = false, AccessibleName = "ダウンロードの進み具合" },
                 24, 224, 534, 8);
             updateButton = Place(page, new Button { Text = "更新を確認", FlatStyle = FlatStyle.Flat,
@@ -101,6 +109,8 @@ namespace TabExplorer
                     MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             }
             string current = Application.ProductVersion;
+            lastCurrent = null;
+            updateStatus.ForeColor = SystemColors.ControlText;
             var work = updateWork = new CancellationTokenSource();
             var token = work.Token;
             sections[0].Parent.Enabled = false;
@@ -119,9 +129,12 @@ namespace TabExplorer
                     var result = await Task.Run(() => ReleaseUpdate.Check(current, token));
                     token.ThrowIfCancellationRequested();
                     available = result;
-                    updateStatus.Text = result == null ? "最新のバージョンです" : "v" + result.Number + " に更新できます";
-                    updateInfo.Text = result == null ? "利用できる新しい正式リリースはありません。" :
-                        "ダウンロードサイズ　" + (result.Size / 1048576.0).ToString("N1") + " MB";
+                    if (result == null) { lastCurrent = DateTime.Now; ShowCurrent(); }
+                    else
+                    {
+                        updateStatus.Text = "v" + result.Number + " に更新できます";
+                        updateInfo.Text = "ダウンロードサイズ　" + (result.Size / 1048576.0).ToString("N1") + " MB";
+                    }
                 }
                 else
                 {

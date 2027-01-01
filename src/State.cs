@@ -8,9 +8,9 @@ using System.Windows.Forms;
 using System.Xml.Serialization;
 [assembly:System.Reflection.AssemblyTitle("タブ式エクスプローラー")]
 [assembly:System.Reflection.AssemblyProduct("タブ式エクスプローラー")]
-[assembly:System.Reflection.AssemblyInformationalVersion("2.30")]
-[assembly:System.Reflection.AssemblyVersion("2.0.30.0")]
-[assembly:System.Reflection.AssemblyFileVersion("2.0.30.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("2.31")]
+[assembly:System.Reflection.AssemblyVersion("2.0.31.0")]
+[assembly:System.Reflection.AssemblyFileVersion("2.0.31.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 namespace TabExplorer
@@ -400,6 +400,13 @@ namespace TabExplorer
                 {
                     if (!ActivateExisting()) MessageBox.Show("すでに起動しています。", "タブ式エクスプローラー");
                     return 0;
+                }
+                try { UpdatePackage.Recover(Application.ExecutablePath); }
+                catch (Exception)
+                {
+                    MessageBox.Show("前回の更新を安全に復旧できませんでした。ほかの起動中の本体を閉じて再試行してください。\n解消しない場合は、正式版の ZIP を新しいフォルダーに展開してください。タブや設定は引き継がれます。\n\n" + Application.StartupPath,
+                        "アップデートの復旧", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return 1;
                 }
                 Session saved;
                 while (true)

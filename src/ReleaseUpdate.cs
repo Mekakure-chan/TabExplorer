@@ -255,7 +255,125 @@ namespace TabExplorer
             catch { plan.Dispose(); throw; }
         }
 
+        const string JournalName = ".tabexplorer-pending";
+        // Keep the journal open without read sharing for the whole commit.
+        // The executable is always last, so its hash is the commit decision.
+        FileStream BeginCommit()
+        {
+            string root = Path.GetDirectoryName(stage);
+            string tmp = Path.Combine(stage, "pending.tmp");
+            var data = new MemoryStream();
+            using (var w = new BinaryWriter(data))
+            {
+                w.Write(root);
+                w.Write(Path.GetFileName(stage));
+                w.Write(Path.GetFileName(Backup));
+                w.Write(changes.Count);
+                foreach (var c in changes)
+                {
+                    w.Write(c.Target.Substring(root.TrimEnd('\\').Length + 1));
+                    w.Write(c.Before);
+                    w.Write(c.After);
+                }
+            }
+            byte[] bytes = ProtectedData.Protect(data.ToArray(), null, DataProtectionScope.CurrentUser);
+            var handle = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.Delete);
+            try
+            {
+                handle.Write(bytes, 0, bytes.Length);
+                handle.Flush(true);
+                File.Move(tmp, Path.Combine(root, JournalName));
+                return handle;
+            }
+            catch { handle.Dispose(); File.Delete(tmp); throw; }
+        }
+
+        internal static void Recover(string executable)
+        {
+            string root = Path.GetDirectoryName(executable);
+            string journal = Path.Combine(root, JournalName);
+            if (!File.Exists(journal)) return;
+            CheckTarget(journal, root);
+            using (var handle = new FileStream(journal, FileMode.Open, FileAccess.Read, FileShare.Delete))
+            {
+                if (handle.Length > 65536) throw new InvalidDataException();
+                var bytes = new BinaryReader(handle).ReadBytes((int)handle.Length);
+                var list = new List<Change>();
+                string dir, backup;
+                using (var r = new BinaryReader(new MemoryStream(
+                    ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser))))
+                {
+                    if (!String.Equals(root, r.ReadString(), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException();
+                    string a = r.ReadString(), b = r.ReadString();
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(a, @"\A\.update-[a-f0-9]{32}\z") ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(b, @"\ATabExplorer-backup-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}\z"))
+                        throw new InvalidDataException();
+                    dir = Path.Combine(root, a);
+                    backup = Path.Combine(root, b);
+                    var names = new HashSet<string>(Names().Select(n => n.Replace('/', '\\')));
+                    int count = r.ReadInt32();
+                    if (count < 1 || count > names.Count) throw new InvalidDataException();
+                    for (int i = 0; i < count; i++)
+                    {
+                        string name = r.ReadString();
+                        if (!names.Remove(name)) throw new InvalidDataException();
+                        list.Add(new Change { Target = Path.Combine(root, name), Old = Path.Combine(backup, name),
+                            Next = Path.Combine(dir, i + ".tmp"), Before = r.ReadString(), After = r.ReadString() });
+                    }
+                }
+                var launcher = list.Last();
+                if (!String.Equals(launcher.Target, executable, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException();
+                CheckTarget(executable, root);
+                bool committed = FileHash(executable) == launcher.After;
+                var rollback = new Stack<Change>();
+                foreach (var c in list)
+                {
+                    CheckTarget(c.Target, root);
+                    string hash = FileHash(c.Target);
+                    if (hash == (committed ? c.After : c.Before)) continue;
+                    if (committed || hash != c.After) throw new InvalidDataException();
+                    CheckTarget(c.Old, root);
+                    if (FileHash(c.Old) != c.Before) throw new InvalidDataException();
+                    rollback.Push(c);
+                }
+                foreach (var c in rollback)
+                {
+                    if (FileHash(c.Target) != c.After || FileHash(c.Old) != c.Before) throw new IOException();
+                    File.Replace(c.Old, c.Target, null);
+                }
+                foreach (var c in list)
+                {
+                    if (!File.Exists(c.Next)) continue;
+                    CheckTarget(c.Next, root);
+                    if (FileHash(c.Next) == c.After) File.Delete(c.Next);
+                }
+                if (Directory.Exists(dir))
+                {
+                    CheckTarget(dir, root);
+                    if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+                }
+                File.Delete(journal);
+            }
+        }
+
+
         internal void Apply()
+        {
+            using (BeginCommit())
+            {
+                ApplyChanges();
+                ClearJournal();
+            }
+        }
+        void ClearJournal()
+        {
+            try { File.Delete(Path.Combine(Path.GetDirectoryName(stage), JournalName)); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        void ApplyChanges()
         {
             var replaced = new Stack<Change>();
             try
@@ -284,6 +402,7 @@ namespace TabExplorer
                     }
                     catch { complete = false; }
                 }
+                if (complete) ClearJournal();
                 if (!complete) throw new IOException("更新前のファイルを確認してください。\n" + Backup);
                 throw new IOException("更新できませんでした。フォルダーが書き込み可能か、ファイルが使用中でないか確認してください。");
             }
