@@ -232,6 +232,13 @@ namespace TabExplorer
                     summary.Text.EndsWith(b) && target.BackColor == ExplorerColors.DropEdge &&
                     w.Active == source && address.Text == a, "drop preview follows effect while source stays active");
             }
+            // A final Windows DragOver may still report the left button
+            // after it has been released, immediately before Drop.
+            var late = new DragEventArgs(hoverData, 1, point.X, point.Y,
+                DragDropEffects.Copy | DragDropEffects.Move, DragDropEffects.Copy);
+            typeof(Control).GetMethod("OnDragOver", flags).Invoke(target.List, new object[]{late});
+            check(late.Effect == DragDropEffects.Copy && summary.Text.StartsWith("コピー先"),
+                "late DragOver after mouse release keeps Ctrl copy preview");
             typeof(Control).GetMethod("OnDragLeave", flags).Invoke(target.List, new object[]{EventArgs.Empty});
             check(target.BackColor == ExplorerColors.Line && summary.BackColor == ExplorerColors.Surface,
                 "leaving drop target restores pane and shared status");

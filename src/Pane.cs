@@ -756,6 +756,9 @@ namespace TabExplorer
             var item = List.GetItemAt(p.X, p.Y);
             return item != null && item.Index >= 0 && item.Index < rows.Length && rows[item.Index].Folder ? item.Index : -1;
         }
+        [DllImport("user32.dll")]
+        static extern short GetAsyncKeyState(int key);
+
         DragDropEffects Effect(DragEventArgs e, string[] files, string dest)
         {
             if (files.Length == 0) return DragDropEffects.None;
@@ -792,6 +795,16 @@ namespace TabExplorer
             if ((e.KeyState & (4 | 8)) == 0 && effect == DragDropEffects.Move &&
                 (e.AllowedEffect & DragDropEffects.Move) == 0)
                 effect = DragDropEffects.Copy;
+            // OLE may send one more DragOver with Ctrl up and a stale left
+            // button flag after the physical release. Keep the last safe
+            // preview for this destination, but allow changes while dragging.
+            if (effect == DragDropEffects.Move)
+            {
+                var previous = host.FileDropPreview(this, dest);
+                if ((previous == DragDropEffects.Copy || previous == DragDropEffects.Link) &&
+                    GetAsyncKeyState(SystemInformation.MouseButtonsSwapped ? 2 : 1) >= 0)
+                    return previous & e.AllowedEffect;
+            }
             if (effect == DragDropEffects.Move && Actions.AlreadyHere(files, dest))
                 return DragDropEffects.None;
             return effect & e.AllowedEffect;
