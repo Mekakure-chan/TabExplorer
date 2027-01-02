@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 
@@ -24,6 +24,11 @@ namespace TabExplorer
 
         void Record(string path, string oldPath, bool lost)
         {
+            // Do not refresh the listing for each write to our private work file.
+            // The rename to the finished video must always reach the pane.
+            if (!lost && oldPath == null && path != null &&
+                System.IO.Path.GetFileName(path).StartsWith(".te-audio-",StringComparison.OrdinalIgnoreCase) &&
+                Actions.Staging(path)) return;
             lock (gate)
             {
                 restart |= lost;
@@ -111,3 +116,4 @@ namespace TabExplorer
         }
     }
 }
+

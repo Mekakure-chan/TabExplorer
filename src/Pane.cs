@@ -110,7 +110,16 @@ namespace TabExplorer
         }
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr index, ref NativeListItem item);
+        bool protectAll;
+        int allSince;
         public void SelectAllRows()
+        {
+            if (CancelNameClick != null) CancelNameClick();
+            protectAll = true;
+            allSince = Environment.TickCount;
+            SelectEveryRow();
+        }
+        void SelectEveryRow()
         {
             if (VirtualListSize == 0) return;
             const uint Selected = 2;
@@ -252,6 +261,28 @@ namespace TabExplorer
             return base.ProcessCmdKey(ref msg, keys);
         }
         protected override void WndProc(ref Message m)
+        {
+            // A native delayed click can collapse a more recent Ctrl+A when
+            // the user clicked the already selected label. Let the timer run
+            // and preserve only a still-complete selection, never a new click.
+            if (m.Msg == 0x0201 || m.Msg == 0x0204 || m.Msg == 0x0203 || m.Msg == 0x0008)
+                protectAll = false;
+            if (m.Msg == 0x0113 && protectAll && MouseButtons == MouseButtons.None)
+            {
+                if (unchecked((uint)(Environment.TickCount-allSince)) > (uint)(SystemInformation.DoubleClickTime+250))
+                    protectAll = false;
+                else if (VirtualListSize > 1 && SelectedIndices.Count == VirtualListSize)
+                {
+                    int count = VirtualListSize;
+                    HandleListMessage(ref m);
+                    if (protectAll && IsHandleCreated && Handle == m.HWnd &&
+                        count == VirtualListSize && SelectedIndices.Count == 1) SelectEveryRow();
+                    return;
+                }
+            }
+            HandleListMessage(ref m);
+        }
+        void HandleListMessage(ref Message m)
         {
             if (rowDrag != null)
             {

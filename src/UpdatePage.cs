@@ -11,7 +11,7 @@ namespace TabExplorer
     sealed partial class MainWindow
     {
         UpdatePackage installing;
-        internal bool UpdateBlocked { get { return closing || IsTransferring || restoring || sumiStop != null || cancelClosing; } }
+        internal bool UpdateBlocked { get { return closing || IsTransferring || restoring || audioStop != null || sumiStop != null || cancelClosing; } }
         void RequestUpdate(UpdatePackage package)
         {
             if (UpdateBlocked)

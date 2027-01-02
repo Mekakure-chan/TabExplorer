@@ -686,7 +686,8 @@ namespace TabExplorer
             };
             order.DropDownDirection = ToolStripDropDownDirection.BelowLeft;
             AddOrders(order);
-            var enhanceHost = InstallSumi();
+            enhanceHost = InstallSumi();
+            audioHost = InstallAudio();
             var ops = Drop("操作");
             // Resolve pending filters before the transfer and edit menus look at the selection.
             ops.DropDownOpening += (s, e) => FlushFilter();
@@ -791,6 +792,7 @@ namespace TabExplorer
                                                 : new ColumnStyle(SizeType.AutoSize));
                 if (field) item.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             }
+            ApplyMediaButtons();
             var filterColumn = columns.ColumnStyles[bar.Items.IndexOf(filterHost)];
             filterColumn.SizeType = SizeType.Absolute;
             Action adapt = () => {
@@ -805,6 +807,7 @@ namespace TabExplorer
                     addressHost.Margin = filterHost.Margin = new Padding(narrow ? 2 : 5, 4, narrow ? 2 : 5, 4);
                     int queryWidth = Math.Min(270, Math.Max(104, 92 + (width - 800) / 5));
                     filterColumn.Width = LogicalToDeviceUnits(queryWidth) + filterHost.Margin.Horizontal;
+                    audioHost.Size = new Size(LogicalToDeviceUnits(width >= 1350 ? 100 : narrow ? 30 : 34), LogicalToDeviceUnits(26));
                     enhanceHost.Size = new Size(LogicalToDeviceUnits(width >= 1350 ? 94 : narrow ? 30 : 34), LogicalToDeviceUnits(26));
                     foreach (var item in new[] { back, forward, up, refresh })
                         item.Padding = compact ? new Padding(0, 3, 0, 3) : new Padding(3);
@@ -980,6 +983,19 @@ namespace TabExplorer
                     return;
                 }
                 if (cancelClosing) return;
+                if (audioStop != null)
+                {
+                    if (MessageBox.Show(this,"音量調整を中止して終了しますか？　保存済みの動画は残ります。","動画の音量調整",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                    if (audioStop != null)
+                    {
+                        cancelClosing = true;
+                        audioStop.Cancel();
+                        await audioTask;
+                        cancelClosing = false;
+                        if (IsTransferring) return;
+                    }
+                }
                 if (sumiStop != null)
                 {
                     if (MessageBox.Show(this, "高画質化を中止して終了しますか？\n保存済みの画像は残ります。", "高画質化を実行中",
@@ -2470,6 +2486,7 @@ protected override void Dispose(bool disposing)
 {
     if (disposing)
     {
+        if(audioStop!=null)audioStop.Cancel();
         if(sumiStop!=null)sumiStop.Cancel();
         viewTips.Dispose();
         popupMenus.Dispose();

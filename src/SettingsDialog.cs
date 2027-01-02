@@ -18,8 +18,23 @@ namespace TabExplorer
             }
         }
 
+        ToolStripControlHost enhanceHost, audioHost;
+
+        void ApplyMediaButtons()
+        {
+            // Keep cancellation accessible until a running job finishes.
+            bar.SuspendLayout();
+            try
+            {
+                enhanceHost.Available = !Model.HideEnhanceButton || enhance.Busy;
+                audioHost.Available = !Model.HideAudioButton || audioButton.Busy;
+            }
+            finally { bar.ResumeLayout(true); }
+        }
+
         internal void ApplySettings()
         {
+            ApplyMediaButtons();
             ConfigureMonitor();
             SumiTip();
             RefreshSummary();
@@ -34,6 +49,7 @@ namespace TabExplorer
         readonly Panel[] pages = new Panel[titles.Length];
         readonly RadioButton[] sections = new RadioButton[titles.Length];
         readonly ComboBox transferMode = new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, AccessibleName="コピー・移動" };
+        readonly CheckBox showEnhance = new CheckBox(), showAudio = new CheckBox();
         readonly CheckBox help = new CheckBox(), monitor = new CheckBox();
         readonly Label hint = new Label(), dropTip = new Label(), methodTip = new Label();
         readonly Button save = new Button(), cancel = new Button();
@@ -150,6 +166,12 @@ namespace TabExplorer
             Toggle(basic,help,"下部に「使い方」を表示",305,!model.HideHelp);
             Caption(basic,"非表示でも下の「基本の使い方」か F1 で開けます。",24,340,534,26);
 
+            Caption(basic,"上部に表示",24,365,126,27,true);
+            Toggle(basic,showEnhance,"高画質化",362,!model.HideEnhanceButton);
+            Toggle(basic,showAudio,"音量調整",362,!model.HideAudioButton);
+            showEnhance.SetBounds(176,362,162,32);
+            showAudio.SetBounds(348,362,162,32);
+
             var photo = pages[1];
             scale = Choices(photo,"拡大倍率",71,new[]{"2倍","3倍","4倍"},model.SumiScale-2);
             method = Choices(photo,"処理方式",157,MainWindow.methodNames,Array.IndexOf(MainWindow.modes,model.SumiMode));
@@ -222,7 +244,8 @@ namespace TabExplorer
             methodTip.Text = notes[Selected(method)];
             var m = host.Model;
             var changes = new System.Collections.Generic.List<string>();
-            if (m.TransferMode != transferMode.SelectedIndex || m.MoveAcrossDrives != drop[1].Checked || m.HideHelp == help.Checked)
+            if (m.TransferMode != transferMode.SelectedIndex || m.MoveAcrossDrives != drop[1].Checked || m.HideHelp == help.Checked ||
+                m.HideEnhanceButton == showEnhance.Checked || m.HideAudioButton == showAudio.Checked)
                 changes.Add(sections[0].Text);
             if (m.SumiScale != Selected(scale)+2 || m.SumiMode != MainWindow.modes[Selected(method)] ||
                 m.SumiType != MainWindow.formats[Selected(format)]) changes.Add(sections[1].Text);
@@ -246,6 +269,8 @@ namespace TabExplorer
             m.TransferMode = transferMode.SelectedIndex;
             m.MoveAcrossDrives = drop[1].Checked;
             m.HideHelp = !help.Checked;
+            m.HideEnhanceButton = !showEnhance.Checked;
+            m.HideAudioButton = !showAudio.Checked;
             m.MonitorDelays = monitor.Checked;
             m.SumiScale = Selected(scale)+2;
             m.SumiMode = MainWindow.modes[Selected(method)];

@@ -212,6 +212,7 @@ namespace TabExplorer
                 sumiNoticeUntil=DateTime.MinValue;
                 if(!IsDisposed && !Disposing)
                 {
+                    ApplyMediaButtons();
                     enhance.Invalidate();
                     sumiMessage=(stopped?"高画質化を中止":"高画質化")+"　"+sumiDone+" 枚保存"+
                         (sumiFailed==0?"":"・"+sumiFailed+" 枚失敗")+
