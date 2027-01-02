@@ -75,12 +75,12 @@ namespace TabExplorer
                 24, 224, 534, 8);
             updateButton = Place(page, new Button { Text = "更新を確認", FlatStyle = FlatStyle.Flat,
                 ForeColor = ExplorerColors.OnAccent, BackColor = ExplorerColors.Accent, Cursor = Cursors.Hand },
-                24, 246, 198, 39);
+                24, 246, 238, 39);
             updateButton.FlatAppearance.BorderSize = 0;
             updateButton.Click += (s,e) => UpdateClick();
             var link = Place(page, new LinkLabel { Text = "更新内容を開く", LinkColor = ExplorerColors.Accent,
                 TextAlign = ContentAlignment.MiddleLeft, AccessibleDescription = "GitHub のリリースページを開く" },
-                241, 246, 260, 39);
+                281, 246, 220, 39);
             link.LinkClicked += (s,e) => {
                 try
                 {
@@ -89,7 +89,12 @@ namespace TabExplorer
                 }
                 catch (Exception) { updateInfo.Text = "ブラウザーを開けませんでした。"; }
             };
-            Caption(page, "更新時はタブと設定を保存して再起動します。\n変更前のファイルはアプリと同じ場所にバックアップします。", 24, 306, 534, 65);
+            Caption(page, "更新時はタブと設定を保存し、アプリを再起動します。\n変更前のファイルはアプリと同じ場所にバックアップします。", 24, 306, 534, 65);
+        }
+
+        static string VersionChange(ReleaseUpdate release)
+        {
+            return "Ver" + Application.ProductVersion + " → Ver" + release.Number;
         }
 
         async void UpdateClick()
@@ -104,7 +109,7 @@ namespace TabExplorer
                         "ファイル操作や高画質化が終わってから更新してください。";
                     return;
                 }
-                if (MessageBox.Show(this, "v" + release.Number + " をダウンロードして更新します。\nタブと設定を保存して再起動しますか？",
+                if (MessageBox.Show(this, VersionChange(release) + "\n\nタブと設定を保存し、更新後にアプリを再起動します。\n更新を開始しますか？",
                     "アップデート", MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             }
@@ -117,7 +122,7 @@ namespace TabExplorer
             save.Enabled = false;
             updateButton.Text = "中止";
             updateStatus.Text = release == null ? "更新を確認しています…" : "ダウンロードしています…";
-            updateInfo.Text = release == null ? "GitHub の正式リリースを確認します。" : "v" + release.Number;
+            updateInfo.Text = release == null ? "GitHub の正式リリースを確認します。" : VersionChange(release);
             updateProgress.Value = 0;
             updateProgress.Visible = true;
             updateProgress.Style = release == null ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
@@ -132,7 +137,7 @@ namespace TabExplorer
                     if (result == null) { lastCurrent = DateTime.Now; ShowCurrent(); }
                     else
                     {
-                        updateStatus.Text = "v" + result.Number + " に更新できます";
+                        updateStatus.Text = "更新できます　" + VersionChange(result);
                         updateInfo.Text = "ダウンロードサイズ　" + (result.Size / 1048576.0).ToString("N1") + " MB";
                     }
                 }
@@ -162,7 +167,7 @@ namespace TabExplorer
                 updateWork = null;
                 work.Dispose();
                 sections[0].Parent.Enabled = true;
-                updateButton.Text = available == null ? "更新を確認" : "更新して再起動";
+                updateButton.Text = available == null ? "更新を確認" : "更新してアプリを再起動";
                 updateProgress.Visible = false;
                 Changed();
             }
